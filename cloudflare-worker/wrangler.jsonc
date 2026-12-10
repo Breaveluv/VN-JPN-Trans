@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "jp-vn-translate",
+  "name": "vn-jpn-trans",
   "main": "src/index.js",
   "compatibility_date": "2025-12-01",
   "assets": {

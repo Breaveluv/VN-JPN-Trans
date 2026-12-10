@@ -34,7 +34,12 @@ public class RoomService {
     }
 
     public static String normalize(String code) {
-        return code == null ? "" : code.trim().toUpperCase();
+        if (code == null) return "";
+        String clean = code.trim().toUpperCase().replaceAll("[^A-Z0-9]", "");
+        if (clean.length() == 8) {
+            return clean.substring(0, 4) + "-" + clean.substring(4);
+        }
+        return code.trim().toUpperCase();
     }
 
     private String randomCode() {

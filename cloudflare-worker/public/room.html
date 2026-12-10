@@ -26,7 +26,10 @@
       <span class="live" id="liveBadge"><i></i><span id="liveText">Chờ bật micro</span></span>
       <button type="button" class="code-pill" id="copyCodeBtn" title="Bấm để sao chép mã phòng">
         <strong id="roomCodeText">----</strong>
-        <span class="copy-label" id="copyLabel">Sao chép</span>
+        <span class="copy-label" id="copyLabel">Chép mã</span>
+      </button>
+      <button type="button" class="code-pill" id="copyLinkBtn" title="Sao chép đường dẫn mời vào thẳng phòng">
+        <span class="copy-label" id="copyLinkLabel">Chép link mời</span>
       </button>
     </div>
 
@@ -70,7 +73,7 @@
       <div class="frame">
         <div class="frame-placeholder">
           <div class="avatar avatar-jp">相</div>
-          <span class="cam-off">Đang chờ đối phương vào phòng…</span>
+          <span class="cam-off" id="partnerStatusText">Đang chờ đối phương vào phòng…</span>
         </div>
         <div class="wave-meter wave-idle" id="partnerWave" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -125,6 +128,7 @@
     </button>
 
     <span class="dock-meta" id="wsStatus">WS: Đang kết nối…</span>
+    <span class="dock-meta" id="participantBadge">Trong phòng: 1</span>
     <span class="dock-meta" id="chunkCounter">Đoạn audio: 0</span>
   </div>
 

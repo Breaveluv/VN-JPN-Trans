@@ -1,10 +1,21 @@
 // JP-VN Translate · Cloudflare Worker Room Client (WebSocket realtime + Mic/Cam + Daily + JA<->VI)
 (function () {
+  function normalizeRoomCode(val) {
+    var clean = (val || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return clean.length === 8 ? (clean.slice(0, 4) + '-' + clean.slice(4)) : (val || '').trim().toUpperCase();
+  }
+
   var params = new URLSearchParams(window.location.search);
-  var roomCode = (params.get('code') || '').trim().toUpperCase();
+  var roomCode = normalizeRoomCode(params.get('code'));
   if (!roomCode) {
     window.location.href = '/';
     return;
+  }
+
+  var clientId = sessionStorage.getItem('jpvn.clientId');
+  if (!clientId) {
+    clientId = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : ('c-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8));
+    sessionStorage.setItem('jpvn.clientId', clientId);
   }
 
   var initialLang = params.get('lang') || 'Tiếng Việt';
@@ -41,6 +52,10 @@
   var showOrig = document.getElementById('showOrig');
   var copyCodeBtn = document.getElementById('copyCodeBtn');
   var copyLabel = document.getElementById('copyLabel');
+  var copyLinkBtn = document.getElementById('copyLinkBtn');
+  var copyLinkLabel = document.getElementById('copyLinkLabel');
+  var partnerStatusText = document.getElementById('partnerStatusText');
+  var participantBadge = document.getElementById('participantBadge');
   var latencyBadge = document.getElementById('latencyBadge');
   var latencyValue = document.getElementById('latencyValue');
   var liveBadge = document.getElementById('liveBadge');
@@ -96,6 +111,7 @@
 
   var ws = null;
   var wsReconnectTimer = null;
+  var wsPingTimer = null;
 
   function genId() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
@@ -129,10 +145,30 @@
     });
   }
 
+  function updatePresence(count) {
+    var n = Math.max(1, count || 1);
+    if (participantBadge) {
+      participantBadge.textContent = 'Trong phòng: ' + n;
+      participantBadge.classList.toggle('ok', n >= 2);
+    }
+    if (partnerStatusText) {
+      partnerStatusText.textContent = n >= 2
+        ? 'Đối phương đã vào phòng ✓ (đồng bộ phụ đề thời gian thực)'
+        : 'Đang chờ đối phương vào phòng…';
+    }
+  }
+
   fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status')
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (data) {
-      if (data) cloudAsrEnabled = !!data.cloudAsrEnabled;
+      if (!data) return;
+      cloudAsrEnabled = !!data.cloudAsrEnabled;
+      if (!data.exists) {
+        showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
+      }
+      if (typeof data.participants === 'number') {
+        updatePresence(data.participants);
+      }
     })
     .catch(function () {});
 
@@ -145,14 +181,26 @@
     ws.onopen = function () {
       wsStatus.textContent = 'WS: Đã kết nối';
       wsStatus.classList.add('ok');
+      if (wsPingTimer) clearInterval(wsPingTimer);
+      wsPingTimer = setInterval(function () {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send('ping'); } catch (e) {}
+        }
+      }, 25000);
     };
     ws.onmessage = function (ev) {
       try {
         var payload = JSON.parse(ev.data);
+        if (payload.type === 'pong') return;
+        if (payload.type === 'presence') {
+          updatePresence(payload.participants);
+          return;
+        }
         renderSubtitleEvent(payload);
       } catch (e) {}
     };
     ws.onclose = function () {
+      if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
       wsStatus.textContent = 'WS: Đang nối lại…';
       wsStatus.classList.remove('ok');
       wsReconnectTimer = setTimeout(connectWs, 2500);
@@ -169,7 +217,23 @@
   });
   function flashCopied() {
     copyLabel.textContent = 'Đã chép ✓';
-    setTimeout(function () { copyLabel.textContent = 'Sao chép'; }, 1800);
+    setTimeout(function () { copyLabel.textContent = 'Chép mã'; }, 1800);
+  }
+
+  if (copyLinkBtn) {
+    copyLinkBtn.addEventListener('click', function () {
+      var inviteUrl = window.location.origin + '/room.html?code=' + encodeURIComponent(roomCode);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(inviteUrl).then(flashLinkCopied, flashLinkCopied);
+      } else {
+        flashLinkCopied();
+      }
+    });
+  }
+  function flashLinkCopied() {
+    if (!copyLinkLabel) return;
+    copyLinkLabel.textContent = 'Đã chép link ✓';
+    setTimeout(function () { copyLinkLabel.textContent = 'Chép link mời'; }, 1800);
   }
 
   leaveRoomBtn.addEventListener('click', function () {
@@ -221,10 +285,14 @@
     var latSec = ev.latencyMs ? (ev.latencyMs / 1000) : null;
     if (latSec !== null) updateLatency(latSec);
 
+    var speakerLabel = ev.senderId
+      ? (ev.senderId === clientId ? 'Bạn' : 'Đối phương')
+      : (ev.speaker || 'Bạn');
+
     var origCell = document.createElement('div');
     origCell.className = 'cap-cell cap-orig-col';
     origCell.innerHTML =
-      '<div class="cap-meta"><span>' + escapeHtml(ev.speaker || 'Bạn') + '</span><span>·</span><span>' + escapeHtml(timeLabel) + '</span>' +
+      '<div class="cap-meta"><span>' + escapeHtml(speakerLabel) + '</span><span>·</span><span>' + escapeHtml(timeLabel) + '</span>' +
       (ev.provisional ? '<span class="cap-badge-prov">· Bản tạm thời</span>' : '') + '</div>' +
       '<div class="cap-text' + (origIsJp ? ' jp' : '') + '"></div>';
     origCell.querySelector('.cap-text').textContent = ev.originalText || '';
@@ -251,6 +319,7 @@
       body: JSON.stringify({
         text: text.trim(),
         speaker: 'Bạn',
+        senderId: clientId,
         langHint: selfLangCode,
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
@@ -341,6 +410,7 @@
         var form = new FormData();
         form.append('audio', blob, 'chunk-' + Date.now() + '.webm');
         form.append('speaker', 'Bạn');
+        form.append('senderId', clientId);
         form.append('langHint', selfLangCode);
         form.append('utteranceId', genId());
         fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', body: form })
@@ -550,6 +620,7 @@
 
   window.addEventListener('beforeunload', function () {
     stopMic(); stopCam(); stopDaily();
+    if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     if (ws) try { ws.close(); } catch (e) {}
   });

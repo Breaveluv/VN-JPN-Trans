@@ -15,6 +15,8 @@ class RoomServiceTest {
 
         assertThat(room.code()).matches("[A-Z2-9]{4}-[A-Z2-9]{4}");
         assertThat(service.find(room.code().toLowerCase())).isPresent();
+        assertThat(service.find(room.code().replace("-", "").toLowerCase())).isPresent();
+        assertThat(service.find(room.code().replace("-", " "))).isPresent();
 
         service.end(room.code());
         assertThat(service.find(room.code())).isEmpty();

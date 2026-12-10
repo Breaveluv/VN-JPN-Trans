@@ -50,10 +50,11 @@
       <label class="field">
         <span>Mã phòng 8 ký tự</span>
         <input class="control code" id="roomCodeInput" type="text" name="code"
-               placeholder="K7Q2-MXJ8" maxlength="9" autocomplete="off" spellcheck="false" required>
+               placeholder="K7Q2-MXJ8" autocomplete="off" spellcheck="false" required>
       </label>
-      <p class="hint">Nhập mã do người tạo phòng gửi, không phân biệt hoa thường.</p>
-      <button type="submit" class="btn btn-line">Vào phòng</button>
+      <div class="alert hidden" id="joinError" role="alert" style="margin:0"></div>
+      <p class="hint">Nhập mã 8 ký tự (có hoặc không có dấu gạch ngang), hoặc dán link phòng.</p>
+      <button type="submit" class="btn btn-line" id="joinRoomBtn">Vào phòng</button>
     </form>
   </div>
 
@@ -129,10 +130,27 @@
 
 <script>
   (function () {
+    function extractNormalizedCode(val) {
+      var str = (val || '').trim();
+      var urlMatch = str.match(/[?&]code=([A-Za-z0-9-]+)/i);
+      if (urlMatch) str = urlMatch[1];
+      var clean = str.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      return clean.length === 8 ? (clean.slice(0, 4) + '-' + clean.slice(4)) : clean;
+    }
+
     var input = document.getElementById('roomCodeInput');
+    var joinError = document.getElementById('joinError');
+    var joinBtn = document.getElementById('joinRoomBtn');
+
     if (input) {
       input.addEventListener('input', function () {
-        var raw = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        if (joinError) joinError.classList.add('hidden');
+        var v = input.value;
+        if (v.indexOf('http') === 0 || v.indexOf('code=') !== -1) {
+          input.value = extractNormalizedCode(v);
+          return;
+        }
+        var raw = v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
         input.value = raw.length > 4 ? raw.slice(0, 4) + '-' + raw.slice(4) : raw;
       });
     }
@@ -163,9 +181,35 @@
 
     document.getElementById('joinRoomForm').addEventListener('submit', function (e) {
       e.preventDefault();
-      var code = (input.value || '').trim().toUpperCase();
-      if (!code) return;
-      window.location.href = '/room.html?code=' + encodeURIComponent(code);
+      var code = extractNormalizedCode(input.value);
+      if (code.length !== 9) {
+        joinError.textContent = 'Mã phòng cần đủ 8 ký tự (VD: K7Q2-MXJ8).';
+        joinError.classList.remove('hidden');
+        return;
+      }
+      joinBtn.disabled = true;
+      joinBtn.textContent = 'Đang kiểm tra phòng…';
+      joinError.classList.add('hidden');
+      fetch('/api/rooms/' + encodeURIComponent(code) + '/status')
+        .then(function (r) { return r.json(); })
+        .then(function (status) {
+          if (!status || !status.exists) {
+            joinError.textContent = 'Không tìm thấy phòng ' + code + '. Kiểm tra lại mã phòng hoặc tạo phòng mới.';
+            joinError.classList.remove('hidden');
+            joinBtn.disabled = false;
+            joinBtn.textContent = 'Vào phòng';
+            return;
+          }
+          // Tự động chọn ngôn ngữ đối diện với người tạo phòng
+          var partnerLang = status.language === '日本語' ? 'Tiếng Việt' : '日本語';
+          window.location.href = '/room.html?code=' + encodeURIComponent(code) + '&lang=' + encodeURIComponent(partnerLang);
+        })
+        .catch(function () {
+          joinError.textContent = 'Không thể kết nối máy chủ để kiểm tra phòng.';
+          joinError.classList.remove('hidden');
+          joinBtn.disabled = false;
+          joinBtn.textContent = 'Vào phòng';
+        });
     });
   })();
 </script>

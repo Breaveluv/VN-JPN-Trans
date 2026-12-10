@@ -15,6 +15,10 @@ const OFFLINE_FALLBACK = {
 };
 
 function normalizeCode(code) {
+  const clean = (code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length === 8) {
+    return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+  }
   return (code || '').trim().toUpperCase();
 }
 
@@ -211,15 +215,17 @@ async function createDailySession(roomCode, env) {
   };
 }
 
-// Durable Object quản lý từng phòng họp (WebSocket realtime + chỉ số độ trễ)
+// Durable Object quản lý từng phòng họp (WebSocket realtime + trạng thái tồn tại + số người trong phòng)
 export class RoomHub {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.createdAt = Date.now();
     this.provisionalLatencies = [];
     this.finalLatencies = [];
-    this.roomInfo = null;
+  }
+
+  async getRoomInfo() {
+    return (await this.state.storage.get('roomInfo')) || null;
   }
 
   computeMetrics() {
@@ -244,6 +250,26 @@ export class RoomHub {
     }
   }
 
+  broadcastPresence() {
+    const participants = this.state.getWebSockets().length;
+    this.broadcast({ type: 'presence', participants });
+  }
+
+  webSocketMessage(ws, message) {
+    // Giữ kết nối WebSocket (ping/pong)
+    if (message === 'ping') {
+      try { ws.send(JSON.stringify({ type: 'pong' })); } catch (_) {}
+    }
+  }
+
+  webSocketClose() {
+    this.broadcastPresence();
+  }
+
+  webSocketError() {
+    this.broadcastPresence();
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
 
@@ -252,26 +278,33 @@ export class RoomHub {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.state.acceptWebSocket(server);
+      this.broadcastPresence();
       return new Response(null, { status: 101, webSocket: client });
     }
 
     if (url.pathname.endsWith('/init') && request.method === 'POST') {
       const body = await request.json();
-      this.roomInfo = {
+      const roomInfo = {
         code: normalizeCode(body.code),
         language: body.language || 'Tiếng Việt',
         createdAt: Date.now(),
+        active: true,
       };
-      this.createdAt = this.roomInfo.createdAt;
-      return jsonResponse(this.roomInfo);
+      await this.state.storage.put('roomInfo', roomInfo);
+      return jsonResponse(roomInfo);
     }
 
     if (url.pathname.endsWith('/status')) {
+      const info = await this.getRoomInfo();
+      const exists = Boolean(info && info.active);
       return jsonResponse({
-        roomCode: this.roomInfo?.code || '',
+        exists,
+        roomCode: info?.code || '',
+        language: info?.language || 'Tiếng Việt',
+        participants: this.state.getWebSockets().length,
         cloudAsrEnabled: Boolean(this.env.OPENAI_API_KEY),
         dailyEnabled: Boolean(this.env.DAILY_API_KEY),
-        createdAt: this.createdAt,
+        createdAt: info?.createdAt || 0,
         metrics: this.computeMetrics(),
       });
     }
@@ -286,12 +319,17 @@ export class RoomHub {
         if (event.provisional) this.provisionalLatencies.push(event.latencyMs);
         else this.finalLatencies.push(event.latencyMs);
       }
-      this.broadcast(event);
+      this.broadcast({ type: 'subtitle', ...event });
       return jsonResponse(event);
     }
 
     if (url.pathname.endsWith('/leave') && request.method === 'POST') {
-      const seconds = Math.max(1, Math.floor((Date.now() - this.createdAt) / 1000));
+      const info = await this.getRoomInfo();
+      const createdAt = info?.createdAt || Date.now();
+      const seconds = Math.max(1, Math.floor((Date.now() - createdAt) / 1000));
+      if (info && this.state.getWebSockets().length <= 1) {
+        await this.state.storage.put('roomInfo', { ...info, active: false });
+      }
       return jsonResponse({ durationSeconds: seconds });
     }
 
@@ -360,6 +398,7 @@ export default {
         const tr = await translateText(text, src, dst, env);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),
+          senderId: req.senderId || '',
           roomCode: code,
           speaker: req.speaker || 'Bạn',
           sourceLang: src,
@@ -383,6 +422,7 @@ export default {
         const form = await request.formData();
         const audio = form.get('audio');
         const speaker = form.get('speaker') || 'Bạn';
+        const senderId = form.get('senderId') || '';
         const langHint = form.get('langHint') || 'vi';
         const utteranceId = form.get('utteranceId') || crypto.randomUUID();
 
@@ -402,6 +442,7 @@ export default {
         const tr = await translateText(stt.text, stt.detectedLang, dst, env);
         const event = {
           utteranceId,
+          senderId,
           roomCode: code,
           speaker,
           sourceLang: stt.detectedLang,

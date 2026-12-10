@@ -73,6 +73,8 @@
   var camBtnText = document.getElementById('camBtnText');
   var localVideo = document.getElementById('localVideo');
   var selfPlaceholder = document.getElementById('selfPlaceholder');
+  var remoteVideo = document.getElementById('remoteVideo');
+  var partnerPlaceholder = document.getElementById('partnerPlaceholder');
   var localStage = document.getElementById('localStage');
   var dailyStage = document.getElementById('dailyStage');
   var dailyToggleBtn = document.getElementById('dailyToggleBtn');
@@ -112,6 +114,147 @@
   var ws = null;
   var wsReconnectTimer = null;
   var wsPingTimer = null;
+  var rtcPc = null;
+  var rtcIceQueue = [];
+  var isMakingOffer = false;
+
+  var RTC_CONFIG = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' }
+    ]
+  };
+
+  function sendSignal(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      msg.senderId = clientId;
+      try { ws.send(JSON.stringify(msg)); } catch (e) {}
+    }
+  }
+
+  function clearRemoteVideo() {
+    if (remoteVideo) {
+      remoteVideo.srcObject = null;
+      remoteVideo.classList.add('hidden');
+    }
+    if (partnerPlaceholder) partnerPlaceholder.classList.remove('hidden');
+  }
+
+  function closeRtc() {
+    if (rtcPc) {
+      try { rtcPc.close(); } catch (e) {}
+      rtcPc = null;
+    }
+    rtcIceQueue = [];
+    clearRemoteVideo();
+  }
+
+  function ensurePeerConnection() {
+    if (rtcPc) return rtcPc;
+    rtcPc = new RTCPeerConnection(RTC_CONFIG);
+
+    rtcPc.onicecandidate = function (ev) {
+      if (ev.candidate) {
+        sendSignal({ type: 'rtc-ice', candidate: ev.candidate });
+      }
+    };
+
+    rtcPc.ontrack = function (ev) {
+      var stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+      if (remoteVideo) {
+        remoteVideo.srcObject = stream;
+        remoteVideo.classList.remove('hidden');
+        remoteVideo.play().catch(function () {});
+      }
+      if (partnerPlaceholder) partnerPlaceholder.classList.add('hidden');
+    };
+
+    rtcPc.onconnectionstatechange = function () {
+      if (!rtcPc) return;
+      if (rtcPc.connectionState === 'disconnected' || rtcPc.connectionState === 'failed' || rtcPc.connectionState === 'closed') {
+        clearRemoteVideo();
+      }
+    };
+
+    syncLocalTracksToPeer();
+    return rtcPc;
+  }
+
+  function syncLocalTracksToPeer() {
+    if (!rtcPc) return;
+    var desiredTracks = [];
+    if (videoStream) videoStream.getVideoTracks().forEach(function (t) { desiredTracks.push({ track: t, stream: videoStream }); });
+    if (audioStream) audioStream.getAudioTracks().forEach(function (t) { desiredTracks.push({ track: t, stream: audioStream }); });
+
+    var senders = rtcPc.getSenders();
+    desiredTracks.forEach(function (item) {
+      var existing = senders.find(function (s) { return s.track && s.track.kind === item.track.kind; });
+      if (existing) {
+        if (existing.track !== item.track) existing.replaceTrack(item.track).catch(function () {});
+      } else {
+        rtcPc.addTrack(item.track, item.stream);
+      }
+    });
+  }
+
+  function startOfferNegotiation() {
+    if (isMakingOffer) return;
+    var pc = ensurePeerConnection();
+    syncLocalTracksToPeer();
+    isMakingOffer = true;
+    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
+      .then(function (offer) { return pc.setLocalDescription(offer); })
+      .then(function () {
+        sendSignal({ type: 'rtc-offer', sdp: pc.localDescription });
+      })
+      .catch(function () {})
+      .finally(function () { isMakingOffer = false; });
+  }
+
+  function handleRtcSignal(msg) {
+    if (!msg || msg.senderId === clientId) return;
+    if (msg.type === 'rtc-ready') {
+      // Người mới vào phòng → nếu mình đang có cam/mic thì gửi offer ngay
+      if (videoStream || audioStream) {
+        startOfferNegotiation();
+      }
+      return;
+    }
+    if (msg.type === 'rtc-offer' && msg.sdp) {
+      var pc = ensurePeerConnection();
+      pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+        .then(function () {
+          syncLocalTracksToPeer();
+          return pc.createAnswer();
+        })
+        .then(function (answer) { return pc.setLocalDescription(answer); })
+        .then(function () {
+          sendSignal({ type: 'rtc-answer', sdp: pc.localDescription });
+          while (rtcIceQueue.length) {
+            pc.addIceCandidate(new RTCIceCandidate(rtcIceQueue.shift())).catch(function () {});
+          }
+        })
+        .catch(function () {});
+      return;
+    }
+    if (msg.type === 'rtc-answer' && msg.sdp && rtcPc) {
+      rtcPc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+        .then(function () {
+          while (rtcIceQueue.length) {
+            rtcPc.addIceCandidate(new RTCIceCandidate(rtcIceQueue.shift())).catch(function () {});
+          }
+        })
+        .catch(function () {});
+      return;
+    }
+    if (msg.type === 'rtc-ice' && msg.candidate) {
+      if (rtcPc && rtcPc.remoteDescription) {
+        rtcPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function () {});
+      } else {
+        rtcIceQueue.push(msg.candidate);
+      }
+    }
+  }
 
   function genId() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
@@ -181,6 +324,7 @@
     ws.onopen = function () {
       wsStatus.textContent = 'WS: Đã kết nối';
       wsStatus.classList.add('ok');
+      sendSignal({ type: 'rtc-ready' });
       if (wsPingTimer) clearInterval(wsPingTimer);
       wsPingTimer = setInterval(function () {
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -194,6 +338,11 @@
         if (payload.type === 'pong') return;
         if (payload.type === 'presence') {
           updatePresence(payload.participants);
+          if (payload.participants < 2) closeRtc();
+          return;
+        }
+        if (payload.type && payload.type.indexOf('rtc-') === 0) {
+          handleRtcSignal(payload);
           return;
         }
         renderSubtitleEvent(payload);
@@ -533,6 +682,7 @@
         }
         startChunkRecording(stream);
         startBrowserSpeechRecognition();
+        startOfferNegotiation();
         liveBadge.classList.add('is-live');
         liveText.textContent = 'Đang thu âm';
         micToggleBtn.classList.add('live-on');
@@ -562,6 +712,7 @@
         selfPlaceholder.classList.add('hidden');
         camToggleBtn.classList.add('live-on');
         camBtnText.textContent = 'Tắt camera';
+        startOfferNegotiation();
       })
       .catch(function () { showAlert('Không thể mở camera.'); });
   });
@@ -619,7 +770,7 @@
   });
 
   window.addEventListener('beforeunload', function () {
-    stopMic(); stopCam(); stopDaily();
+    stopMic(); stopCam(); stopDaily(); closeRtc();
     if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     if (ws) try { ws.close(); } catch (e) {}

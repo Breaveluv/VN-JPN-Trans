@@ -256,10 +256,22 @@ export class RoomHub {
   }
 
   webSocketMessage(ws, message) {
-    // Giữ kết nối WebSocket (ping/pong)
     if (message === 'ping') {
       try { ws.send(JSON.stringify({ type: 'pong' })); } catch (_) {}
+      return;
     }
+    // Chuyển tiếp tín hiệu WebRTC P2P (offer / answer / ice / ready) cho người còn lại trong phòng
+    try {
+      const data = JSON.parse(String(message));
+      if (data && typeof data.type === 'string' && data.type.startsWith('rtc-')) {
+        const raw = JSON.stringify(data);
+        for (const peer of this.state.getWebSockets()) {
+          if (peer !== ws) {
+            try { peer.send(raw); } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   webSocketClose() {

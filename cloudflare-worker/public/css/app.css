@@ -125,6 +125,7 @@ a{color:inherit}
 .frame{position:relative;background:var(--ink-2);border:1px solid var(--line);border-radius:var(--r);aspect-ratio:16/9;max-height:260px;width:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;transition:border-color .25s}
 .seat.speaking .frame{border-color:var(--amber);box-shadow:0 0 0 1px rgba(233,162,59,.35)}
 .video-feed{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#remoteVideo{transform:none}
 .frame-placeholder{display:flex;flex-direction:column;align-items:center;gap:10px}
 .avatar{width:54px;height:54px;border-radius:50%;background:var(--ink-3);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font:600 20px var(--serif);color:var(--amber)}
 .avatar-jp{font-family:var(--jp);color:var(--paper-2)}

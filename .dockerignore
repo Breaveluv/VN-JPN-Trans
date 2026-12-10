@@ -1,0 +1,9 @@
+.git
+.gradle
+build
+target
+out
+cloudflare-worker
+application-local.properties
+.env
+*.md

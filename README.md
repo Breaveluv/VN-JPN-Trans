@@ -17,6 +17,16 @@ Chạy test:
 
     .\gradlew.bat test
 
+## Chạy bằng Docker Compose
+
+Sao chép `.env.example` thành `.env` (điền `DAILY_API_KEY` / `OPENAI_API_KEY` nếu có), rồi chạy:
+
+    docker compose up --build -d
+
+Mở http://localhost:8081. Dừng container:
+
+    docker compose down
+
 ## Cấu trúc
 
     src/main/java/vn/jpvn/translate/

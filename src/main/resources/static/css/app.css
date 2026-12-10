@@ -27,6 +27,10 @@ a{color:inherit}
 .mark-jp{font:500 22px/1 var(--jp);color:var(--amber)}
 .mark-vn{font:600 15px/1 var(--serif);letter-spacing:.14em}
 .masthead-right{display:flex;align-items:center;gap:14px}
+.nav-links{display:flex;align-items:center;gap:8px}
+.nav-link{font-size:13px;font-weight:500;color:var(--paper-3);text-decoration:none;padding:7px 12px;border-radius:8px;transition:color .2s,background .2s}
+.nav-link:hover{color:var(--paper);background:rgba(255,255,255,.04)}
+.nav-link.active{color:var(--amber-2);background:rgba(233,162,59,.1)}
 .masthead-note{font-size:13px;color:var(--paper-3)}
 .pill-badge{font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--amber-2);border:1px solid rgba(233,162,59,.35);background:rgba(233,162,59,.08);padding:4px 9px;border-radius:999px}
 
@@ -125,6 +129,7 @@ a{color:inherit}
 .frame{position:relative;background:var(--ink-2);border:1px solid var(--line);border-radius:var(--r);aspect-ratio:16/9;max-height:260px;width:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;transition:border-color .25s}
 .seat.speaking .frame{border-color:var(--amber);box-shadow:0 0 0 1px rgba(233,162,59,.35)}
 .video-feed{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#remoteVideo{transform:none}
 .frame-placeholder{display:flex;flex-direction:column;align-items:center;gap:10px}
 .avatar{width:54px;height:54px;border-radius:50%;background:var(--ink-3);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font:600 20px var(--serif);color:var(--amber)}
 .avatar-jp{font-family:var(--jp);color:var(--paper-2)}
@@ -169,7 +174,17 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
 .captions-scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px}
 .captions-list{display:flex;flex-direction:column;gap:12px}
 
-.cap-row{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:12px 14px;border-radius:10px;background:rgba(14,17,22,.45);border:1px solid rgba(41,48,64,.65);animation:rise .28s ease-out}
+.cap-row{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:12px 14px;border-radius:10px;background:rgba(14,17,22,.45);border:1px solid rgba(41,48,64,.65);animation:rise .28s ease-out;cursor:pointer}
+.cap-row:hover{border-color:rgba(233,162,59,.4)}
+
+/* F08 Chatbot song ngữ */
+.chat-panel{gap:12px}
+.chat-focus{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:8px;background:rgba(233,162,59,.08);border:1px solid rgba(233,162,59,.3);font-size:13px;color:var(--paper-2)}
+.chat-log{display:flex;flex-direction:column;gap:10px;max-height:260px;overflow-y:auto;padding:10px;border-radius:8px;background:var(--ink);border:1px solid var(--line)}
+.chat-msg{padding:10px 12px;border-radius:8px;font-size:14px;line-height:1.5;white-space:pre-line}
+.chat-msg.user{background:var(--ink-3);color:var(--paper);align-self:flex-end;max-width:85%}
+.chat-msg.bot{background:rgba(233,162,59,.07);border:1px solid rgba(233,162,59,.25);color:var(--paper)}
+.chat-msg.bot .jp-reply{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);color:var(--paper-2);font-family:var(--jp)}
 .cap-row.provisional{border-style:dashed;border-color:rgba(233,162,59,.45);background:rgba(233,162,59,.05)}
 .cap-cell{display:flex;flex-direction:column;gap:4px}
 .cap-meta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--paper-3)}

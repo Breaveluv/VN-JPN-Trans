@@ -1,9 +1,12 @@
-// JP-VN Translate · Cloudflare Worker + Durable Object (RoomHub)
-// Chạy miễn phí 24/7 trên *.workers.dev với WebSocket realtime, Daily Video, Whisper & MyMemory
+// JP-VN Translate · Cloudflare Worker + Durable Object (RoomHub với SQLite bền vững)
+// Hỗ trợ đầy đủ F01-F09: WebSocket realtime, WebRTC P2P, Daily, Whisper/MyMemory, Transcript SQLite (.txt), Chatbot song ngữ, Dịch tài liệu + Glossary
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PROVISIONAL_TARGET_MS = 2000;
 const FINAL_TARGET_MS = 4000;
+const MAX_CHAT_TURNS = 20;
+
+const BLOCKED_CONTENT = /(hack|ddos|malware|ransomware|exploit|\bbom\b|vũ khí|tự tử|ma túy|porn|xxx|\bsex\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)/i;
 
 const OFFLINE_FALLBACK = {
   'xin chào': 'こんにちは',
@@ -71,6 +74,27 @@ function jsonResponse(data, status = 200) {
   });
 }
 
+function parseGlossary(raw) {
+  const pairs = [];
+  if (!raw || !raw.trim()) return pairs;
+  for (const line of raw.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    let idx = t.indexOf('=');
+    if (idx <= 0) idx = t.indexOf(':');
+    if (idx > 0 && idx < t.length - 1) {
+      const term = t.slice(0, idx).trim();
+      const target = t.slice(idx + 1).trim();
+      if (term && target) pairs.push([term, target]);
+    }
+  }
+  return pairs;
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 async function translateText(text, sourceLang, targetLang, env) {
   const start = Date.now();
   const src = normalizeLang(sourceLang);
@@ -79,17 +103,13 @@ async function translateText(text, sourceLang, targetLang, env) {
     return { translatedText: '', sourceLang: src, targetLang: dst, provider: 'empty', latencyMs: 0 };
   }
 
-  // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
   if (env.OPENAI_API_KEY) {
     try {
       const srcName = src === 'ja' ? 'Japanese' : 'Vietnamese';
       const dstName = dst === 'ja' ? 'Japanese' : 'Vietnamese';
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${env.OPENAI_API_KEY}`,
-        },
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
         body: JSON.stringify({
           model: 'gpt-4o-mini',
           temperature: 0.2,
@@ -112,7 +132,6 @@ async function translateText(text, sourceLang, targetLang, env) {
     } catch (_) {}
   }
 
-  // 2. Dịch miễn phí qua MyMemory
   try {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.trim())}&langpair=${encodeURIComponent(`${src}|${dst}`)}`;
     const res = await fetch(url);
@@ -125,9 +144,29 @@ async function translateText(text, sourceLang, targetLang, env) {
     }
   } catch (_) {}
 
-  // 3. Dự phòng cục bộ
   const fb = OFFLINE_FALLBACK[text.trim().toLowerCase()] || `[${dst.toUpperCase()}] ${text.trim()}`;
   return { translatedText: fb, sourceLang: src, targetLang: dst, provider: 'offline-fallback', latencyMs: Date.now() - start };
+}
+
+async function translateSegmentWithGlossary(text, src, dst, glossary, env) {
+  let working = text;
+  const placeholders = [];
+  let hits = 0;
+  for (const [term, replacement] of glossary) {
+    const re = new RegExp(escapeRegExp(term), 'gi');
+    if (re.test(working)) {
+      const token = `__GLOSS_${placeholders.length}__`;
+      working = working.replace(re, token);
+      placeholders.push([token, replacement]);
+      hits++;
+    }
+  }
+  const tr = await translateText(working, src, dst, env);
+  let out = tr.translatedText;
+  for (const [token, replacement] of placeholders) {
+    out = out.split(token).join(replacement);
+  }
+  return { text: out, hits };
 }
 
 async function transcribeWithWhisper(audioBlob, filename, langHint, env) {
@@ -161,39 +200,25 @@ async function transcribeWithWhisper(audioBlob, filename, langHint, env) {
 
 async function createDailySession(roomCode, env) {
   if (!env.DAILY_API_KEY) {
-    return {
-      enabled: false,
-      roomUrl: '',
-      token: '',
-      message: 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.',
-    };
+    return { enabled: false, roomUrl: '', token: '', message: 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.' };
   }
   const dailyRoomName = `jpvn-${normalizeCode(roomCode).toLowerCase()}`;
   const exp = Math.floor(Date.now() / 1000) + 7200;
-  const headers = {
-    'content-type': 'application/json',
-    authorization: `Bearer ${env.DAILY_API_KEY}`,
-  };
+  const headers = { 'content-type': 'application/json', authorization: `Bearer ${env.DAILY_API_KEY}` };
 
   let roomUrl = '';
   const createRes = await fetch('https://api.daily.co/v1/rooms', {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      name: dailyRoomName,
-      privacy: 'private',
-      properties: { exp, max_participants: 2, enable_chat: false },
-    }),
+    body: JSON.stringify({ name: dailyRoomName, privacy: 'private', properties: { exp, max_participants: 2, enable_chat: false } }),
   });
 
   if (createRes.ok) {
-    const data = await createRes.json();
-    roomUrl = data?.url || '';
+    roomUrl = (await createRes.json())?.url || '';
   } else {
     const getRes = await fetch(`https://api.daily.co/v1/rooms/${dailyRoomName}`, { headers });
     if (getRes.ok) {
-      const data = await getRes.json();
-      roomUrl = data?.url || '';
+      roomUrl = (await getRes.json())?.url || '';
     } else {
       const errText = await createRes.text();
       return { enabled: false, roomUrl: '', token: '', message: `Lỗi Daily API (${createRes.status}): ${errText.slice(0, 120)}` };
@@ -206,16 +231,63 @@ async function createDailySession(roomCode, env) {
     body: JSON.stringify({ properties: { room_name: dailyRoomName, exp } }),
   });
   const tokenData = tokenRes.ok ? await tokenRes.json() : {};
-
-  return {
-    enabled: true,
-    roomUrl,
-    token: tokenData?.token || '',
-    message: 'Sẵn sàng kết nối Daily.',
-  };
+  return { enabled: true, roomUrl, token: tokenData?.token || '', message: 'Sẵn sàng kết nối Daily.' };
 }
 
-// Durable Object quản lý từng phòng họp (WebSocket realtime + trạng thái tồn tại + số người trong phòng)
+async function askBilingualBot(question, focusSentence, recent, used, remaining, env) {
+  if (env.OPENAI_API_KEY) {
+    try {
+      const ctx = recent.map((e) => `- ${e.speaker}: ${e.originalText} => ${e.translatedText}`).join('\n');
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.3,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content: 'You are a bilingual Japanese-Vietnamese language tutor assisting a live conversation. Explain vocabulary, grammar, nuance, or polite forms (keigo) concisely. ALWAYS respond in strict JSON with two keys: "vi" and "ja".',
+            },
+            {
+              role: 'user',
+              content: `Recent context:\n${ctx || '(none)'}\n${focusSentence ? `Focused sentence: ${focusSentence}\n` : ''}Question: ${question}`,
+            },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
+        if (parsed.vi && parsed.ja) {
+          return { allowed: true, answerVi: parsed.vi, answerJa: parsed.ja, usedTurns: used, remainingTurns: remaining, provider: 'openai', notice: '' };
+        }
+      }
+    } catch (_) {}
+  }
+
+  const targetText = (focusSentence && focusSentence.trim())
+    || (recent.length ? recent[recent.length - 1].originalText : question);
+  const lang = detectLang(targetText, 'vi');
+  const opp = oppositeLang(lang);
+  const tr = await translateText(targetText, lang, opp, env);
+
+  const isKeigo = /lịch sự|keigo|敬語/i.test(question);
+  const answerVi = `Câu đang xét: "${targetText}"\n• Nghĩa tương đương: ${tr.translatedText}\n`
+    + (isKeigo
+      ? '• Gợi ý nói lịch sự (Keigo): thêm 「〜いただけますでしょうか」 hoặc 「よろしくお願いいたします」 ở cuối câu khi trao đổi với đối tác Nhật.'
+      : `• Ngữ cảnh hội thoại: đang lưu ${recent.length} câu đã chốt trong SQLite. Bạn có thể hỏi về Keigo hoặc bấm chọn từng dòng phụ đề.`);
+
+  const answerJa = `対象文：「${targetText}」\n• 対訳：${tr.translatedText}\n`
+    + (isKeigo
+      ? '• 丁寧な表現：ビジネス場面では文末に「〜いただけますでしょうか」「よろしくお願いいたします」を添えると自然です。'
+      : `• 会話履歴：現在 ${recent.length} 件の確定字幕を保存しています。敬語や言い換えについても質問できます。`);
+
+  return { allowed: true, answerVi, answerJa, usedTurns: used, remainingTurns: remaining, provider: 'bilingual-helper', notice: '' };
+}
+
+// Durable Object quản lý phòng họp với SQLite bền vững (F04, F06, F07, F08)
 export class RoomHub {
   constructor(state, env) {
     this.state = state;
@@ -226,6 +298,10 @@ export class RoomHub {
 
   async getRoomInfo() {
     return (await this.state.storage.get('roomInfo')) || null;
+  }
+
+  async getTranscript() {
+    return (await this.state.storage.get('transcript')) || [];
   }
 
   computeMetrics() {
@@ -244,15 +320,12 @@ export class RoomHub {
   broadcast(payload) {
     const msg = JSON.stringify(payload);
     for (const ws of this.state.getWebSockets()) {
-      try {
-        ws.send(msg);
-      } catch (_) {}
+      try { ws.send(msg); } catch (_) {}
     }
   }
 
   broadcastPresence() {
-    const participants = this.state.getWebSockets().length;
-    this.broadcast({ type: 'presence', participants });
+    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length });
   }
 
   webSocketMessage(ws, message) {
@@ -260,7 +333,6 @@ export class RoomHub {
       try { ws.send(JSON.stringify({ type: 'pong' })); } catch (_) {}
       return;
     }
-    // Chuyển tiếp tín hiệu WebRTC P2P (offer / answer / ice / ready) cho người còn lại trong phòng
     try {
       const data = JSON.parse(String(message));
       if (data && typeof data.type === 'string' && data.type.startsWith('rtc-')) {
@@ -274,18 +346,12 @@ export class RoomHub {
     } catch (_) {}
   }
 
-  webSocketClose() {
-    this.broadcastPresence();
-  }
-
-  webSocketError() {
-    this.broadcastPresence();
-  }
+  webSocketClose() { this.broadcastPresence(); }
+  webSocketError() { this.broadcastPresence(); }
 
   async fetch(request) {
     const url = new URL(request.url);
 
-    // WebSocket realtime kết nối vào phòng
     if (request.headers.get('Upgrade') === 'websocket') {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
@@ -308,12 +374,15 @@ export class RoomHub {
 
     if (url.pathname.endsWith('/status')) {
       const info = await this.getRoomInfo();
-      const exists = Boolean(info && info.active);
+      const transcript = await this.getTranscript();
+      const chatTurns = (await this.state.storage.get('chatTurns')) || 0;
       return jsonResponse({
-        exists,
+        exists: Boolean(info && info.active),
         roomCode: info?.code || '',
         language: info?.language || 'Tiếng Việt',
         participants: this.state.getWebSockets().length,
+        transcriptCount: transcript.length,
+        remainingChatTurns: Math.max(0, MAX_CHAT_TURNS - chatTurns),
         cloudAsrEnabled: Boolean(this.env.OPENAI_API_KEY),
         dailyEnabled: Boolean(this.env.DAILY_API_KEY),
         createdAt: info?.createdAt || 0,
@@ -331,18 +400,106 @@ export class RoomHub {
         if (event.provisional) this.provisionalLatencies.push(event.latencyMs);
         else this.finalLatencies.push(event.latencyMs);
       }
+      if (!event.provisional && event.originalText) {
+        const list = await this.getTranscript();
+        const filtered = list.filter((e) => e.utteranceId !== event.utteranceId);
+        filtered.push({
+          utteranceId: event.utteranceId,
+          time: event.time || nowTimeStr(),
+          speaker: event.speaker || 'Bạn',
+          sourceLang: event.sourceLang || 'vi',
+          targetLang: event.targetLang || 'ja',
+          originalText: event.originalText,
+          translatedText: event.translatedText || '',
+        });
+        await this.state.storage.put('transcript', filtered);
+      }
       this.broadcast({ type: 'subtitle', ...event });
       return jsonResponse(event);
+    }
+
+    if (url.pathname.endsWith('/transcript')) {
+      const info = await this.getRoomInfo();
+      const entries = await this.getTranscript();
+      return jsonResponse({ roomCode: info?.code || '', entries });
+    }
+
+    if (url.pathname.endsWith('/transcript.txt')) {
+      const info = await this.getRoomInfo();
+      const code = info?.code || 'ROOM';
+      const entries = await this.getTranscript();
+      const lines = [
+        '==================================================',
+        'JP-VN TRANSLATE · BẢN GHI HỘI THOẠI SONG NGỮ',
+        `Mã phòng: ${code}`,
+        `Tổng số câu: ${entries.length}`,
+        '==================================================',
+        '',
+      ];
+      if (!entries.length) {
+        lines.push('(Chưa có câu hội thoại nào được ghi nhận trong phòng này.)');
+      } else {
+        for (const e of entries) {
+          lines.push(`[${e.time}] ${e.speaker} (${e.sourceLang.toUpperCase()} -> ${e.targetLang.toUpperCase()})`);
+          lines.push(`  Gốc : ${e.originalText}`);
+          lines.push(`  Dịch: ${e.translatedText}`);
+          lines.push('');
+        }
+      }
+      return new Response(lines.join('\n'), {
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'content-disposition': `attachment; filename="transcript-${code}.txt"`,
+        },
+      });
+    }
+
+    if (url.pathname.endsWith('/chat') && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const q = (body.question || '').trim();
+      const focus = (body.focusSentence || '').trim();
+      const usedNow = (await this.state.storage.get('chatTurns')) || 0;
+
+      if (!q) {
+        return jsonResponse({
+          allowed: false, answerVi: 'Vui lòng nhập câu hỏi.', answerJa: '質問を入力してください。',
+          usedTurns: usedNow, remainingTurns: Math.max(0, MAX_CHAT_TURNS - usedNow), provider: 'validation', notice: 'Câu hỏi trống',
+        });
+      }
+      if (BLOCKED_CONTENT.test(q) || (focus && BLOCKED_CONTENT.test(focus))) {
+        return jsonResponse({
+          allowed: false,
+          answerVi: 'Nội dung này không nằm trong phạm vi hỗ trợ học ngôn ngữ của trợ lý.',
+          answerJa: 'この内容は言語学習サポートの対象外のため回答できません。',
+          usedTurns: usedNow, remainingTurns: Math.max(0, MAX_CHAT_TURNS - usedNow), provider: 'content-filter', notice: 'Đã chặn bởi bộ lọc nội dung',
+        });
+      }
+      if (usedNow >= MAX_CHAT_TURNS) {
+        return jsonResponse({
+          allowed: false,
+          answerVi: `Phòng này đã dùng hết ${MAX_CHAT_TURNS} lượt hỏi đáp trợ lý.`,
+          answerJa: `このルームのチャットボット利用回数上限（${MAX_CHAT_TURNS}回）に達しました。`,
+          usedTurns: MAX_CHAT_TURNS, remainingTurns: 0, provider: 'rate-limit', notice: 'Đã đạt giới hạn lượt',
+        });
+      }
+
+      const nextUsed = usedNow + 1;
+      await this.state.storage.put('chatTurns', nextUsed);
+      const transcript = await this.getTranscript();
+      const recent = transcript.slice(-8);
+      const reply = await askBilingualBot(q, focus, recent, nextUsed, Math.max(0, MAX_CHAT_TURNS - nextUsed), this.env);
+      return jsonResponse(reply);
     }
 
     if (url.pathname.endsWith('/leave') && request.method === 'POST') {
       const info = await this.getRoomInfo();
       const createdAt = info?.createdAt || Date.now();
       const seconds = Math.max(1, Math.floor((Date.now() - createdAt) / 1000));
+      const transcript = await this.getTranscript();
       if (info && this.state.getWebSockets().length <= 1) {
         await this.state.storage.put('roomInfo', { ...info, active: false });
       }
-      return jsonResponse({ durationSeconds: seconds });
+      return jsonResponse({ durationSeconds: seconds, transcriptCount: transcript.length });
     }
 
     return jsonResponse({ error: 'Not found' }, 404);
@@ -360,14 +517,73 @@ export default {
       const code = randomRoomCode();
       const language = body.language || 'Tiếng Việt';
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
-      await stub.fetch('https://room/init', {
-        method: 'POST',
-        body: JSON.stringify({ code, language }),
-      });
+      await stub.fetch('https://room/init', { method: 'POST', body: JSON.stringify({ code, language }) });
       return jsonResponse({ code, language });
     }
 
-    // 2. WebSocket kết nối phòng: /ws?room=XXXX-XXXX
+    // 2. F09: Dịch tài liệu văn bản (.txt / .csv) kèm Glossary (không lưu trên server)
+    if (path === '/api/documents/translate' && request.method === 'POST') {
+      const form = await request.formData();
+      const file = form.get('file');
+      const src = normalizeLang(form.get('sourceLang') || 'vi');
+      const dst = normalizeLang(form.get('targetLang') || oppositeLang(src));
+      const glossary = parseGlossary(String(form.get('glossary') || ''));
+
+      if (!file || typeof file === 'string') {
+        return jsonResponse({ error: 'Vui lòng chọn file tài liệu.' }, 400);
+      }
+      const name = file.name || 'document.txt';
+      const lower = name.toLowerCase();
+      if (!lower.endsWith('.txt') && !lower.endsWith('.csv') && !lower.endsWith('.md')) {
+        return jsonResponse({
+          error: 'Bản Cloudflare Workers hỗ trợ dịch trực tiếp .txt, .csv, .md. Với file Word (.docx), Excel (.xlsx), PDF hãy dùng bản Spring Boot local/Docker.',
+        }, 400);
+      }
+
+      const rawText = await file.text();
+      const lines = rawText.split(/\r?\n/);
+      const outLines = [];
+      let translatedSegments = 0;
+      let glossaryHits = 0;
+
+      for (const line of lines) {
+        if (!line.trim()) {
+          outLines.push('');
+          continue;
+        }
+        if (lower.endsWith('.csv')) {
+          const cells = line.split(',');
+          const translatedCells = [];
+          for (const c of cells) {
+            if (!c.trim() || /^\d+([.,]\d+)?$/.test(c.trim())) {
+              translatedCells.push(c);
+            } else {
+              const r = await translateSegmentWithGlossary(c.trim(), src, dst, glossary, env);
+              translatedSegments++;
+              glossaryHits += r.hits;
+              translatedCells.push(r.text);
+            }
+          }
+          outLines.push(translatedCells.join(','));
+        } else {
+          const r = await translateSegmentWithGlossary(line, src, dst, glossary, env);
+          translatedSegments++;
+          glossaryHits += r.hits;
+          outLines.push(r.text);
+        }
+      }
+
+      const dot = name.lastIndexOf('.');
+      const outputFilename = dot > 0 ? `${name.slice(0, dot)}_${dst}${name.slice(dot)}` : `${name}_${dst}.txt`;
+      return jsonResponse({
+        outputFilename,
+        translatedSegments,
+        glossaryHits,
+        content: outLines.join('\n'),
+      });
+    }
+
+    // 3. WebSocket kết nối phòng
     if (path === '/ws') {
       const code = normalizeCode(url.searchParams.get('room'));
       if (!code) return new Response('Missing room code', { status: 400 });
@@ -375,28 +591,21 @@ export default {
       return stub.fetch(request);
     }
 
-    // 3. Các API theo phòng: /api/rooms/{code}/...
+    // 4. API theo phòng: /api/rooms/{code}/{action}
     const match = path.match(/^\/api\/rooms\/([^/]+)\/([^/]+)$/);
     if (match) {
       const code = normalizeCode(decodeURIComponent(match[1]));
       const action = match[2];
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
 
-      if (action === 'status' && request.method === 'GET') {
-        return stub.fetch('https://room/status');
-      }
-
-      if (action === 'metrics' && request.method === 'GET') {
-        return stub.fetch('https://room/metrics');
-      }
-
-      if (action === 'daily' && request.method === 'GET') {
-        const session = await createDailySession(code, env);
-        return jsonResponse(session);
-      }
-
-      if (action === 'leave' && request.method === 'POST') {
-        return stub.fetch('https://room/leave', { method: 'POST' });
+      if (action === 'status' && request.method === 'GET') return stub.fetch('https://room/status');
+      if (action === 'metrics' && request.method === 'GET') return stub.fetch('https://room/metrics');
+      if (action === 'transcript' && request.method === 'GET') return stub.fetch('https://room/transcript');
+      if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch('https://room/transcript.txt');
+      if (action === 'daily' && request.method === 'GET') return jsonResponse(await createDailySession(code, env));
+      if (action === 'leave' && request.method === 'POST') return stub.fetch('https://room/leave', { method: 'POST' });
+      if (action === 'chat' && request.method === 'POST') {
+        return stub.fetch('https://room/chat', { method: 'POST', body: await request.text() });
       }
 
       if (action === 'utterance' && request.method === 'POST') {
@@ -422,10 +631,7 @@ export default {
           provider: tr.provider,
           time: nowTimeStr(),
         };
-        await stub.fetch('https://room/broadcast', {
-          method: 'POST',
-          body: JSON.stringify(event),
-        });
+        await stub.fetch('https://room/broadcast', { method: 'POST', body: JSON.stringify(event) });
         return jsonResponse(event);
       }
 
@@ -438,17 +644,11 @@ export default {
         const langHint = form.get('langHint') || 'vi';
         const utteranceId = form.get('utteranceId') || crypto.randomUUID();
 
-        if (!audio || typeof audio === 'string') {
-          return jsonResponse({ error: 'Đoạn audio rỗng' }, 400);
-        }
+        if (!audio || typeof audio === 'string') return jsonResponse({ error: 'Đoạn audio rỗng' }, 400);
 
         const stt = await transcribeWithWhisper(audio, audio.name, langHint, env);
-        if (!stt.ok) {
-          return jsonResponse({ receivedBytes: audio.size, cloudAsrEnabled: false, ...stt });
-        }
-        if (!stt.text) {
-          return jsonResponse({ status: 'silence' });
-        }
+        if (!stt.ok) return jsonResponse({ receivedBytes: audio.size, cloudAsrEnabled: false, ...stt });
+        if (!stt.text) return jsonResponse({ status: 'silence' });
 
         const dst = oppositeLang(stt.detectedLang);
         const tr = await translateText(stt.text, stt.detectedLang, dst, env);
@@ -466,15 +666,11 @@ export default {
           provider: `${stt.provider}+${tr.provider}`,
           time: nowTimeStr(),
         };
-        await stub.fetch('https://room/broadcast', {
-          method: 'POST',
-          body: JSON.stringify(event),
-        });
+        await stub.fetch('https://room/broadcast', { method: 'POST', body: JSON.stringify(event) });
         return jsonResponse(event);
       }
     }
 
-    // 4. Phục vụ giao diện tĩnh từ ./public
     return env.ASSETS.fetch(request);
   },
 };

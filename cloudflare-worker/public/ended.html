@@ -40,8 +40,9 @@
   </div>
 
   <div class="row-actions">
-    <a class="btn btn-solid" href="/">Tạo phòng mới</a>
-    <a class="btn btn-line" href="/">Về trang chủ</a>
+    <a class="btn btn-solid" id="downloadTranscriptLink" href="#">Tải transcript (.txt)</a>
+    <a class="btn btn-line" href="/">Tạo phòng mới</a>
+    <a class="btn btn-line" href="/documents.html">Dịch tài liệu</a>
   </div>
 </main>
 <script>
@@ -52,6 +53,7 @@
     document.getElementById('endedCode').textContent = code;
     document.getElementById('endedCodeCard').textContent = code;
     document.getElementById('endedDuration').textContent = dur;
+    document.getElementById('downloadTranscriptLink').href = '/api/rooms/' + encodeURIComponent(code) + '/transcript.txt';
   })();
 </script>
 </body>

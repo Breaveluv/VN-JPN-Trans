@@ -22,6 +22,32 @@
 
   var copyCodeBtn = document.getElementById('copyCodeBtn');
   var copyLabel = document.getElementById('copyLabel');
+  var copyLinkBtn = document.getElementById('copyLinkBtn');
+  var copyLinkLabel = document.getElementById('copyLinkLabel');
+  var ttsToggleBtn = document.getElementById('ttsToggleBtn');
+  var ttsBtnText = document.getElementById('ttsBtnText');
+  var chatToggleBtn = document.getElementById('chatToggleBtn');
+  var chatPanel = document.getElementById('chatPanel');
+  var chatQuotaBadge = document.getElementById('chatQuotaBadge');
+  var chatFocusBar = document.getElementById('chatFocusBar');
+  var chatFocusText = document.getElementById('chatFocusText');
+  var clearFocusBtn = document.getElementById('clearFocusBtn');
+  var chatLog = document.getElementById('chatLog');
+  var chatForm = document.getElementById('chatForm');
+  var chatInput = document.getElementById('chatInput');
+  var chatSendBtn = document.getElementById('chatSendBtn');
+  var remoteVideo = document.getElementById('remoteVideo');
+  var partnerPlaceholder = document.getElementById('partnerPlaceholder');
+  var partnerStatusText = document.getElementById('partnerStatusText');
+
+  var ttsEnabled = false;
+  var spokenUtteranceIds = {};
+  var focusedSentence = '';
+  var clientId = sessionStorage.getItem('jpvn.clientId') || ('c-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8));
+  sessionStorage.setItem('jpvn.clientId', clientId);
+  var rtcPc = null;
+  var rtcIceQueue = [];
+  var isMakingOffer = false;
   var latencyBadge = document.getElementById('latencyBadge');
   var latencyValue = document.getElementById('latencyValue');
 
@@ -155,13 +181,19 @@
             wsStatus.classList.add('ok');
           }
           stompSocket.send('SUBSCRIBE\nid:sub-room\ndestination:/topic/rooms/' + roomCode + '/subtitles\n\n\0');
+          stompSocket.send('SUBSCRIBE\nid:sub-rtc\ndestination:/topic/rooms/' + roomCode + '/rtc\n\n\0');
+          sendRtcSignal({ type: 'rtc-ready' });
         } else if (frame.indexOf('MESSAGE') === 0) {
           var bodyIdx = frame.indexOf('\n\n');
           if (bodyIdx !== -1) {
             var body = frame.slice(bodyIdx + 2);
             try {
               var payload = JSON.parse(body);
-              renderSubtitleEvent(payload);
+              if (payload && payload.type && payload.type.indexOf('rtc-') === 0) {
+                handleRtcSignal(payload);
+              } else {
+                renderSubtitleEvent(payload);
+              }
             } catch (err) {}
           }
         }
@@ -194,7 +226,227 @@
   function flashCopied() {
     if (!copyLabel) return;
     copyLabel.textContent = 'Đã chép ✓';
-    setTimeout(function () { copyLabel.textContent = 'Sao chép'; }, 1800);
+    setTimeout(function () { copyLabel.textContent = 'Chép mã'; }, 1800);
+  }
+
+  // F06: Sao chép link mời vào thẳng phòng
+  if (copyLinkBtn) {
+    copyLinkBtn.addEventListener('click', function () {
+      var url = window.location.origin + '/rooms/' + encodeURIComponent(roomCode);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(flashLinkCopied, flashLinkCopied);
+      } else {
+        flashLinkCopied();
+      }
+    });
+  }
+  function flashLinkCopied() {
+    if (!copyLinkLabel) return;
+    copyLinkLabel.textContent = 'Đã chép link ✓';
+    setTimeout(function () { copyLinkLabel.textContent = 'Chép link mời'; }, 1800);
+  }
+
+  // F05: Đọc bản dịch bằng giọng nói (TTS) hỗ trợ Tiếng Việt & Tiếng Nhật
+  function speakTranslation(text, targetLang) {
+    if (!ttsEnabled || !text || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = targetLang === 'ja' ? 'ja-JP' : 'vi-VN';
+      u.rate = 1.02;
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  if (ttsToggleBtn) {
+    ttsToggleBtn.addEventListener('click', function () {
+      ttsEnabled = !ttsEnabled;
+      ttsToggleBtn.classList.toggle('active', ttsEnabled);
+      ttsToggleBtn.setAttribute('aria-pressed', String(ttsEnabled));
+      if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? 'Đọc dịch (TTS): Bật' : 'Đọc dịch (TTS): Tắt';
+      if (!ttsEnabled && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    });
+  }
+
+  // F08: Trợ lý hỏi đáp & giải thích song ngữ
+  if (chatToggleBtn && chatPanel) {
+    chatToggleBtn.addEventListener('click', function () {
+      var open = chatPanel.classList.toggle('hidden') === false;
+      chatToggleBtn.classList.toggle('active', open);
+      chatToggleBtn.setAttribute('aria-pressed', String(open));
+      if (open && chatInput) chatInput.focus();
+    });
+  }
+
+  function setChatFocus(sentence) {
+    focusedSentence = sentence || '';
+    if (!chatFocusBar || !chatFocusText) return;
+    if (focusedSentence) {
+      chatFocusText.textContent = focusedSentence;
+      chatFocusBar.classList.remove('hidden');
+      if (chatPanel && chatPanel.classList.contains('hidden')) {
+        chatPanel.classList.remove('hidden');
+        if (chatToggleBtn) chatToggleBtn.classList.add('active');
+      }
+    } else {
+      chatFocusBar.classList.add('hidden');
+    }
+  }
+
+  if (clearFocusBtn) {
+    clearFocusBtn.addEventListener('click', function () { setChatFocus(''); });
+  }
+
+  if (chatForm && chatInput && chatLog) {
+    chatForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var q = chatInput.value.trim();
+      if (!q) return;
+      chatInput.value = '';
+      var empty = chatLog.querySelector('.cap-empty');
+      if (empty) empty.remove();
+
+      var userDiv = document.createElement('div');
+      userDiv.className = 'chat-msg user';
+      userDiv.textContent = q;
+      chatLog.appendChild(userDiv);
+      chatLog.scrollTop = chatLog.scrollHeight;
+
+      if (chatSendBtn) chatSendBtn.disabled = true;
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q, focusSentence: focusedSentence })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (chatQuotaBadge && typeof res.remainingTurns === 'number') {
+            chatQuotaBadge.textContent = 'Còn ' + res.remainingTurns + ' lượt';
+          }
+          var botDiv = document.createElement('div');
+          botDiv.className = 'chat-msg bot';
+          var viEl = document.createElement('div');
+          viEl.textContent = res.answerVi || '';
+          var jaEl = document.createElement('div');
+          jaEl.className = 'jp-reply';
+          jaEl.textContent = res.answerJa || '';
+          botDiv.appendChild(viEl);
+          botDiv.appendChild(jaEl);
+          chatLog.appendChild(botDiv);
+          chatLog.scrollTop = chatLog.scrollHeight;
+        })
+        .catch(function () {
+          showAlert('Không thể kết nối trợ lý song ngữ.');
+        })
+        .finally(function () {
+          if (chatSendBtn) chatSendBtn.disabled = false;
+        });
+    });
+  }
+
+  // F06: WebRTC P2P Video/Audio qua STOMP WebSocket
+  function sendRtcSignal(msg) {
+    if (!stompSocket || stompSocket.readyState !== WebSocket.OPEN) return;
+    msg.senderId = clientId;
+    var payload = JSON.stringify(msg);
+    stompSocket.send('SEND\ndestination:/app/rooms/' + roomCode + '/rtc\ncontent-type:application/json\n\n' + payload + '\0');
+  }
+
+  function clearRemoteVideo() {
+    if (remoteVideo) { remoteVideo.srcObject = null; remoteVideo.classList.add('hidden'); }
+    if (partnerPlaceholder) partnerPlaceholder.classList.remove('hidden');
+  }
+
+  function closeRtc() {
+    if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
+    rtcIceQueue = [];
+    clearRemoteVideo();
+  }
+
+  function ensurePeerConnection() {
+    if (rtcPc) return rtcPc;
+    rtcPc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    rtcPc.onicecandidate = function (ev) {
+      if (ev.candidate) sendRtcSignal({ type: 'rtc-ice', candidate: ev.candidate });
+    };
+    rtcPc.ontrack = function (ev) {
+      var stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+      if (remoteVideo) {
+        remoteVideo.srcObject = stream;
+        remoteVideo.classList.remove('hidden');
+        remoteVideo.play().catch(function () {});
+      }
+      if (partnerPlaceholder) partnerPlaceholder.classList.add('hidden');
+      if (partnerStatusText) partnerStatusText.textContent = 'Đối phương đã kết nối ✓';
+    };
+    syncLocalTracksToPeer();
+    return rtcPc;
+  }
+
+  function syncLocalTracksToPeer() {
+    if (!rtcPc) return;
+    var desired = [];
+    if (videoStream) videoStream.getVideoTracks().forEach(function (t) { desired.push({ track: t, stream: videoStream }); });
+    if (audioStream) audioStream.getAudioTracks().forEach(function (t) { desired.push({ track: t, stream: audioStream }); });
+    var senders = rtcPc.getSenders();
+    desired.forEach(function (item) {
+      var existing = senders.find(function (s) { return s.track && s.track.kind === item.track.kind; });
+      if (existing) {
+        if (existing.track !== item.track) existing.replaceTrack(item.track).catch(function () {});
+      } else {
+        rtcPc.addTrack(item.track, item.stream);
+      }
+    });
+  }
+
+  function startOfferNegotiation() {
+    if (isMakingOffer) return;
+    var pc = ensurePeerConnection();
+    syncLocalTracksToPeer();
+    isMakingOffer = true;
+    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
+      .then(function (offer) { return pc.setLocalDescription(offer); })
+      .then(function () { sendRtcSignal({ type: 'rtc-offer', sdp: pc.localDescription }); })
+      .catch(function () {})
+      .finally(function () { isMakingOffer = false; });
+  }
+
+  function handleRtcSignal(msg) {
+    if (!msg || msg.senderId === clientId) return;
+    if (partnerStatusText) partnerStatusText.textContent = 'Đối phương đã vào phòng ✓';
+    if (msg.type === 'rtc-ready') {
+      if (videoStream || audioStream) startOfferNegotiation();
+      return;
+    }
+    if (msg.type === 'rtc-offer' && msg.sdp) {
+      var pc = ensurePeerConnection();
+      pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+        .then(function () { syncLocalTracksToPeer(); return pc.createAnswer(); })
+        .then(function (ans) { return pc.setLocalDescription(ans); })
+        .then(function () {
+          sendRtcSignal({ type: 'rtc-answer', sdp: pc.localDescription });
+          while (rtcIceQueue.length) pc.addIceCandidate(new RTCIceCandidate(rtcIceQueue.shift())).catch(function () {});
+        })
+        .catch(function () {});
+      return;
+    }
+    if (msg.type === 'rtc-answer' && msg.sdp && rtcPc) {
+      rtcPc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+        .then(function () {
+          while (rtcIceQueue.length) rtcPc.addIceCandidate(new RTCIceCandidate(rtcIceQueue.shift())).catch(function () {});
+        })
+        .catch(function () {});
+      return;
+    }
+    if (msg.type === 'rtc-ice' && msg.candidate) {
+      if (rtcPc && rtcPc.remoteDescription) {
+        rtcPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function () {});
+      } else {
+        rtcIceQueue.push(msg.candidate);
+      }
+    }
   }
 
   // Bật / ẩn cột bản gốc
@@ -283,7 +535,14 @@
     row.innerHTML = '';
     row.appendChild(origCell);
     row.appendChild(transCell);
+    row.title = 'Bấm để hỏi trợ lý song ngữ về câu này (F08)';
+    row.onclick = function () { setChatFocus(ev.originalText || ''); };
     scrollToBottomIfNeeded();
+
+    if (!ev.provisional && ev.utteranceId && !spokenUtteranceIds[ev.utteranceId]) {
+      spokenUtteranceIds[ev.utteranceId] = true;
+      speakTranslation(ev.translatedText, ev.targetLang);
+    }
   }
 
   function escapeHtml(str) {
@@ -664,6 +923,7 @@
           }
           startChunkRecording(stream);
           startBrowserSpeechRecognition();
+          startOfferNegotiation();
 
           if (liveBadge) liveBadge.classList.add('is-live');
           if (liveText) liveText.textContent = 'Đang thu âm';
@@ -720,6 +980,7 @@
           camToggleBtn.classList.add('live-on');
           camToggleBtn.setAttribute('aria-pressed', 'true');
           if (camBtnText) camBtnText.textContent = 'Tắt camera';
+          startOfferNegotiation();
         })
         .catch(function () {
           showAlert('Không thể mở camera. Kiểm tra thiết bị hoặc quyền camera của trình duyệt.');
@@ -798,6 +1059,7 @@
     stopMic();
     stopCam();
     stopDaily();
+    closeRtc();
     stopDemoLoop();
     if (stompReconnectTimer) clearTimeout(stompReconnectTimer);
     if (stompSocket) { try { stompSocket.close(); } catch (e) {} }

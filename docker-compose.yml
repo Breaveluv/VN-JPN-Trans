@@ -1,13 +1,34 @@
 services:
+  mongo:
+    image: mongo:7
+    container_name: jpvn-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   jpvn-web:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: jpvn-translate-web
+    depends_on:
+      mongo:
+        condition: service_healthy
     ports:
       - "${APP_PORT:-8081}:8080"
     environment:
       - SERVER_PORT=8080
+      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017/jpvn}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - DAILY_API_KEY=${DAILY_API_KEY:-}
     restart: unless-stopped
+
+volumes:
+  mongodata:

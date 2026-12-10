@@ -5,15 +5,30 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class RoomService {
 
+    private static final Logger log = LoggerFactory.getLogger(RoomService.class);
     // Bỏ các ký tự dễ nhầm như 0/O, 1/I
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
+    private final RoomRepository roomRepository;
+
+    public RoomService() {
+        this.roomRepository = null;
+    }
+
+    @Autowired
+    public RoomService(@Autowired(required = false) RoomRepository roomRepository) {
+        this.roomRepository = roomRepository;
+    }
 
     public Room create(String language) {
         String code;
@@ -22,15 +37,52 @@ public class RoomService {
         } while (rooms.containsKey(code));
         Room room = new Room(code, language, Instant.now());
         rooms.put(code, room);
+        if (roomRepository != null) {
+            try {
+                roomRepository.save(new RoomDocument(room.code(), room.language(), room.createdAt(), true));
+            } catch (Exception e) {
+                log.debug("MongoDB unavailable while saving room {}, kept in memory: {}", code, e.getMessage());
+            }
+        }
         return room;
     }
 
     public Optional<Room> find(String code) {
-        return Optional.ofNullable(rooms.get(normalize(code)));
+        String normalized = normalize(code);
+        Room cached = rooms.get(normalized);
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        if (roomRepository != null) {
+            try {
+                return roomRepository.findById(normalized)
+                        .filter(RoomDocument::isActive)
+                        .map(doc -> {
+                            Room room = doc.toRoom();
+                            rooms.put(normalized, room);
+                            return room;
+                        });
+            } catch (Exception e) {
+                log.debug("MongoDB unavailable while finding room {}: {}", normalized, e.getMessage());
+            }
+        }
+        return Optional.empty();
     }
 
     public Optional<Room> end(String code) {
-        return Optional.ofNullable(rooms.remove(normalize(code)));
+        String normalized = normalize(code);
+        Room removed = rooms.remove(normalized);
+        if (roomRepository != null) {
+            try {
+                roomRepository.findById(normalized).ifPresent(doc -> {
+                    doc.setActive(false);
+                    roomRepository.save(doc);
+                });
+            } catch (Exception e) {
+                log.debug("MongoDB unavailable while ending room {}: {}", normalized, e.getMessage());
+            }
+        }
+        return Optional.ofNullable(removed);
     }
 
     public static String normalize(String code) {

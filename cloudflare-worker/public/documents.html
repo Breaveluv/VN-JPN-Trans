@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dịch tài liệu · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <nav class="nav-links" aria-label="Điều hướng chính">
+    <a class="nav-link" href="/">Phòng hội thoại</a>
+    <a class="nav-link active" href="/documents.html">Dịch tài liệu (F09)</a>
+  </nav>
+  <div class="masthead-right">
+    <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
+    <span class="pill-badge">Cloudflare SQLite</span>
+  </div>
+</header>
+<main class="hero">
+  <p class="eyebrow">F09 · Dịch tài liệu đối tác kèm Glossary</p>
+  <h1 class="display small">Dịch tài liệu nhanh &amp; áp dụng bảng thuật ngữ riêng.</h1>
+  <p class="lede">Tải lên file <code>.txt</code>, <code>.csv</code> hoặc <code>.md</code> kèm Glossary thuật ngữ đối tác. Dữ liệu xử lý trực tiếp trên bộ nhớ tạm và không lưu lại trên server.</p>
+
+  <div class="alert hidden" id="docAlert" role="alert"></div>
+
+  <form id="docForm" class="panel">
+    <div class="entry">
+      <label class="field">
+        <span>Chọn tài liệu (.txt, .csv, .md)</span>
+        <input class="control" id="docFile" type="file" name="file" accept=".txt,.csv,.md" required>
+      </label>
+
+      <label class="field">
+        <span>Chiều dịch</span>
+        <select id="docDirection" class="control">
+          <option value="vi|ja">Tiếng Việt → Tiếng Nhật (VI → JA)</option>
+          <option value="ja|vi">Tiếng Nhật → Tiếng Việt (JA → VI)</option>
+        </select>
+      </label>
+    </div>
+
+    <label class="field">
+      <span>Glossary thuật ngữ đối tác (mỗi dòng 1 cặp: <code>thuật ngữ gốc = bản dịch</code>)</span>
+      <textarea id="docGlossary" class="control" rows="4" placeholder="hợp đồng khung = 基本契約書&#10;nghiệm thu = 検収&#10;bên A = 甲"></textarea>
+    </label>
+
+    <div class="row-actions">
+      <button type="submit" class="btn btn-solid" id="docSubmitBtn">Dịch tài liệu ngay</button>
+    </div>
+  </form>
+
+  <section id="docResult" class="panel hidden" style="margin-top:20px">
+    <div class="panel-head">
+      <h2 class="panel-title">Bản dịch đã sẵn sàng</h2>
+      <span class="check-status ok">Không lưu file trên server</span>
+    </div>
+    <div class="summary-grid" style="margin-bottom:8px">
+      <div class="summary-card">
+        <span class="summary-label">Tên file đầu ra</span>
+        <strong id="resFileName">—</strong>
+      </div>
+      <div class="summary-card">
+        <span class="summary-label">Đoạn / ô đã dịch</span>
+        <strong id="resSegments">0</strong>
+      </div>
+      <div class="summary-card">
+        <span class="summary-label">Khớp Glossary</span>
+        <strong id="resGlossaryHits">0</strong>
+      </div>
+    </div>
+    <div class="row-actions">
+      <button type="button" class="btn btn-solid" id="docDownloadBtn">Tải file đã dịch</button>
+    </div>
+  </section>
+</main>
+<script>
+  (function () {
+    var form = document.getElementById('docForm');
+    var fileInput = document.getElementById('docFile');
+    var dirSelect = document.getElementById('docDirection');
+    var glossaryInput = document.getElementById('docGlossary');
+    var submitBtn = document.getElementById('docSubmitBtn');
+    var alertEl = document.getElementById('docAlert');
+    var resultEl = document.getElementById('docResult');
+    var downloadBtn = document.getElementById('docDownloadBtn');
+    var lastOutput = null;
+
+    function showErr(msg) { alertEl.textContent = msg; alertEl.classList.remove('hidden'); }
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      alertEl.classList.add('hidden');
+      if (!fileInput.files || !fileInput.files[0]) { showErr('Vui lòng chọn file.'); return; }
+      var pair = (dirSelect.value || 'vi|ja').split('|');
+      var fd = new FormData();
+      fd.append('file', fileInput.files[0]);
+      fd.append('sourceLang', pair[0]);
+      fd.append('targetLang', pair[1]);
+      fd.append('glossary', glossaryInput.value || '');
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Đang dịch…';
+      resultEl.classList.add('hidden');
+
+      fetch('/api/documents/translate', { method: 'POST', body: fd })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok) { showErr(res.data.error || 'Dịch thất bại.'); return; }
+          lastOutput = res.data;
+          document.getElementById('resFileName').textContent = res.data.outputFilename;
+          document.getElementById('resSegments').textContent = res.data.translatedSegments;
+          document.getElementById('resGlossaryHits').textContent = res.data.glossaryHits;
+          resultEl.classList.remove('hidden');
+        })
+        .catch(function () { showErr('Không thể kết nối máy chủ.'); })
+        .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Dịch tài liệu ngay'; });
+    });
+
+    downloadBtn.addEventListener('click', function () {
+      if (!lastOutput) return;
+      var blob = new Blob([lastOutput.content || ''], { type: 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = lastOutput.outputFilename || 'translated.txt';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    });
+  })();
+</script>
+</body>
+</html>

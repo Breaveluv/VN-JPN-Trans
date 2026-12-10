@@ -14,9 +14,13 @@
   <a class="mark" th:href="@{/join}" aria-label="JP-VN, về trang chủ">
     <span class="mark-jp">日</span><span class="mark-vn">VN</span>
   </a>
+  <nav class="nav-links" aria-label="Điều hướng chính">
+    <a class="nav-link" th:classappend="${active == 'join' || active == 'room'} ? ' active' : ''" th:href="@{/join}">Phòng hội thoại</a>
+    <a class="nav-link" th:classappend="${active == 'documents'} ? ' active' : ''" th:href="@{/documents}">Dịch tài liệu (F09)</a>
+  </nav>
   <div class="masthead-right">
     <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
-    <span class="pill-badge">Bản 1 · Beta</span>
+    <span class="pill-badge">Full F01–F09</span>
   </div>
 </header>
 </body>

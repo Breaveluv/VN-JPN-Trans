@@ -9,6 +9,7 @@ import vn.jpvn.translate.metrics.LatencyTracker;
 import vn.jpvn.translate.room.RoomService;
 import vn.jpvn.translate.speech.LanguageDetector;
 import vn.jpvn.translate.speech.SpeechToTextService;
+import vn.jpvn.translate.transcript.TranscriptService;
 import vn.jpvn.translate.translation.TranslationService;
 
 @Service
@@ -17,16 +18,19 @@ public class SubtitlePipelineService {
     private final SpeechToTextService speechToText;
     private final TranslationService translation;
     private final LatencyTracker latencyTracker;
+    private final TranscriptService transcriptService;
     private final SimpMessagingTemplate messagingTemplate;
 
     public SubtitlePipelineService(
             SpeechToTextService speechToText,
             TranslationService translation,
             LatencyTracker latencyTracker,
+            TranscriptService transcriptService,
             SimpMessagingTemplate messagingTemplate) {
         this.speechToText = speechToText;
         this.translation = translation;
         this.latencyTracker = latencyTracker;
+        this.transcriptService = transcriptService;
         this.messagingTemplate = messagingTemplate;
     }
 
@@ -112,6 +116,9 @@ public class SubtitlePipelineService {
     }
 
     private void broadcast(String code, SubtitleEvent event) {
+        if (!event.provisional()) {
+            transcriptService.recordFinal(event);
+        }
         messagingTemplate.convertAndSend("/topic/rooms/" + code + "/subtitles", event);
     }
 }

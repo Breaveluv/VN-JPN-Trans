@@ -14,9 +14,13 @@
   <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
     <span class="mark-jp">日</span><span class="mark-vn">VN</span>
   </a>
+  <nav class="nav-links" aria-label="Điều hướng chính">
+    <a class="nav-link active" href="/">Phòng hội thoại</a>
+    <a class="nav-link" href="/documents.html">Dịch tài liệu (F09)</a>
+  </nav>
   <div class="masthead-right">
     <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
-    <span class="pill-badge">Cloudflare Workers</span>
+    <span class="pill-badge">Cloudflare SQLite</span>
   </div>
 </header>
 
@@ -41,6 +45,7 @@
         <input type="checkbox" id="showOrig" checked>
         <span>Hiện bản gốc</span>
       </label>
+      <a class="btn btn-quiet" id="exportTxtLink" href="#" title="Tải bản ghi hội thoại song ngữ .txt (F07)">Xuất .txt</a>
       <a class="btn btn-quiet" id="reconnectLink" href="/reconnect.html">Mô phỏng rớt mạng</a>
       <button type="button" class="btn btn-danger-ghost" id="leaveRoomBtn">Rời phòng</button>
     </div>
@@ -120,6 +125,14 @@
       <span id="langSwitchText">Nghe: Tiếng Việt</span>
     </button>
 
+    <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói tiếng Việt / tiếng Nhật (F05)">
+      <span id="ttsBtnText">Đọc dịch (TTS): Tắt</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="chatToggleBtn" aria-pressed="false" title="Mở trợ lý hỏi đáp &amp; giải thích song ngữ (F08)">
+      <span>Trợ lý song ngữ</span>
+    </button>
+
     <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
       <span id="demoBtnText">Phụ đề mẫu: Tắt</span>
     </button>
@@ -151,6 +164,28 @@
       <input class="control" id="quickTextInput" type="text"
              placeholder="Nhập nhanh câu tiếng Việt hoặc 日本語 để test dịch hai chiều &amp; đồng bộ 2 tab…" autocomplete="off">
       <button type="submit" class="btn btn-solid" id="quickSendBtn">Dịch &amp; Gửi</button>
+    </form>
+  </section>
+
+  <!-- F08: Trợ lý hỏi đáp & giải thích song ngữ -->
+  <section class="panel chat-panel hidden" id="chatPanel" aria-label="Trợ lý giải thích song ngữ">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Trợ lý giải thích song ngữ (F08)</h2>
+        <p class="hint" style="margin-top:4px">Hỏi nghĩa từ, ngữ pháp, cách nói lịch sự (Keigo). Bấm vào bất kỳ dòng phụ đề nào phía trên để chọn câu cần hỏi.</p>
+      </div>
+      <span class="check-status" id="chatQuotaBadge">Còn 20 lượt</span>
+    </div>
+    <div class="chat-focus hidden" id="chatFocusBar">
+      <span>Đang hỏi về câu: <strong id="chatFocusText"></strong></span>
+      <button type="button" class="btn btn-quiet" id="clearFocusBtn">Bỏ chọn</button>
+    </div>
+    <div class="chat-log" id="chatLog">
+      <div class="cap-empty" style="padding:18px">Hãy đặt câu hỏi, ví dụ: "Giải thích ngữ pháp câu vừa rồi" hoặc "Cách nói câu này lịch sự hơn (Keigo)?"</div>
+    </div>
+    <form class="quick-send" id="chatForm" style="border-top:none;padding:0;background:transparent">
+      <input class="control" id="chatInput" type="text" placeholder="Hỏi nghĩa từ, ngữ pháp hoặc cách nói lịch sự…" autocomplete="off" required>
+      <button type="submit" class="btn btn-solid" id="chatSendBtn">Hỏi trợ lý</button>
     </form>
   </section>
 </main>

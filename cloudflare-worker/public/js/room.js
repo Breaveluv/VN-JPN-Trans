@@ -25,6 +25,8 @@
   document.title = 'Phòng ' + roomCode + ' · JP-VN';
   document.getElementById('roomCodeText').textContent = roomCode;
   document.getElementById('reconnectLink').href = '/reconnect.html?code=' + encodeURIComponent(roomCode) + '&attempt=1';
+  var exportTxtLink = document.getElementById('exportTxtLink');
+  if (exportTxtLink) exportTxtLink.href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt';
 
   function syncLangLabels() {
     var selfText = selfIsJp ? '日本語' : 'Tiếng Việt';
@@ -82,11 +84,27 @@
   var dailyFrame = null;
 
   var langSwitchBtn = document.getElementById('langSwitchBtn');
+  var ttsToggleBtn = document.getElementById('ttsToggleBtn');
+  var ttsBtnText = document.getElementById('ttsBtnText');
+  var chatToggleBtn = document.getElementById('chatToggleBtn');
+  var chatPanel = document.getElementById('chatPanel');
+  var chatQuotaBadge = document.getElementById('chatQuotaBadge');
+  var chatFocusBar = document.getElementById('chatFocusBar');
+  var chatFocusText = document.getElementById('chatFocusText');
+  var clearFocusBtn = document.getElementById('clearFocusBtn');
+  var chatLog = document.getElementById('chatLog');
+  var chatForm = document.getElementById('chatForm');
+  var chatInput = document.getElementById('chatInput');
+  var chatSendBtn = document.getElementById('chatSendBtn');
   var demoToggleBtn = document.getElementById('demoToggleBtn');
   var demoBtnText = document.getElementById('demoBtnText');
   var clearCaptionsBtn = document.getElementById('clearCaptionsBtn');
   var wsStatus = document.getElementById('wsStatus');
   var chunkCounter = document.getElementById('chunkCounter');
+
+  var ttsEnabled = false;
+  var spokenUtteranceIds = {};
+  var focusedSentence = '';
 
   var quickSendForm = document.getElementById('quickSendForm');
   var quickTextInput = document.getElementById('quickTextInput');
@@ -312,8 +330,114 @@
       if (typeof data.participants === 'number') {
         updatePresence(data.participants);
       }
+      if (chatQuotaBadge && typeof data.remainingChatTurns === 'number') {
+        chatQuotaBadge.textContent = 'Còn ' + data.remainingChatTurns + ' lượt';
+      }
     })
     .catch(function () {});
+
+  // Nạp lại lịch sử phụ đề đã lưu trong SQLite (F07)
+  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/transcript')
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      if (data && Array.isArray(data.entries)) {
+        data.entries.forEach(function (entry) {
+          spokenUtteranceIds[entry.utteranceId] = true; // Không đọc TTS lại câu cũ
+          renderSubtitleEvent(entry);
+        });
+      }
+    })
+    .catch(function () {});
+
+  // F05: Đọc bản dịch bằng giọng nói (TTS)
+  function speakTranslation(text, targetLang) {
+    if (!ttsEnabled || !text || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = targetLang === 'ja' ? 'ja-JP' : 'vi-VN';
+      u.rate = 1.02;
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  if (ttsToggleBtn) {
+    ttsToggleBtn.addEventListener('click', function () {
+      ttsEnabled = !ttsEnabled;
+      ttsToggleBtn.classList.toggle('active', ttsEnabled);
+      ttsToggleBtn.setAttribute('aria-pressed', String(ttsEnabled));
+      if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? 'Đọc dịch (TTS): Bật' : 'Đọc dịch (TTS): Tắt';
+      if (!ttsEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+    });
+  }
+
+  // F08: Trợ lý giải thích song ngữ
+  if (chatToggleBtn && chatPanel) {
+    chatToggleBtn.addEventListener('click', function () {
+      var open = chatPanel.classList.toggle('hidden') === false;
+      chatToggleBtn.classList.toggle('active', open);
+      if (open && chatInput) chatInput.focus();
+    });
+  }
+
+  function setChatFocus(sentence) {
+    focusedSentence = sentence || '';
+    if (!chatFocusBar || !chatFocusText) return;
+    if (focusedSentence) {
+      chatFocusText.textContent = focusedSentence;
+      chatFocusBar.classList.remove('hidden');
+      if (chatPanel && chatPanel.classList.contains('hidden')) {
+        chatPanel.classList.remove('hidden');
+        if (chatToggleBtn) chatToggleBtn.classList.add('active');
+      }
+    } else {
+      chatFocusBar.classList.add('hidden');
+    }
+  }
+
+  if (clearFocusBtn) clearFocusBtn.addEventListener('click', function () { setChatFocus(''); });
+
+  if (chatForm && chatInput && chatLog) {
+    chatForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var q = chatInput.value.trim();
+      if (!q) return;
+      chatInput.value = '';
+      var empty = chatLog.querySelector('.cap-empty');
+      if (empty) empty.remove();
+      var userDiv = document.createElement('div');
+      userDiv.className = 'chat-msg user';
+      userDiv.textContent = q;
+      chatLog.appendChild(userDiv);
+      chatLog.scrollTop = chatLog.scrollHeight;
+      if (chatSendBtn) chatSendBtn.disabled = true;
+
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question: q, focusSentence: focusedSentence })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (chatQuotaBadge && typeof res.remainingTurns === 'number') {
+            chatQuotaBadge.textContent = 'Còn ' + res.remainingTurns + ' lượt';
+          }
+          var botDiv = document.createElement('div');
+          botDiv.className = 'chat-msg bot';
+          var viEl = document.createElement('div');
+          viEl.textContent = res.answerVi || '';
+          var jaEl = document.createElement('div');
+          jaEl.className = 'jp-reply';
+          jaEl.textContent = res.answerJa || '';
+          botDiv.appendChild(viEl);
+          botDiv.appendChild(jaEl);
+          chatLog.appendChild(botDiv);
+          chatLog.scrollTop = chatLog.scrollHeight;
+        })
+        .catch(function () { showAlert('Không thể kết nối trợ lý song ngữ.'); })
+        .finally(function () { if (chatSendBtn) chatSendBtn.disabled = false; });
+    });
+  }
 
   // WebSocket realtime kết nối Durable Object RoomHub
   function connectWs() {
@@ -457,7 +581,14 @@
     row.innerHTML = '';
     row.appendChild(origCell);
     row.appendChild(transCell);
+    row.title = 'Bấm để hỏi trợ lý song ngữ về câu này (F08)';
+    row.onclick = function () { setChatFocus(ev.originalText || ''); };
     if (autoScroll) captionsScroll.scrollTop = captionsScroll.scrollHeight;
+
+    if (!ev.provisional && ev.utteranceId && !spokenUtteranceIds[ev.utteranceId]) {
+      spokenUtteranceIds[ev.utteranceId] = true;
+      speakTranslation(ev.translatedText, ev.targetLang);
+    }
   }
 
   function sendUtterance(text, provisional, utteranceId) {

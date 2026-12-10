@@ -1,8 +1,11 @@
 package vn.jpvn.translate.web;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -12,10 +15,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import vn.jpvn.translate.chat.ChatbotService;
 import vn.jpvn.translate.metrics.LatencyTracker;
 import vn.jpvn.translate.room.RoomService;
 import vn.jpvn.translate.subtitle.SubtitleEvent;
 import vn.jpvn.translate.subtitle.SubtitlePipelineService;
+import vn.jpvn.translate.transcript.TranscriptService;
 import vn.jpvn.translate.video.DailyService;
 
 @RestController
@@ -29,20 +34,28 @@ public class SubtitleApiController {
             boolean provisional,
             String utteranceId) {}
 
+    public record ChatRequest(String question, String focusSentence) {}
+
     private final RoomService rooms;
     private final SubtitlePipelineService pipeline;
     private final LatencyTracker latencyTracker;
     private final DailyService dailyService;
+    private final TranscriptService transcriptService;
+    private final ChatbotService chatbotService;
 
     public SubtitleApiController(
             RoomService rooms,
             SubtitlePipelineService pipeline,
             LatencyTracker latencyTracker,
-            DailyService dailyService) {
+            DailyService dailyService,
+            TranscriptService transcriptService,
+            ChatbotService chatbotService) {
         this.rooms = rooms;
         this.pipeline = pipeline;
         this.latencyTracker = latencyTracker;
         this.dailyService = dailyService;
+        this.transcriptService = transcriptService;
+        this.chatbotService = chatbotService;
     }
 
     @GetMapping("/status")
@@ -143,5 +156,42 @@ public class SubtitleApiController {
 
         return result.<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.badRequest().body(Map.of("error", "Nội dung trống")));
+    }
+
+    /** F07: Lấy danh sách transcript song ngữ dạng JSON */
+    @GetMapping("/transcript")
+    public ResponseEntity<?> getTranscript(@PathVariable String code) {
+        String normalized = RoomService.normalize(code);
+        return ResponseEntity.ok(Map.of(
+                "roomCode", normalized,
+                "entries", transcriptService.getEntries(normalized)
+        ));
+    }
+
+    /** F07: Xuất bản ghi hội thoại song ngữ ra file .txt */
+    @GetMapping("/transcript.txt")
+    public ResponseEntity<byte[]> exportTranscriptTxt(@PathVariable String code) {
+        String normalized = RoomService.normalize(code);
+        String content = transcriptService.exportAsText(normalized);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"transcript-" + normalized + ".txt\"")
+                .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                .body(content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** F08: Chatbot hỏi đáp và giải thích song ngữ theo ngữ cảnh hội thoại */
+    @PostMapping("/chat")
+    public ResponseEntity<ChatbotService.ChatResponse> askChatbot(
+            @PathVariable String code,
+            @RequestBody ChatRequest request) {
+        String normalized = RoomService.normalize(code);
+        if (rooms.find(normalized).isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        ChatbotService.ChatResponse reply = chatbotService.ask(
+                normalized,
+                request != null ? request.question() : "",
+                request != null ? request.focusSentence() : "");
+        return ResponseEntity.ok(reply);
     }
 }

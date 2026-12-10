@@ -10,9 +10,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import vn.jpvn.translate.chat.ChatbotService;
 import vn.jpvn.translate.metrics.LatencyTracker;
 import vn.jpvn.translate.room.Room;
 import vn.jpvn.translate.room.RoomService;
+import vn.jpvn.translate.transcript.TranscriptService;
 import vn.jpvn.translate.video.DailyService;
 
 @Controller
@@ -23,11 +25,20 @@ public class RoomController {
     private final RoomService rooms;
     private final LatencyTracker latencyTracker;
     private final DailyService dailyService;
+    private final TranscriptService transcriptService;
+    private final ChatbotService chatbotService;
 
-    public RoomController(RoomService rooms, LatencyTracker latencyTracker, DailyService dailyService) {
+    public RoomController(
+            RoomService rooms,
+            LatencyTracker latencyTracker,
+            DailyService dailyService,
+            TranscriptService transcriptService,
+            ChatbotService chatbotService) {
         this.rooms = rooms;
         this.latencyTracker = latencyTracker;
         this.dailyService = dailyService;
+        this.transcriptService = transcriptService;
+        this.chatbotService = chatbotService;
     }
 
     @GetMapping("/")
@@ -81,13 +92,16 @@ public class RoomController {
         });
         latencyTracker.clear(normalized);
         dailyService.removeRoomCache(normalized);
+        chatbotService.clear(normalized);
         return "redirect:/rooms/" + normalized + "/ended";
     }
 
     /** Màn hình 3: kết thúc phòng */
     @GetMapping("/rooms/{code}/ended")
     public String ended(@PathVariable String code, Model model) {
-        model.addAttribute("code", RoomService.normalize(code));
+        String normalized = RoomService.normalize(code);
+        model.addAttribute("code", normalized);
+        model.addAttribute("transcriptCount", transcriptService.getEntries(normalized).size());
         if (!model.containsAttribute("durationText")) {
             model.addAttribute("durationText", "—");
         }

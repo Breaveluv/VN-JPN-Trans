@@ -9,7 +9,10 @@
       <span class="live" id="liveBadge"><i></i><span id="liveText">Chờ bật micro</span></span>
       <button type="button" class="code-pill" id="copyCodeBtn" th:attr="data-code=${room.code()}" title="Bấm để sao chép mã phòng">
         <strong th:text="${room.code()}">K7Q2-MXJ8</strong>
-        <span class="copy-label" id="copyLabel">Sao chép</span>
+        <span class="copy-label" id="copyLabel">Chép mã</span>
+      </button>
+      <button type="button" class="code-pill" id="copyLinkBtn" title="Sao chép link mời vào thẳng phòng (F06)">
+        <span class="copy-label" id="copyLinkLabel">Chép link mời</span>
       </button>
     </div>
 
@@ -21,6 +24,7 @@
         <input type="checkbox" id="showOrig" checked>
         <span>Hiện bản gốc</span>
       </label>
+      <a class="btn btn-quiet" th:href="@{/api/rooms/{code}/transcript.txt(code=${room.code()})}" title="Tải bản ghi hội thoại song ngữ .txt (F07)">Xuất .txt</a>
       <a class="btn btn-quiet" th:href="@{/rooms/{code}/reconnect(code=${room.code()}, attempt=1)}" title="Xem thử màn hình mất kết nối">Mô phỏng rớt mạng</a>
       <form th:action="@{/rooms/{code}/leave(code=${room.code()})}" method="post" class="inline-form">
         <button type="submit" class="btn btn-danger-ghost">Rời phòng</button>
@@ -53,9 +57,10 @@
 
     <figure class="seat" id="partnerSeat">
       <div class="frame">
-        <div class="frame-placeholder">
+        <video id="remoteVideo" class="video-feed hidden" autoplay playsinline></video>
+        <div class="frame-placeholder" id="partnerPlaceholder">
           <div class="avatar avatar-jp">相</div>
-          <span class="cam-off">Đang chờ đối phương vào phòng…</span>
+          <span class="cam-off" id="partnerStatusText">Đang chờ đối phương vào phòng…</span>
         </div>
         <div class="wave-meter wave-idle" id="partnerWave" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -101,6 +106,14 @@
       <span id="langSwitchText" th:text="'Nghe: ' + ${selfLang}">Nghe: Tiếng Việt</span>
     </button>
 
+    <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói tiếng Việt / tiếng Nhật (F05)">
+      <span id="ttsBtnText">Đọc dịch (TTS): Tắt</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="chatToggleBtn" aria-pressed="false" title="Mở trợ lý hỏi đáp &amp; giải thích song ngữ (F08)">
+      <span>Trợ lý song ngữ</span>
+    </button>
+
     <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="5" width="18" height="14" rx="2"/>
@@ -141,6 +154,28 @@
       <input class="control" id="quickTextInput" type="text"
              placeholder="Nhập nhanh câu tiếng Việt hoặc 日本語 để test dịch hai chiều &amp; đồng bộ 2 tab…" autocomplete="off">
       <button type="submit" class="btn btn-solid" id="quickSendBtn">Dịch &amp; Gửi</button>
+    </form>
+  </section>
+
+  <!-- F08: Trợ lý hỏi đáp & giải thích song ngữ -->
+  <section class="panel chat-panel hidden" id="chatPanel" aria-label="Trợ lý giải thích song ngữ">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Trợ lý giải thích song ngữ (F08)</h2>
+        <p class="hint" style="margin-top:4px">Hỏi nghĩa từ, ngữ pháp, cách nói lịch sự (Keigo). Bấm vào bất kỳ câu phụ đề nào phía trên để chọn làm câu cần giải thích.</p>
+      </div>
+      <span class="check-status" id="chatQuotaBadge">Còn 20 lượt</span>
+    </div>
+    <div class="chat-focus hidden" id="chatFocusBar">
+      <span>Đang hỏi về câu: <strong id="chatFocusText"></strong></span>
+      <button type="button" class="btn btn-quiet" id="clearFocusBtn">Bỏ chọn</button>
+    </div>
+    <div class="chat-log" id="chatLog">
+      <div class="cap-empty" style="padding:18px">Hãy đặt câu hỏi, ví dụ: "Giải thích ngữ pháp câu vừa rồi" hoặc "Cách nói câu này lịch sự hơn (Keigo)?"</div>
+    </div>
+    <form class="quick-send" id="chatForm" style="border-top:none;padding:0;background:transparent">
+      <input class="control" id="chatInput" type="text" placeholder="Hỏi nghĩa từ, ngữ pháp hoặc cách nói lịch sự…" autocomplete="off" required>
+      <button type="submit" class="btn btn-solid" id="chatSendBtn">Hỏi trợ lý</button>
     </form>
   </section>
 </main>

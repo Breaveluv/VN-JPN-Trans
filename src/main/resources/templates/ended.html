@@ -6,7 +6,7 @@
 <main class="hero narrow">
   <p class="eyebrow">Phòng <span th:text="${code}">K7Q2-MXJ8</span> đã đóng</p>
   <h1 class="display">Cuộc trò chuyện đã kết thúc.</h1>
-  <p class="lede">Kết nối và dữ liệu tạm của phiên họp đã được giải phóng.</p>
+  <p class="lede">Kết nối đã được đóng. Bạn có thể tải bản ghi song ngữ (.txt) của phiên họp bên dưới.</p>
 
   <div class="summary-grid">
     <div class="summary-card">
@@ -18,16 +18,16 @@
       <strong th:text="${durationText}">—</strong>
     </div>
     <div class="summary-card">
-      <span class="summary-label">Lưu trữ âm thanh</span>
-      <strong>Không lưu</strong>
+      <span class="summary-label">Số câu đã ghi (F07)</span>
+      <strong th:text="${transcriptCount} + ' câu'">0 câu</strong>
     </div>
   </div>
 
   <div class="row-actions">
-    <a class="btn btn-solid" th:href="@{/join}">Tạo phòng mới</a>
-    <a class="btn btn-line" th:href="@{/join}">Về trang chủ</a>
+    <a class="btn btn-solid" th:href="@{/api/rooms/{code}/transcript.txt(code=${code})}">Tải transcript (.txt)</a>
+    <a class="btn btn-line" th:href="@{/join}">Tạo phòng mới</a>
+    <a class="btn btn-line" th:href="@{/documents}">Dịch tài liệu</a>
   </div>
-  <p class="notice" role="status">Tính năng xuất transcript (.txt) thuộc giai đoạn tiếp theo (F07).</p>
 </main>
 </body>
 </html>

@@ -133,11 +133,13 @@
   var wsReconnectTimer = null;
   var wsPingTimer = null;
   var rtcPc = null;
+  var remoteStream = null;
   var rtcIceQueue = [];
   var isMakingOffer = false;
 
   var RTC_CONFIG = {
     iceServers: [
+      { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' }
     ]
@@ -151,6 +153,7 @@
   }
 
   function clearRemoteVideo() {
+    remoteStream = null;
     if (remoteVideo) {
       remoteVideo.srcObject = null;
       remoteVideo.classList.add('hidden');
@@ -178,13 +181,36 @@
     };
 
     rtcPc.ontrack = function (ev) {
-      var stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
-      if (remoteVideo) {
-        remoteVideo.srcObject = stream;
-        remoteVideo.classList.remove('hidden');
-        remoteVideo.play().catch(function () {});
+      if (!remoteStream) {
+        remoteStream = new MediaStream();
       }
-      if (partnerPlaceholder) partnerPlaceholder.classList.add('hidden');
+      // Gộp cả video và audio vào cùng 1 MediaStream để track audio không ghi đè mất hình
+      if (!remoteStream.getTracks().some(function (t) { return t.id === ev.track.id; })) {
+        remoteStream.addTrack(ev.track);
+      }
+      if (remoteVideo) {
+        if (remoteVideo.srcObject !== remoteStream) {
+          remoteVideo.srcObject = remoteStream;
+        }
+        if (ev.track.kind === 'video') {
+          remoteVideo.classList.remove('hidden');
+          if (partnerPlaceholder) partnerPlaceholder.classList.add('hidden');
+          ev.track.onended = function () {
+            if (remoteStream && remoteStream.getVideoTracks().every(function (t) { return t.readyState === 'ended'; })) {
+              remoteVideo.classList.add('hidden');
+              if (partnerPlaceholder) partnerPlaceholder.classList.remove('hidden');
+            }
+          };
+        }
+        var playPromise = remoteVideo.play();
+        if (playPromise && playPromise.catch) {
+          playPromise.catch(function () {
+            // Nếu trình duyệt chặn autoplay có tiếng, bật muted tạm để hiện hình ngay
+            remoteVideo.muted = true;
+            remoteVideo.play().catch(function () {});
+          });
+        }
+      }
     };
 
     rtcPc.onconnectionstatechange = function () {
@@ -219,6 +245,7 @@
     if (isMakingOffer) return;
     var pc = ensurePeerConnection();
     syncLocalTracksToPeer();
+    if (pc.signalingState !== 'stable') return;
     isMakingOffer = true;
     pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
       .then(function (offer) { return pc.setLocalDescription(offer); })
@@ -232,7 +259,6 @@
   function handleRtcSignal(msg) {
     if (!msg || msg.senderId === clientId) return;
     if (msg.type === 'rtc-ready') {
-      // Người mới vào phòng → nếu mình đang có cam/mic thì gửi offer ngay
       if (videoStream || audioStream) {
         startOfferNegotiation();
       }
@@ -240,7 +266,13 @@
     }
     if (msg.type === 'rtc-offer' && msg.sdp) {
       var pc = ensurePeerConnection();
-      pc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
+      var polite = clientId < (msg.senderId || '');
+      var collision = isMakingOffer || pc.signalingState !== 'stable';
+      if (collision && !polite) return;
+
+      var prepare = collision ? pc.setLocalDescription({ type: 'rollback' }) : Promise.resolve();
+      prepare
+        .then(function () { return pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); })
         .then(function () {
           syncLocalTracksToPeer();
           return pc.createAnswer();
@@ -256,6 +288,7 @@
       return;
     }
     if (msg.type === 'rtc-answer' && msg.sdp && rtcPc) {
+      if (rtcPc.signalingState !== 'have-local-offer') return;
       rtcPc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
         .then(function () {
           while (rtcIceQueue.length) {
@@ -332,6 +365,9 @@
       }
       if (chatQuotaBadge && typeof data.remainingChatTurns === 'number') {
         chatQuotaBadge.textContent = 'Còn ' + data.remainingChatTurns + ' lượt';
+      }
+      if (dailyToggleBtn && !data.dailyEnabled) {
+        dailyToggleBtn.classList.add('hidden');
       }
     })
     .catch(function () {});

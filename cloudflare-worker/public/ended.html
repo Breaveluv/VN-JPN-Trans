@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kết thúc · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <div class="masthead-right">
+    <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
+    <span class="pill-badge">Cloudflare Workers</span>
+  </div>
+</header>
+<main class="hero narrow">
+  <p class="eyebrow">Phòng <span id="endedCode">----</span> đã đóng</p>
+  <h1 class="display">Cuộc trò chuyện đã kết thúc.</h1>
+  <p class="lede">Kết nối và dữ liệu tạm của phiên họp đã được giải phóng.</p>
+
+  <div class="summary-grid">
+    <div class="summary-card">
+      <span class="summary-label">Mã phòng</span>
+      <strong id="endedCodeCard">----</strong>
+    </div>
+    <div class="summary-card">
+      <span class="summary-label">Thời lượng</span>
+      <strong id="endedDuration">—</strong>
+    </div>
+    <div class="summary-card">
+      <span class="summary-label">Lưu trữ âm thanh</span>
+      <strong>Không lưu</strong>
+    </div>
+  </div>
+
+  <div class="row-actions">
+    <a class="btn btn-solid" href="/">Tạo phòng mới</a>
+    <a class="btn btn-line" href="/">Về trang chủ</a>
+  </div>
+</main>
+<script>
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var code = p.get('code') || '----';
+    var dur = p.get('duration') || '—';
+    document.getElementById('endedCode').textContent = code;
+    document.getElementById('endedCodeCard').textContent = code;
+    document.getElementById('endedDuration').textContent = dur;
+  })();
+</script>
+</body>
+</html>

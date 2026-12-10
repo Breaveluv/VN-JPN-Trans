@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Phòng họp · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <div class="masthead-right">
+    <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
+    <span class="pill-badge">Cloudflare Workers</span>
+  </div>
+</header>
+
+<main class="room" id="roomRoot">
+  <div class="room-top">
+    <div class="room-id">
+      <span class="live" id="liveBadge"><i></i><span id="liveText">Chờ bật micro</span></span>
+      <button type="button" class="code-pill" id="copyCodeBtn" title="Bấm để sao chép mã phòng">
+        <strong id="roomCodeText">----</strong>
+        <span class="copy-label" id="copyLabel">Sao chép</span>
+      </button>
+    </div>
+
+    <div class="room-tools">
+      <span class="latency" id="latencyBadge" title="Độ trễ đo từ lúc ngừng phát âm đến lúc hiện phụ đề. Mục tiêu bản tạm < 2 giây, bản ổn định < 4 giây.">
+        Độ trễ <b id="latencyValue">—</b>
+      </span>
+      <label class="switch">
+        <input type="checkbox" id="showOrig" checked>
+        <span>Hiện bản gốc</span>
+      </label>
+      <a class="btn btn-quiet" id="reconnectLink" href="/reconnect.html">Mô phỏng rớt mạng</a>
+      <button type="button" class="btn btn-danger-ghost" id="leaveRoomBtn">Rời phòng</button>
+    </div>
+  </div>
+
+  <div class="alert hidden" id="mediaAlert" role="alert"></div>
+
+  <div class="daily-stage hidden" id="dailyStage"></div>
+
+  <div class="stage" id="localStage">
+    <figure class="seat" id="selfSeat">
+      <div class="frame">
+        <video id="localVideo" class="video-feed hidden" autoplay playsinline muted></video>
+        <div class="frame-placeholder" id="selfPlaceholder">
+          <div class="avatar">B</div>
+          <span class="cam-off">Camera đang tắt</span>
+        </div>
+        <div class="wave-meter" id="selfWave" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <figcaption>
+        <span class="tag">Bạn</span>
+        <span id="selfLangLabel">Tiếng Việt</span>
+        <span class="seat-state" id="micStateLabel">Micro đang tắt</span>
+      </figcaption>
+    </figure>
+
+    <figure class="seat" id="partnerSeat">
+      <div class="frame">
+        <div class="frame-placeholder">
+          <div class="avatar avatar-jp">相</div>
+          <span class="cam-off">Đang chờ đối phương vào phòng…</span>
+        </div>
+        <div class="wave-meter wave-idle" id="partnerWave" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <figcaption>
+        <span class="tag tag-jp">相手</span>
+        <span id="partnerLangLabel" class="jp">日本語</span>
+        <span class="seat-state">Tự nhận ngôn ngữ</span>
+      </figcaption>
+    </figure>
+  </div>
+
+  <div class="control-dock" role="toolbar" aria-label="Điều khiển phòng họp">
+    <button type="button" class="dock-btn" id="micToggleBtn" aria-pressed="false">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3"/>
+        <path d="M5 11a7 7 0 0 0 14 0"/>
+        <line x1="12" y1="18" x2="12" y2="21"/>
+      </svg>
+      <span id="micBtnText">Bật micro</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="camToggleBtn" aria-pressed="false">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="6" width="13" height="12" rx="2"/>
+        <polygon points="16 10 21 7 21 17 16 14 16 10"/>
+      </svg>
+      <span id="camBtnText">Bật camera</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="dailyToggleBtn" aria-pressed="false" title="Kết nối phòng gọi video 2 người qua Daily SDK">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+        <circle cx="9" cy="7" r="4"/>
+        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+      </svg>
+      <span id="dailyBtnText">Gọi video Daily</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="langSwitchBtn" title="Đổi ngôn ngữ micro đang nghe">
+      <span id="langSwitchText">Nghe: Tiếng Việt</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
+      <span id="demoBtnText">Phụ đề mẫu: Tắt</span>
+    </button>
+
+    <button type="button" class="dock-btn" id="clearCaptionsBtn">
+      <span>Xóa phụ đề</span>
+    </button>
+
+    <span class="dock-meta" id="wsStatus">WS: Đang kết nối…</span>
+    <span class="dock-meta" id="chunkCounter">Đoạn audio: 0</span>
+  </div>
+
+  <section class="captions-wrap" aria-live="polite">
+    <div class="captions-head" id="captionsHead">
+      <span class="cap-label cap-orig-col" id="origColTitle">Bản gốc · Tiếng Việt</span>
+      <span class="cap-label" id="transColTitle">Bản dịch · 日本語</span>
+    </div>
+
+    <div class="captions-scroll" id="captionsScroll">
+      <div class="captions-list" id="captionsList">
+        <div class="cap-empty">Bấm <strong>Bật micro</strong> để nói trực tiếp (tự chia đoạn 3,5 giây &amp; dịch song ngữ), hoặc nhập câu thử ở thanh bên dưới.</div>
+      </div>
+    </div>
+
+    <button type="button" class="scroll-latest hidden" id="scrollLatestBtn">↓ Xem phụ đề mới nhất</button>
+
+    <form class="quick-send" id="quickSendForm">
+      <input class="control" id="quickTextInput" type="text"
+             placeholder="Nhập nhanh câu tiếng Việt hoặc 日本語 để test dịch hai chiều &amp; đồng bộ 2 tab…" autocomplete="off">
+      <button type="submit" class="btn btn-solid" id="quickSendBtn">Dịch &amp; Gửi</button>
+    </form>
+  </section>
+</main>
+<script src="/js/room.js"></script>
+</body>
+</html>

@@ -1,0 +1,115 @@
+package vn.jpvn.translate.web;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import vn.jpvn.translate.metrics.LatencyTracker;
+import vn.jpvn.translate.room.Room;
+import vn.jpvn.translate.room.RoomService;
+import vn.jpvn.translate.video.DailyService;
+
+@Controller
+public class RoomController {
+
+    private static final List<String> LANGUAGES = List.of("Tiếng Việt", "日本語");
+
+    private final RoomService rooms;
+    private final LatencyTracker latencyTracker;
+    private final DailyService dailyService;
+
+    public RoomController(RoomService rooms, LatencyTracker latencyTracker, DailyService dailyService) {
+        this.rooms = rooms;
+        this.latencyTracker = latencyTracker;
+        this.dailyService = dailyService;
+    }
+
+    @GetMapping("/")
+    public String root() {
+        return "redirect:/join";
+    }
+
+    /** Màn hình 1: vào phòng */
+    @GetMapping("/join")
+    public String joinPage(Model model) {
+        model.addAttribute("languages", LANGUAGES);
+        return "join";
+    }
+
+    @PostMapping("/rooms")
+    public String create(@RequestParam(defaultValue = "Tiếng Việt") String language) {
+        Room room = rooms.create(language);
+        return "redirect:/rooms/" + room.code();
+    }
+
+    @PostMapping("/rooms/join")
+    public String joinByCode(@RequestParam String code) {
+        return "redirect:/rooms/" + RoomService.normalize(code);
+    }
+
+    /** Màn hình 2: phòng họp. Mã không tồn tại thì hiện thông báo lỗi. */
+    @GetMapping("/rooms/{code}")
+    public String room(@PathVariable String code, Model model) {
+        return rooms.find(code)
+                .map(room -> {
+                    boolean isJapanese = "日本語".equals(room.language());
+                    model.addAttribute("room", room);
+                    model.addAttribute("selfLang", room.language());
+                    model.addAttribute("partnerLang", isJapanese ? "Tiếng Việt" : "日本語");
+                    model.addAttribute("selfIsJp", isJapanese);
+                    return "room";
+                })
+                .orElseGet(() -> {
+                    model.addAttribute("code", RoomService.normalize(code));
+                    return "room-not-found";
+                });
+    }
+
+    @PostMapping("/rooms/{code}/leave")
+    public String leave(@PathVariable String code, RedirectAttributes redirectAttributes) {
+        String normalized = RoomService.normalize(code);
+        rooms.end(normalized).ifPresent(room -> {
+            long seconds = Math.max(1, Duration.between(room.createdAt(), Instant.now()).toSeconds());
+            redirectAttributes.addFlashAttribute("durationText", formatDuration(seconds));
+            redirectAttributes.addFlashAttribute("language", room.language());
+        });
+        latencyTracker.clear(normalized);
+        dailyService.removeRoomCache(normalized);
+        return "redirect:/rooms/" + normalized + "/ended";
+    }
+
+    /** Màn hình 3: kết thúc phòng */
+    @GetMapping("/rooms/{code}/ended")
+    public String ended(@PathVariable String code, Model model) {
+        model.addAttribute("code", RoomService.normalize(code));
+        if (!model.containsAttribute("durationText")) {
+            model.addAttribute("durationText", "—");
+        }
+        return "ended";
+    }
+
+    /** Màn hình 4: mất kết nối và kết nối lại */
+    @GetMapping("/rooms/{code}/reconnect")
+    public String reconnect(@PathVariable String code, @RequestParam(defaultValue = "2") int attempt, Model model) {
+        int clamped = Math.max(1, Math.min(attempt, 3));
+        model.addAttribute("code", RoomService.normalize(code));
+        model.addAttribute("attempt", clamped);
+        model.addAttribute("maxAttempts", 3);
+        return "reconnect";
+    }
+
+    private static String formatDuration(long totalSeconds) {
+        long mins = totalSeconds / 60;
+        long secs = totalSeconds % 60;
+        if (mins == 0) {
+            return secs + " giây";
+        }
+        return mins + " phút " + secs + " giây";
+    }
+}

@@ -1,0 +1,9 @@
+.gradle/
+build/
+target/
+out/
+.idea/
+*.iml
+.env
+application-local.properties
+src/main/resources/application-local.properties

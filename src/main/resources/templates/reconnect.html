@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Kết nối lại')}"></head>
+<body class="theme">
+<header th:replace="~{fragments/layout :: nav('reconnect')}"></header>
+<main class="hero narrow">
+  <p class="alert" role="alert">Kết nối bị gián đoạn hoặc micro bị chặn. Kiểm tra mạng và quyền micro của trình duyệt để tiếp tục.</p>
+  <div class="ring-wrap">
+    <svg viewBox="0 0 120 120" width="144" height="144" aria-hidden="true">
+      <circle cx="60" cy="60" r="52" class="ring-track"/>
+      <circle cx="60" cy="60" r="52" class="ring-fill"
+              th:attr="stroke-dashoffset=${326.7 - 326.7 * attempt / maxAttempts}"/>
+    </svg>
+    <span class="ring-text" th:text="${attempt} + ' / ' + ${maxAttempts}">2 / 3</span>
+  </div>
+  <h1 class="display small">Đang kết nối lại phòng <span th:text="${code}">K7Q2-MXJ8</span></h1>
+  <p class="lede" th:text="'Lần thử ' + ${attempt} + ' trên ' + ${maxAttempts} + '. Phụ đề song ngữ sẽ tiếp tục ngay khi kết nối ổn định.'">Lần thử</p>
+  <div class="row-actions">
+    <a class="btn btn-solid" th:href="@{/rooms/{code}(code=${code})}">Quay lại phòng</a>
+    <a class="btn btn-line" th:if="${attempt < maxAttempts}" th:href="@{/rooms/{code}/reconnect(code=${code}, attempt=${attempt + 1})}">Thử lần tiếp theo</a>
+    <a class="btn btn-line" th:href="@{/join}">Về trang chủ</a>
+  </div>
+</main>
+</body>
+</html>

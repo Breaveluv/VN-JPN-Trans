@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Vào phòng · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <div class="masthead-right">
+    <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
+    <span class="pill-badge">Cloudflare Workers</span>
+  </div>
+</header>
+
+<main class="hero">
+  <p class="eyebrow">Phiên dịch hội thoại thời gian thực · JA ↔ VI</p>
+  <h1 class="display">Nói bằng tiếng của bạn.<br>Họ đọc bằng tiếng của họ.</h1>
+  <p class="lede">Hai người vào cùng một phòng trên trình duyệt. Hệ thống nhận dạng lời nói, dịch hai chiều và hiển thị phụ đề song ngữ dưới 2 giây.</p>
+
+  <div class="entry">
+    <form id="createRoomForm" class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Tạo phòng mới</h2>
+        <span class="panel-step">01</span>
+      </div>
+      <label class="field">
+        <span>Ngôn ngữ bạn sẽ nói</span>
+        <select id="languageSelect" name="language" class="control">
+          <option value="Tiếng Việt">Tiếng Việt</option>
+          <option value="日本語">日本語</option>
+        </select>
+      </label>
+      <p class="hint">Ngôn ngữ của đối phương được nhận diện tự động khi bắt đầu nói.</p>
+      <button type="submit" class="btn btn-solid" id="createRoomBtn">Tạo phòng ngay</button>
+    </form>
+
+    <form id="joinRoomForm" class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Vào bằng mã</h2>
+        <span class="panel-step">02</span>
+      </div>
+      <label class="field">
+        <span>Mã phòng 8 ký tự</span>
+        <input class="control code" id="roomCodeInput" type="text" name="code"
+               placeholder="K7Q2-MXJ8" maxlength="9" autocomplete="off" spellcheck="false" required>
+      </label>
+      <p class="hint">Nhập mã do người tạo phòng gửi, không phân biệt hoa thường.</p>
+      <button type="submit" class="btn btn-line">Vào phòng</button>
+    </form>
+  </div>
+
+  <!-- Kiểm tra Micro & Camera trước khi vào phòng -->
+  <section class="panel device-panel" aria-label="Kiểm tra Micro và Camera">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Kiểm tra Micro &amp; Camera</h2>
+        <p class="hint" style="margin-top:4px">Thử thiết bị trước khi vào phòng. Lựa chọn của bạn sẽ tự động lưu lại cho phòng họp.</p>
+      </div>
+      <span class="check-status" id="deviceCheckStatus">Chưa kiểm tra</span>
+    </div>
+
+    <div class="alert hidden" id="deviceCheckAlert" role="alert"></div>
+
+    <div class="device-grid">
+      <div class="device-preview">
+        <video id="checkVideo" class="video-feed hidden" autoplay playsinline muted></video>
+        <div class="frame-placeholder" id="checkVideoPlaceholder">
+          <div class="avatar">C</div>
+          <span class="cam-off">Bấm "Kiểm tra ngay" để xem camera</span>
+        </div>
+      </div>
+
+      <div class="device-controls">
+        <label class="field">
+          <span>Micro</span>
+          <select id="micDeviceSelect" class="control">
+            <option value="">Micro mặc định của hệ thống</option>
+          </select>
+        </label>
+
+        <div class="mic-meter-wrap">
+          <div class="mic-meter-head">
+            <span>Mức âm lượng micro</span>
+            <strong id="micLevelText">0%</strong>
+          </div>
+          <div class="mic-meter-track">
+            <div class="mic-meter-fill" id="micLevelFill"></div>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Camera</span>
+          <select id="camDeviceSelect" class="control">
+            <option value="">Camera mặc định của hệ thống</option>
+          </select>
+        </label>
+
+        <div class="row-actions" style="margin-top:4px">
+          <button type="button" class="btn btn-solid" id="startDeviceCheckBtn">Kiểm tra ngay</button>
+          <button type="button" class="btn btn-line hidden" id="stopDeviceCheckBtn">Dừng kiểm tra</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="specs-strip">
+    <div class="spec-item">
+      <strong>&lt; 2 giây</strong>
+      <span>Bản dịch tạm thời</span>
+    </div>
+    <div class="spec-item">
+      <strong>&lt; 4 giây</strong>
+      <span>Bản dịch ổn định</span>
+    </div>
+    <div class="spec-item">
+      <strong>Không lưu âm thanh</strong>
+      <span>Chỉ xử lý trong phiên họp</span>
+    </div>
+  </div>
+</main>
+
+<script>
+  (function () {
+    var input = document.getElementById('roomCodeInput');
+    if (input) {
+      input.addEventListener('input', function () {
+        var raw = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        input.value = raw.length > 4 ? raw.slice(0, 4) + '-' + raw.slice(4) : raw;
+      });
+    }
+
+    var createForm = document.getElementById('createRoomForm');
+    var createBtn = document.getElementById('createRoomBtn');
+    var langSelect = document.getElementById('languageSelect');
+
+    createForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var lang = langSelect.value || 'Tiếng Việt';
+      createBtn.disabled = true;
+      createBtn.textContent = 'Đang tạo phòng…';
+      fetch('/api/rooms', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ language: lang })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          window.location.href = '/room.html?code=' + encodeURIComponent(data.code) + '&lang=' + encodeURIComponent(lang);
+        })
+        .catch(function () {
+          createBtn.disabled = false;
+          createBtn.textContent = 'Tạo phòng ngay';
+        });
+    });
+
+    document.getElementById('joinRoomForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var code = (input.value || '').trim().toUpperCase();
+      if (!code) return;
+      window.location.href = '/room.html?code=' + encodeURIComponent(code);
+    });
+  })();
+</script>
+<script src="/js/device-check.js"></script>
+</body>
+</html>

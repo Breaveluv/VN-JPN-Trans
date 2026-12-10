@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Không tìm thấy phòng')}"></head>
+<body class="theme">
+<header th:replace="~{fragments/layout :: nav('join')}"></header>
+<main class="hero narrow">
+  <p class="eyebrow">Mã <span th:text="${code}">K7Q2-MXJ8</span></p>
+  <h1 class="display small">Không tìm thấy phòng.</h1>
+  <p class="lede">Mã phòng không tồn tại hoặc cuộc trò chuyện đã kết thúc. Bạn có thể nhập lại mã khác hoặc tạo phòng mới.</p>
+  <form th:action="@{/rooms/join}" method="post" class="inline-join">
+    <input class="control code" type="text" name="code" placeholder="Nhập lại mã phòng (VD: K7Q2-MXJ8)" maxlength="9" autocomplete="off" required>
+    <button type="submit" class="btn btn-solid">Thử vào lại</button>
+  </form>
+  <div class="row-actions">
+    <a class="btn btn-line" th:href="@{/join}">Về trang chủ</a>
+  </div>
+</main>
+</body>
+</html>

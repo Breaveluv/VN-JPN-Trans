@@ -1,0 +1,556 @@
+// JP-VN Translate · Cloudflare Worker Room Client (WebSocket realtime + Mic/Cam + Daily + JA<->VI)
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var roomCode = (params.get('code') || '').trim().toUpperCase();
+  if (!roomCode) {
+    window.location.href = '/';
+    return;
+  }
+
+  var initialLang = params.get('lang') || 'Tiếng Việt';
+  var selfIsJp = initialLang === '日本語';
+  var selfLangCode = selfIsJp ? 'ja' : 'vi';
+
+  document.title = 'Phòng ' + roomCode + ' · JP-VN';
+  document.getElementById('roomCodeText').textContent = roomCode;
+  document.getElementById('reconnectLink').href = '/reconnect.html?code=' + encodeURIComponent(roomCode) + '&attempt=1';
+
+  function syncLangLabels() {
+    var selfText = selfIsJp ? '日本語' : 'Tiếng Việt';
+    var partnerText = selfIsJp ? 'Tiếng Việt' : '日本語';
+    document.getElementById('selfLangLabel').textContent = selfText;
+    document.getElementById('selfLangLabel').className = selfIsJp ? 'jp' : '';
+    document.getElementById('partnerLangLabel').textContent = partnerText;
+    document.getElementById('partnerLangLabel').className = selfIsJp ? '' : 'jp';
+    document.getElementById('langSwitchText').textContent = 'Nghe: ' + selfText;
+    document.getElementById('origColTitle').textContent = 'Bản gốc · ' + selfText;
+    document.getElementById('transColTitle').textContent = 'Bản dịch · ' + partnerText;
+  }
+  syncLangLabels();
+
+  var DEMO_PAIRS = [
+    { vi: 'Hôm nay mình muốn bàn về lịch làm việc tuần sau.', jp: '今日は来週のスケジュールについて話したいです。', speaker: 'Bạn', latency: 1.3 },
+    { vi: 'Vâng, bên tôi đã chuẩn bị sẵn tài liệu cuộc họp.', jp: 'はい、こちらで会議の資料を準備しておきました。', speaker: 'Đối phương', latency: 1.7 },
+    { vi: 'Bên mình có thể gửi bản cập nhật trước thứ Sáu.', jp: '金曜日までに更新版を送ることができます。', speaker: 'Bạn', latency: 1.5 }
+  ];
+
+  var captionsWrap = document.querySelector('.captions-wrap');
+  var captionsScroll = document.getElementById('captionsScroll');
+  var captionsList = document.getElementById('captionsList');
+  var scrollLatestBtn = document.getElementById('scrollLatestBtn');
+  var showOrig = document.getElementById('showOrig');
+  var copyCodeBtn = document.getElementById('copyCodeBtn');
+  var copyLabel = document.getElementById('copyLabel');
+  var latencyBadge = document.getElementById('latencyBadge');
+  var latencyValue = document.getElementById('latencyValue');
+  var liveBadge = document.getElementById('liveBadge');
+  var liveText = document.getElementById('liveText');
+  var mediaAlert = document.getElementById('mediaAlert');
+  var leaveRoomBtn = document.getElementById('leaveRoomBtn');
+
+  var micToggleBtn = document.getElementById('micToggleBtn');
+  var micBtnText = document.getElementById('micBtnText');
+  var micStateLabel = document.getElementById('micStateLabel');
+  var selfSeat = document.getElementById('selfSeat');
+  var selfWave = document.getElementById('selfWave');
+
+  var camToggleBtn = document.getElementById('camToggleBtn');
+  var camBtnText = document.getElementById('camBtnText');
+  var localVideo = document.getElementById('localVideo');
+  var selfPlaceholder = document.getElementById('selfPlaceholder');
+  var localStage = document.getElementById('localStage');
+  var dailyStage = document.getElementById('dailyStage');
+  var dailyToggleBtn = document.getElementById('dailyToggleBtn');
+  var dailyBtnText = document.getElementById('dailyBtnText');
+  var dailyFrame = null;
+
+  var langSwitchBtn = document.getElementById('langSwitchBtn');
+  var demoToggleBtn = document.getElementById('demoToggleBtn');
+  var demoBtnText = document.getElementById('demoBtnText');
+  var clearCaptionsBtn = document.getElementById('clearCaptionsBtn');
+  var wsStatus = document.getElementById('wsStatus');
+  var chunkCounter = document.getElementById('chunkCounter');
+
+  var quickSendForm = document.getElementById('quickSendForm');
+  var quickTextInput = document.getElementById('quickTextInput');
+  var quickSendBtn = document.getElementById('quickSendBtn');
+
+  var demoIndex = 0;
+  var demoEnabled = false;
+  var demoTimer = null;
+  var pendingTimeout = null;
+  var autoScroll = true;
+
+  var cloudAsrEnabled = false;
+  var chunksSent = 0;
+  var audioStream = null;
+  var audioCtx = null;
+  var analyser = null;
+  var waveRaf = null;
+  var mediaRecorder = null;
+  var chunkInterval = null;
+  var recognition = null;
+  var activeUtteranceId = null;
+  var lastInterimSentAt = 0;
+  var videoStream = null;
+
+  var ws = null;
+  var wsReconnectTimer = null;
+
+  function genId() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    return 'u-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+  }
+
+  function showAlert(msg) {
+    mediaAlert.textContent = msg;
+    mediaAlert.classList.remove('hidden');
+  }
+
+  function clearAlert() {
+    mediaAlert.classList.add('hidden');
+    mediaAlert.textContent = '';
+  }
+
+  function nowTime() {
+    return new Date().toTimeString().slice(0, 8);
+  }
+
+  function updateLatency(seconds) {
+    latencyValue.textContent = seconds.toFixed(1).replace('.', ',') + ' s';
+    latencyBadge.classList.remove('warn', 'slow');
+    if (seconds >= 4.0) latencyBadge.classList.add('slow');
+    else if (seconds >= 2.0) latencyBadge.classList.add('warn');
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status')
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      if (data) cloudAsrEnabled = !!data.cloudAsrEnabled;
+    })
+    .catch(function () {});
+
+  // WebSocket realtime kết nối Durable Object RoomHub
+  function connectWs() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(proto + '//' + window.location.host + '/ws?room=' + encodeURIComponent(roomCode));
+
+    ws.onopen = function () {
+      wsStatus.textContent = 'WS: Đã kết nối';
+      wsStatus.classList.add('ok');
+    };
+    ws.onmessage = function (ev) {
+      try {
+        var payload = JSON.parse(ev.data);
+        renderSubtitleEvent(payload);
+      } catch (e) {}
+    };
+    ws.onclose = function () {
+      wsStatus.textContent = 'WS: Đang nối lại…';
+      wsStatus.classList.remove('ok');
+      wsReconnectTimer = setTimeout(connectWs, 2500);
+    };
+  }
+  connectWs();
+
+  copyCodeBtn.addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(roomCode).then(flashCopied, flashCopied);
+    } else {
+      flashCopied();
+    }
+  });
+  function flashCopied() {
+    copyLabel.textContent = 'Đã chép ✓';
+    setTimeout(function () { copyLabel.textContent = 'Sao chép'; }, 1800);
+  }
+
+  leaveRoomBtn.addEventListener('click', function () {
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/leave', { method: 'POST' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var s = d.durationSeconds || 1;
+        var dur = s < 60 ? (s + ' giây') : (Math.floor(s / 60) + ' phút ' + (s % 60) + ' giây');
+        window.location.href = '/ended.html?code=' + encodeURIComponent(roomCode) + '&duration=' + encodeURIComponent(dur);
+      })
+      .catch(function () {
+        window.location.href = '/ended.html?code=' + encodeURIComponent(roomCode);
+      });
+  });
+
+  function applyShowOrig() {
+    captionsWrap.classList.toggle('hide-orig', !showOrig.checked);
+  }
+  showOrig.addEventListener('change', applyShowOrig);
+  applyShowOrig();
+
+  captionsScroll.addEventListener('scroll', function () {
+    var nearBottom = captionsScroll.scrollHeight - captionsScroll.scrollTop - captionsScroll.clientHeight < 36;
+    autoScroll = nearBottom;
+    scrollLatestBtn.classList.toggle('hidden', autoScroll);
+  });
+  scrollLatestBtn.addEventListener('click', function () {
+    autoScroll = true;
+    captionsScroll.scrollTop = captionsScroll.scrollHeight;
+    scrollLatestBtn.classList.add('hidden');
+  });
+
+  function renderSubtitleEvent(ev) {
+    if (!ev) return;
+    var empty = captionsList.querySelector('.cap-empty');
+    if (empty) empty.remove();
+
+    var row = ev.utteranceId ? captionsList.querySelector('.cap-row[data-utterance-id="' + ev.utteranceId + '"]') : null;
+    if (!row) {
+      row = document.createElement('div');
+      if (ev.utteranceId) row.setAttribute('data-utterance-id', ev.utteranceId);
+      captionsList.appendChild(row);
+    }
+
+    row.className = 'cap-row' + (ev.provisional ? ' provisional' : '');
+    var origIsJp = ev.sourceLang === 'ja';
+    var transIsJp = ev.targetLang === 'ja';
+    var timeLabel = ev.time || nowTime();
+    var latSec = ev.latencyMs ? (ev.latencyMs / 1000) : null;
+    if (latSec !== null) updateLatency(latSec);
+
+    var origCell = document.createElement('div');
+    origCell.className = 'cap-cell cap-orig-col';
+    origCell.innerHTML =
+      '<div class="cap-meta"><span>' + escapeHtml(ev.speaker || 'Bạn') + '</span><span>·</span><span>' + escapeHtml(timeLabel) + '</span>' +
+      (ev.provisional ? '<span class="cap-badge-prov">· Bản tạm thời</span>' : '') + '</div>' +
+      '<div class="cap-text' + (origIsJp ? ' jp' : '') + '"></div>';
+    origCell.querySelector('.cap-text').textContent = ev.originalText || '';
+
+    var transCell = document.createElement('div');
+    transCell.className = 'cap-cell';
+    var metaRight = ev.provisional ? 'Đang dịch…' : ('Đã chốt' + (latSec !== null ? ' · ' + latSec.toFixed(1).replace('.', ',') + ' s' : ''));
+    transCell.innerHTML =
+      '<div class="cap-meta"><span>' + escapeHtml(metaRight) + '</span></div>' +
+      '<div class="cap-text' + (transIsJp ? ' jp' : '') + '"></div>';
+    transCell.querySelector('.cap-text').textContent = ev.translatedText || '';
+
+    row.innerHTML = '';
+    row.appendChild(origCell);
+    row.appendChild(transCell);
+    if (autoScroll) captionsScroll.scrollTop = captionsScroll.scrollHeight;
+  }
+
+  function sendUtterance(text, provisional, utteranceId) {
+    if (!text || !text.trim()) return Promise.resolve();
+    return fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/utterance', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        text: text.trim(),
+        speaker: 'Bạn',
+        langHint: selfLangCode,
+        provisional: !!provisional,
+        utteranceId: utteranceId || genId()
+      })
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (ev) { if (ev && ev.utteranceId) renderSubtitleEvent(ev); })
+      .catch(function () {});
+  }
+
+  quickSendForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var text = quickTextInput.value.trim();
+    if (!text) return;
+    quickTextInput.value = '';
+    quickSendBtn.disabled = true;
+    sendUtterance(text, false, genId()).finally(function () {
+      quickSendBtn.disabled = false;
+      quickTextInput.focus();
+    });
+  });
+
+  langSwitchBtn.addEventListener('click', function () {
+    selfIsJp = !selfIsJp;
+    selfLangCode = selfIsJp ? 'ja' : 'vi';
+    syncLangLabels();
+    if (recognition) {
+      var old = recognition;
+      recognition = null;
+      try { old.stop(); } catch (e) {}
+      setTimeout(function () { if (audioStream) startBrowserSpeechRecognition(); }, 250);
+    }
+  });
+
+  function stepDemo() {
+    if (!demoEnabled) return;
+    var pair = DEMO_PAIRS[demoIndex % DEMO_PAIRS.length];
+    demoIndex++;
+    var id = genId();
+    var origFull = selfIsJp ? pair.jp : pair.vi;
+    var transFull = selfIsJp ? pair.vi : pair.jp;
+    renderSubtitleEvent({
+      utteranceId: id, speaker: pair.speaker,
+      sourceLang: selfIsJp ? 'ja' : 'vi', targetLang: selfIsJp ? 'vi' : 'ja',
+      originalText: origFull.slice(0, Math.ceil(origFull.length * 0.55)) + '…',
+      translatedText: transFull.slice(0, Math.ceil(transFull.length * 0.55)) + '…',
+      provisional: true, latencyMs: 900, time: nowTime()
+    });
+    pendingTimeout = setTimeout(function () {
+      renderSubtitleEvent({
+        utteranceId: id, speaker: pair.speaker,
+        sourceLang: selfIsJp ? 'ja' : 'vi', targetLang: selfIsJp ? 'vi' : 'ja',
+        originalText: origFull, translatedText: transFull,
+        provisional: false, latencyMs: Math.round(pair.latency * 1000), time: nowTime()
+      });
+    }, 1200);
+  }
+
+  demoToggleBtn.addEventListener('click', function () {
+    demoEnabled = !demoEnabled;
+    demoToggleBtn.classList.toggle('active', demoEnabled);
+    demoBtnText.textContent = demoEnabled ? 'Phụ đề mẫu: Bật' : 'Phụ đề mẫu: Tắt';
+    if (demoEnabled) {
+      stepDemo();
+      demoTimer = setInterval(stepDemo, 4200);
+    } else {
+      if (demoTimer) clearInterval(demoTimer);
+      if (pendingTimeout) clearTimeout(pendingTimeout);
+    }
+  });
+
+  clearCaptionsBtn.addEventListener('click', function () {
+    captionsList.innerHTML = '<div class="cap-empty">Đã xóa phụ đề.</div>';
+  });
+
+  function startChunkRecording(stream) {
+    if (typeof MediaRecorder === 'undefined') return;
+    var mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+    function recordOneSlice() {
+      if (!audioStream) return;
+      try { mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return; }
+      var parts = [];
+      mediaRecorder.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) parts.push(ev.data); };
+      mediaRecorder.onstop = function () {
+        if (!parts.length) return;
+        var blob = new Blob(parts, { type: mime || 'audio/webm' });
+        if (blob.size < 1024) return;
+        var form = new FormData();
+        form.append('audio', blob, 'chunk-' + Date.now() + '.webm');
+        form.append('speaker', 'Bạn');
+        form.append('langHint', selfLangCode);
+        form.append('utteranceId', genId());
+        fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', body: form })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            chunksSent++;
+            chunkCounter.textContent = 'Đoạn audio: ' + chunksSent;
+            if (data && data.fallbackToBrowserAsr) {
+              cloudAsrEnabled = false;
+              if (audioStream && !recognition) startBrowserSpeechRecognition();
+            }
+          })
+          .catch(function () {});
+      };
+      mediaRecorder.start();
+    }
+    recordOneSlice();
+    chunkInterval = setInterval(function () {
+      if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+      if (audioStream) recordOneSlice();
+    }, 3500);
+  }
+
+  function startBrowserSpeechRecognition() {
+    var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec || cloudAsrEnabled || recognition) return;
+    try {
+      recognition = new SpeechRec();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = selfIsJp ? 'ja-JP' : 'vi-VN';
+      recognition.onstart = function () { micStateLabel.textContent = 'Đang nghe (' + recognition.lang + ')'; };
+      recognition.onresult = function (event) {
+        var interim = '';
+        var finalText = '';
+        for (var i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) finalText += event.results[i][0].transcript;
+          else interim += event.results[i][0].transcript;
+        }
+        if (interim.trim()) {
+          if (!activeUtteranceId) activeUtteranceId = genId();
+          renderSubtitleEvent({
+            utteranceId: activeUtteranceId, speaker: 'Bạn',
+            sourceLang: selfLangCode, targetLang: selfIsJp ? 'vi' : 'ja',
+            originalText: interim.trim(), translatedText: 'Đang dịch…', provisional: true, time: nowTime()
+          });
+          if (Date.now() - lastInterimSentAt > 800) {
+            lastInterimSentAt = Date.now();
+            sendUtterance(interim, true, activeUtteranceId);
+          }
+        }
+        if (finalText.trim()) {
+          var id = activeUtteranceId || genId();
+          activeUtteranceId = null;
+          sendUtterance(finalText, false, id);
+        }
+      };
+      recognition.onend = function () {
+        if (audioStream && recognition) {
+          var cur = recognition;
+          setTimeout(function () { if (audioStream && recognition === cur) try { cur.start(); } catch (e) {} }, 250);
+        }
+      };
+      recognition.start();
+    } catch (e) { recognition = null; }
+  }
+
+  function setWaveHeights(level) {
+    var bars = selfWave.querySelectorAll('span');
+    var w = [0.45, 0.75, 1.0, 0.85, 1.0, 0.7, 0.4];
+    for (var i = 0; i < bars.length; i++) {
+      bars[i].style.height = (level > 0.02 ? Math.max(4, Math.min(18, Math.round(4 + level * 22 * w[i]))) : 4) + 'px';
+    }
+  }
+
+  function animateWave() {
+    if (!analyser) return;
+    var data = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteTimeDomainData(data);
+    var sum = 0;
+    for (var i = 0; i < data.length; i++) { var v = (data[i] - 128) / 128; sum += v * v; }
+    var rms = Math.sqrt(sum / data.length);
+    setWaveHeights(rms * 3.5);
+    selfSeat.classList.toggle('speaking', rms > 0.035);
+    waveRaf = requestAnimationFrame(animateWave);
+  }
+
+  function stopMic() {
+    if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
+    if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (e) {}
+    mediaRecorder = null;
+    if (recognition) { var r = recognition; recognition = null; try { r.stop(); } catch (e) {} }
+    if (waveRaf) { cancelAnimationFrame(waveRaf); waveRaf = null; }
+    if (audioCtx) { audioCtx.close().catch(function () {}); audioCtx = null; analyser = null; }
+    if (audioStream) { audioStream.getTracks().forEach(function (t) { t.stop(); }); audioStream = null; }
+    setWaveHeights(0);
+    selfSeat.classList.remove('speaking');
+    liveBadge.classList.remove('is-live');
+    liveText.textContent = 'Chờ bật micro';
+    micToggleBtn.classList.remove('live-on');
+    micBtnText.textContent = 'Bật micro';
+    micStateLabel.textContent = 'Micro đang tắt';
+  }
+
+  micToggleBtn.addEventListener('click', function () {
+    clearAlert();
+    if (audioStream) { stopMic(); return; }
+    var savedMic = localStorage.getItem('jpvn.micDeviceId') || '';
+    navigator.mediaDevices.getUserMedia({ audio: savedMic ? { deviceId: { ideal: savedMic } } : true })
+      .then(function (stream) {
+        audioStream = stream;
+        var AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          audioCtx = new AudioCtx();
+          var src = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          animateWave();
+        }
+        startChunkRecording(stream);
+        startBrowserSpeechRecognition();
+        liveBadge.classList.add('is-live');
+        liveText.textContent = 'Đang thu âm';
+        micToggleBtn.classList.add('live-on');
+        micBtnText.textContent = 'Tắt micro';
+      })
+      .catch(function () { showAlert('Không thể mở micro. Hãy kiểm tra quyền micro của trình duyệt.'); });
+  });
+
+  function stopCam() {
+    if (videoStream) { videoStream.getTracks().forEach(function (t) { t.stop(); }); videoStream = null; }
+    localVideo.srcObject = null;
+    localVideo.classList.add('hidden');
+    selfPlaceholder.classList.remove('hidden');
+    camToggleBtn.classList.remove('live-on');
+    camBtnText.textContent = 'Bật camera';
+  }
+
+  camToggleBtn.addEventListener('click', function () {
+    clearAlert();
+    if (videoStream) { stopCam(); return; }
+    var savedCam = localStorage.getItem('jpvn.camDeviceId') || '';
+    navigator.mediaDevices.getUserMedia({ video: savedCam ? { deviceId: { ideal: savedCam } } : true })
+      .then(function (stream) {
+        videoStream = stream;
+        localVideo.srcObject = stream;
+        localVideo.classList.remove('hidden');
+        selfPlaceholder.classList.add('hidden');
+        camToggleBtn.classList.add('live-on');
+        camBtnText.textContent = 'Tắt camera';
+      })
+      .catch(function () { showAlert('Không thể mở camera.'); });
+  });
+
+  function loadDailyScript() {
+    if (window.DailyIframe) return Promise.resolve();
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://unpkg.com/@daily-co/daily-js';
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error('Không tải được Daily SDK.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function stopDaily() {
+    if (dailyFrame) { try { dailyFrame.leave(); dailyFrame.destroy(); } catch (e) {} dailyFrame = null; }
+    dailyStage.innerHTML = '';
+    dailyStage.classList.add('hidden');
+    localStage.classList.remove('hidden');
+    dailyToggleBtn.classList.remove('live-on');
+    dailyBtnText.textContent = 'Gọi video Daily';
+  }
+
+  dailyToggleBtn.addEventListener('click', function () {
+    clearAlert();
+    if (dailyFrame) { stopDaily(); return; }
+    dailyBtnText.textContent = 'Đang kết nối…';
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily')
+      .then(function (r) { return r.json(); })
+      .then(function (session) {
+        if (!session || !session.enabled || !session.roomUrl) {
+          dailyBtnText.textContent = 'Gọi video Daily';
+          showAlert((session && session.message) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
+          return;
+        }
+        return loadDailyScript().then(function () {
+          stopCam();
+          localStage.classList.add('hidden');
+          dailyStage.classList.remove('hidden');
+          dailyFrame = window.DailyIframe.createFrame(dailyStage, {
+            iframeStyle: { width: '100%', height: '100%', border: '0' },
+            showLeaveButton: true
+          });
+          dailyFrame.on('left-meeting', stopDaily);
+          dailyFrame.join({ url: session.roomUrl, token: session.token || undefined });
+          dailyToggleBtn.classList.add('live-on');
+          dailyBtnText.textContent = 'Rời video Daily';
+        });
+      })
+      .catch(function () {
+        dailyBtnText.textContent = 'Gọi video Daily';
+        showAlert('Không thể kết nối Daily.');
+      });
+  });
+
+  window.addEventListener('beforeunload', function () {
+    stopMic(); stopCam(); stopDaily();
+    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
+    if (ws) try { ws.close(); } catch (e) {}
+  });
+})();

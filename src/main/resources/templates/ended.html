@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Kết thúc')}"></head>
+<body class="theme">
+<header th:replace="~{fragments/layout :: nav('ended')}"></header>
+<main class="hero narrow">
+  <p class="eyebrow">Phòng <span th:text="${code}">K7Q2-MXJ8</span> đã đóng</p>
+  <h1 class="display">Cuộc trò chuyện đã kết thúc.</h1>
+  <p class="lede">Kết nối và dữ liệu tạm của phiên họp đã được giải phóng.</p>
+
+  <div class="summary-grid">
+    <div class="summary-card">
+      <span class="summary-label">Mã phòng</span>
+      <strong th:text="${code}">K7Q2-MXJ8</strong>
+    </div>
+    <div class="summary-card">
+      <span class="summary-label">Thời lượng</span>
+      <strong th:text="${durationText}">—</strong>
+    </div>
+    <div class="summary-card">
+      <span class="summary-label">Lưu trữ âm thanh</span>
+      <strong>Không lưu</strong>
+    </div>
+  </div>
+
+  <div class="row-actions">
+    <a class="btn btn-solid" th:href="@{/join}">Tạo phòng mới</a>
+    <a class="btn btn-line" th:href="@{/join}">Về trang chủ</a>
+  </div>
+  <p class="notice" role="status">Tính năng xuất transcript (.txt) thuộc giai đoạn tiếp theo (F07).</p>
+</main>
+</body>
+</html>

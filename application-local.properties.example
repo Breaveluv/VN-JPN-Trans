@@ -1,0 +1,4 @@
+# Sao chep file nay thanh "application-local.properties" va dien API key cua ban.
+# File "application-local.properties" da duoc bo qua trong .gitignore nen se khong bi push len Git.
+jpvn.openai.api-key=sk-proj-THAY_KEY_OPENAI_CUA_BAN_VAO_DAY
+jpvn.daily.api-key=THAY_KEY_DAILY_CO_CUA_BAN_VAO_DAY

@@ -53,7 +53,9 @@
     document.getElementById('endedCode').textContent = code;
     document.getElementById('endedCodeCard').textContent = code;
     document.getElementById('endedDuration').textContent = dur;
-    document.getElementById('downloadTranscriptLink').href = '/api/rooms/' + encodeURIComponent(code) + '/transcript.txt';
+    var tok = sessionStorage.getItem('jpvn.token.' + code) || '';
+    document.getElementById('downloadTranscriptLink').href = '/api/rooms/' + encodeURIComponent(code) + '/transcript.txt'
+      + (tok ? ('?token=' + encodeURIComponent(tok)) : '');
   })();
 </script>
 </body>

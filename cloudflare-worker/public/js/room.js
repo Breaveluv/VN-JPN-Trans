@@ -319,8 +319,7 @@
   document.title = 'Phòng ' + roomCode + ' · JP-VN';
   document.getElementById('roomCodeText').textContent = roomCode;
   document.getElementById('reconnectLink').href = '/reconnect.html?code=' + encodeURIComponent(roomCode) + '&attempt=1';
-  var exportTxtLink = document.getElementById('exportTxtLink');
-  if (exportTxtLink) exportTxtLink.href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt';
+  updateExportLinks();
 
   function syncLangLabels() {
     selfIsJp = selfLangCode === 'ja';
@@ -1132,7 +1131,7 @@
         form.append('senderId', clientId);
         form.append('langHint', selfLangCode);
         form.append('utteranceId', genId());
-        fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', body: form })
+        fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', headers: roomHeaders(), body: form })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (data) {
             chunksSent++;

@@ -2,9 +2,9 @@
 // Export RoomHub Durable Object và định tuyến toàn bộ API + Assets
 
 import {
-  RATE_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT,
+  RATE_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT, SESSION_COOKIE,
   normalizeCode, randomRoomCode, normalizeLang, detectLang, oppositeLang,
-  nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan,
+  nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan, readCookie,
 } from './utils.js';
 import {
   translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi,
@@ -250,7 +250,7 @@ export default {
         const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
         await users.fetch('https://room/acct-plan', {
           method: 'POST',
-          body: JSON.stringify({ token: request.headers.get('cookie')?.match(/jpvn_session=([^;]+)/)?.[1] ? decodeURIComponent(request.headers.get('cookie').match(/jpvn_session=([^;]+)/)[1]) : '', plan: targetPlan }),
+          body: JSON.stringify({ token: readCookie(request, SESSION_COOKIE), plan: targetPlan }),
         });
         const upRes = await stub.fetch('https://room/upgrade', {
           method: 'POST',

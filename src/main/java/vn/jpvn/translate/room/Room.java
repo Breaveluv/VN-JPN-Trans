@@ -23,4 +23,10 @@ public record Room(
     public boolean hasPassword() {
         return password != null && !password.isBlank();
     }
+
+    public boolean isExpired() {
+        if (createdAt == null) return false;
+        long limitSeconds = Math.max(5, durationLimitMinutes) * 60L;
+        return Instant.now().isAfter(createdAt.plusSeconds(limitSeconds));
+    }
 }

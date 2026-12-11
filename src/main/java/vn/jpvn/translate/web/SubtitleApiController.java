@@ -1,10 +1,12 @@
 package vn.jpvn.translate.web;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import vn.jpvn.translate.chat.ChatbotService;
+import vn.jpvn.translate.config.RateLimitService;
 import vn.jpvn.translate.metrics.LatencyTracker;
 import vn.jpvn.translate.room.RoomService;
 import vn.jpvn.translate.subtitle.SubtitleEvent;
@@ -31,8 +34,11 @@ public class SubtitleApiController {
             String text,
             String speaker,
             String langHint,
+            String targetLang,
             boolean provisional,
             String utteranceId) {}
+
+    public record PresenceRequest(String clientId, boolean leaving) {}
 
     public record ChatRequest(String question, String focusSentence) {}
 
@@ -44,6 +50,7 @@ public class SubtitleApiController {
     private final DailyService dailyService;
     private final TranscriptService transcriptService;
     private final ChatbotService chatbotService;
+    private final RateLimitService rateLimit;
 
     public SubtitleApiController(
             RoomService rooms,
@@ -51,13 +58,15 @@ public class SubtitleApiController {
             LatencyTracker latencyTracker,
             DailyService dailyService,
             TranscriptService transcriptService,
-            ChatbotService chatbotService) {
+            ChatbotService chatbotService,
+            RateLimitService rateLimit) {
         this.rooms = rooms;
         this.pipeline = pipeline;
         this.latencyTracker = latencyTracker;
         this.dailyService = dailyService;
         this.transcriptService = transcriptService;
         this.chatbotService = chatbotService;
+        this.rateLimit = rateLimit;
     }
 
     @GetMapping("/status")
@@ -68,16 +77,46 @@ public class SubtitleApiController {
             return ResponseEntity.notFound().build();
         }
         var room = opt.get();
-        return ResponseEntity.ok(Map.of(
-                "roomCode", normalized,
-                "hostName", room.hostName(),
-                "plan", room.plan(),
-                "durationLimitMinutes", room.durationLimitMinutes(),
-                "createdAt", room.createdAt().toEpochMilli(),
-                "cloudAsrEnabled", pipeline.isCloudAsrEnabled(),
-                "dailyEnabled", dailyService.isEnabled(),
-                "metrics", latencyTracker.getMetrics(normalized)
+        int count = rooms.participantCount(normalized);
+        return ResponseEntity.ok(Map.ofEntries(
+                Map.entry("roomCode", normalized),
+                Map.entry("hostName", room.hostName()),
+                Map.entry("plan", room.plan()),
+                Map.entry("durationLimitMinutes", room.durationLimitMinutes()),
+                Map.entry("expired", room.isExpired()),
+                Map.entry("participants", count),
+                Map.entry("maxParticipants", RoomService.MAX_PARTICIPANTS),
+                Map.entry("isFull", count >= RoomService.MAX_PARTICIPANTS),
+                Map.entry("createdAt", room.createdAt().toEpochMilli()),
+                Map.entry("cloudAsrEnabled", pipeline.isCloudAsrEnabled()),
+                Map.entry("dailyEnabled", dailyService.isEnabled()),
+                Map.entry("metrics", latencyTracker.getMetrics(normalized))
         ));
+    }
+
+    @PostMapping("/presence")
+    public ResponseEntity<?> presence(@PathVariable String code, @RequestBody PresenceRequest req) {
+        String normalized = RoomService.normalize(code);
+        if (rooms.find(normalized).isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        String cid = req != null ? req.clientId() : "";
+        if (req != null && req.leaving()) {
+            rooms.leaveParticipant(normalized, cid);
+            return ResponseEntity.ok(Map.of("ok", true, "participants", rooms.participantCount(normalized)));
+        }
+        boolean entered = rooms.tryEnterParticipant(normalized, cid);
+        int count = rooms.participantCount(normalized);
+        if (!entered) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "ok", false,
+                    "isFull", true,
+                    "participants", count,
+                    "maxParticipants", RoomService.MAX_PARTICIPANTS,
+                    "error", "Phòng này đã đủ tối đa " + RoomService.MAX_PARTICIPANTS + " người tham gia."
+            ));
+        }
+        return ResponseEntity.ok(Map.of("ok", true, "isFull", false, "participants", count, "maxParticipants", RoomService.MAX_PARTICIPANTS));
     }
 
     @PostMapping("/upgrade")
@@ -163,16 +202,29 @@ public class SubtitleApiController {
     @PostMapping("/utterance")
     public ResponseEntity<?> submitUtterance(
             @PathVariable String code,
-            @RequestBody UtteranceRequest request) {
+            @RequestBody UtteranceRequest request,
+            HttpServletRequest httpReq) {
+        if (!rateLimit.allow(httpReq.getRemoteAddr(), "utterance", 150)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Bạn gửi quá nhanh, vui lòng chậm lại."));
+        }
         String normalized = RoomService.normalize(code);
-        if (rooms.find(normalized).isEmpty()) {
+        var found = rooms.find(normalized);
+        if (found.isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (found.get().isExpired()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "expired", true,
+                    "error", "Phòng đã hết thời lượng " + found.get().durationLimitMinutes() + " phút. Hãy nâng cấp gói để gia hạn."
+            ));
         }
         Optional<SubtitleEvent> result = pipeline.processUtterance(
                 normalized,
                 request.text(),
                 request.speaker(),
                 request.langHint(),
+                request.targetLang(),
                 request.provisional(),
                 request.utteranceId());
 

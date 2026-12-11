@@ -6,6 +6,26 @@
   var roomCode = roomRoot.getAttribute('data-room-code') || '';
   var selfIsJp = roomRoot.getAttribute('data-self-jp') === 'true';
   var selfLangCode = selfIsJp ? 'ja' : 'vi';
+  var targetLangCode = selfIsJp ? 'vi' : 'ja';
+  var selfLangSelect = document.getElementById('selfLangSelect');
+  var targetLangSelect = document.getElementById('targetLangSelect');
+  var roomFullModal = document.getElementById('roomFullModal');
+  if (selfLangSelect) {
+    selfLangSelect.value = selfLangCode;
+    selfLangSelect.addEventListener('change', function () {
+      selfLangCode = selfLangSelect.value || 'vi';
+      if (targetLangCode === selfLangCode) {
+        targetLangCode = selfLangCode === 'vi' ? 'ja' : 'vi';
+        if (targetLangSelect) targetLangSelect.value = targetLangCode;
+      }
+    });
+  }
+  if (targetLangSelect) {
+    targetLangSelect.value = targetLangCode;
+    targetLangSelect.addEventListener('change', function () {
+      targetLangCode = targetLangSelect.value || 'ja';
+    });
+  }
   var displayName = (localStorage.getItem('jpvn.displayName') || '').trim();
   var nameGateModal = document.getElementById('nameGateModal');
   var nameGateForm = document.getElementById('nameGateForm');
@@ -179,6 +199,28 @@
   var focusedSentence = '';
   var clientId = sessionStorage.getItem('jpvn.clientId') || ('c-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8));
   sessionStorage.setItem('jpvn.clientId', clientId);
+
+  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/presence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientId: clientId, leaving: false })
+  })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+      if (!res.ok && res.data && res.data.isFull && roomFullModal) {
+        roomFullModal.classList.remove('hidden');
+      }
+    })
+    .catch(function () {});
+
+  window.addEventListener('beforeunload', function () {
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(
+        '/api/rooms/' + encodeURIComponent(roomCode) + '/presence',
+        new Blob([JSON.stringify({ clientId: clientId, leaving: true })], { type: 'application/json' })
+      );
+    }
+  });
   var rtcPc = null;
   var rtcIceQueue = [];
   var isMakingOffer = false;
@@ -695,11 +737,24 @@
         text: text.trim(),
         speaker: displayName || 'Bạn',
         langHint: selfLangCode,
+        targetLang: targetLangCode,
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
       })
     })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (!r.ok && d && d.error) {
+            showAlert(d.error);
+            if (r.status === 403 && d.expired && timeLimitModal) {
+              meetingExpired = true;
+              timeLimitModal.classList.remove('hidden');
+            }
+            return null;
+          }
+          return d;
+        });
+      })
       .then(function (ev) {
         // Render trực tiếp từ HTTP response phòng trường hợp WebSocket chưa kịp nhận
         if (ev && ev.utteranceId) {

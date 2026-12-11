@@ -1,11 +1,15 @@
 package vn.jpvn.translate.room;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,8 +23,11 @@ public class RoomService {
     // Bỏ các ký tự dễ nhầm như 0/O, 1/I
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+    public static final int MAX_PARTICIPANTS = 2;
+
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
+    private final Map<String, Set<String>> roomParticipants = new ConcurrentHashMap<>();
     private final RoomRepository roomRepository;
 
     public RoomService() {
@@ -61,7 +68,7 @@ public class RoomService {
             code = randomCode();
         } while (rooms.containsKey(code));
         String safeHost = (hostName == null || hostName.isBlank()) ? "Chủ phòng" : hostName.trim();
-        String safePwd = password == null ? "" : password.trim();
+        String safePwd = hashPasswordIfPresent(password);
         String safePlan = normalizePlan(plan);
         int maxMin = maxMinutesForPlan(safePlan);
         int safeDuration = (requestedMinutes >= 5) ? Math.min(maxMin, requestedMinutes) : maxMin;
@@ -115,8 +122,73 @@ public class RoomService {
 
     public boolean verifyPassword(String code, String providedPassword) {
         return find(code)
-                .map(r -> !r.hasPassword() || r.password().equals(providedPassword == null ? "" : providedPassword.trim()))
+                .map(r -> {
+                    if (!r.hasPassword()) return true;
+                    String raw = providedPassword == null ? "" : providedPassword.trim();
+                    return matchesPassword(raw, r.password());
+                })
                 .orElse(false);
+    }
+
+    public boolean tryEnterParticipant(String code, String clientId) {
+        String normalized = normalize(code);
+        if (clientId == null || clientId.isBlank()) return true;
+        Set<String> set = roomParticipants.computeIfAbsent(normalized, k -> ConcurrentHashMap.newKeySet());
+        synchronized (set) {
+            if (set.contains(clientId)) return true;
+            if (set.size() >= MAX_PARTICIPANTS) return false;
+            set.add(clientId);
+            return true;
+        }
+    }
+
+    public void leaveParticipant(String code, String clientId) {
+        String normalized = normalize(code);
+        Set<String> set = roomParticipants.get(normalized);
+        if (set != null && clientId != null) {
+            set.remove(clientId);
+        }
+    }
+
+    public int participantCount(String code) {
+        Set<String> set = roomParticipants.get(normalize(code));
+        return set == null ? 0 : set.size();
+    }
+
+    private String hashPasswordIfPresent(String password) {
+        if (password == null || password.isBlank()) return "";
+        String trimmed = password.trim();
+        if (trimmed.startsWith("sha256$")) return trimmed;
+        byte[] saltBytes = new byte[12];
+        random.nextBytes(saltBytes);
+        String salt = HexFormat.of().formatHex(saltBytes);
+        return "sha256$" + salt + "$" + sha256Hex(salt + ":" + trimmed);
+    }
+
+    private static boolean matchesPassword(String raw, String stored) {
+        if (stored == null || stored.isBlank()) return true;
+        if (stored.startsWith("sha256$")) {
+            String[] parts = stored.split("\\$");
+            if (parts.length == 3) {
+                String expected = sha256Hex(parts[1] + ":" + raw);
+                return MessageDigest.isEqual(
+                        expected.getBytes(StandardCharsets.UTF_8),
+                        parts[2].getBytes(StandardCharsets.UTF_8));
+            }
+            return false;
+        }
+        return MessageDigest.isEqual(
+                raw.getBytes(StandardCharsets.UTF_8),
+                stored.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public Optional<Room> find(String code) {
@@ -144,6 +216,7 @@ public class RoomService {
     public Optional<Room> end(String code) {
         String normalized = normalize(code);
         Room removed = rooms.remove(normalized);
+        roomParticipants.remove(normalized);
         if (roomRepository != null) {
             try {
                 roomRepository.findById(normalized).ifPresent(doc -> {

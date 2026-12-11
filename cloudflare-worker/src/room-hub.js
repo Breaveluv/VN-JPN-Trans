@@ -1,0 +1,434 @@
+// Durable Object RoomHub — một class đảm nhiệm nhiều vai trò theo tên instance:
+//   <MÃ PHÒNG>   : phòng họp (WebSocket, phụ đề, transcript, chatbot, thời lượng)
+//   __LOBBY__    : danh sách phòng đang mở
+//   __RATE__<ip> : bộ đếm giới hạn tần suất theo IP
+//   __USERS__    : tài khoản & phiên đăng nhập
+import {
+  MAX_CHAT_TURNS, MAX_PARTICIPANTS, PROVISIONAL_TARGET_MS, FINAL_TARGET_MS, BLOCKED_CONTENT,
+  normalizeCode, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes,
+  hashRoomPassword, safeEqual, randomToken,
+} from './utils.js';
+import { askBilingualBot } from './ai.js';
+import { handleLobby } from './lobby.js';
+import { handleAccountStore } from './accounts.js';
+
+const JOIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+export function roomRemainingMs(info, now = Date.now()) {
+  if (!info) return 0;
+  const limitMin = Number(info.durationLimitMinutes) || 15;
+  return (info.createdAt || now) + limitMin * 60 * 1000 - now;
+}
+
+export class RoomHub {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.provisionalLatencies = [];
+    this.finalLatencies = [];
+    this.rateBuckets = new Map();
+  }
+
+  async getRoomInfo() {
+    return (await this.state.storage.get('roomInfo')) || null;
+  }
+
+  async getTranscript() {
+    return (await this.state.storage.get('transcript')) || [];
+  }
+
+  computeMetrics() {
+    const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : 0);
+    const exceed = (arr, limit) => (arr.length ? Math.round((arr.filter((v) => v > limit).length / arr.length) * 1000) / 10 : 0);
+    return {
+      provisionalCount: this.provisionalLatencies.length,
+      avgProvisionalMs: avg(this.provisionalLatencies),
+      provisionalExceedRatePct: exceed(this.provisionalLatencies, PROVISIONAL_TARGET_MS),
+      finalCount: this.finalLatencies.length,
+      avgFinalMs: avg(this.finalLatencies),
+      finalExceedRatePct: exceed(this.finalLatencies, FINAL_TARGET_MS),
+    };
+  }
+
+  broadcast(payload) {
+    const msg = JSON.stringify(payload);
+    for (const ws of this.state.getWebSockets()) {
+      try { ws.send(msg); } catch (_) {}
+    }
+  }
+
+  async syncLobbyCount() {
+    const info = await this.getRoomInfo();
+    if (!info || !info.code) return;
+    try {
+      const lobby = this.env.ROOM_HUB.get(this.env.ROOM_HUB.idFromName('__LOBBY__'));
+      await lobby.fetch('https://room/lobby-count', {
+        method: 'POST',
+        body: JSON.stringify({ code: info.code, participants: this.state.getWebSockets().length }),
+      });
+    } catch (_) {}
+  }
+
+  broadcastPresence() {
+    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length, maxParticipants: MAX_PARTICIPANTS });
+    this.syncLobbyCount();
+  }
+
+  webSocketMessage(ws, message) {
+    if (message === 'ping') {
+      try { ws.send(JSON.stringify({ type: 'pong' })); } catch (_) {}
+      return;
+    }
+    try {
+      const data = JSON.parse(String(message));
+      if (data && typeof data.type === 'string' && (data.type.startsWith('rtc-') || data.type === 'peer-info')) {
+        const raw = JSON.stringify(data);
+        for (const peer of this.state.getWebSockets()) {
+          if (peer !== ws) {
+            try { peer.send(raw); } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  webSocketClose() { this.broadcastPresence(); }
+  webSocketError() { this.broadcastPresence(); }
+
+  // ---- Token vào phòng (cấp sau khi nhập đúng mật khẩu hoặc cho chủ phòng) ----
+
+  async issueJoinToken() {
+    const token = randomToken(18);
+    const now = Date.now();
+    const tokens = (await this.state.storage.get('joinTokens')) || {};
+    for (const [t, exp] of Object.entries(tokens)) {
+      if (exp < now) delete tokens[t];
+    }
+    tokens[token] = now + JOIN_TOKEN_TTL_MS;
+    await this.state.storage.put('joinTokens', tokens);
+    return token;
+  }
+
+  async isValidJoinToken(info, token) {
+    if (!token) return false;
+    if (info?.hostToken && safeEqual(token, info.hostToken)) return true;
+    const tokens = (await this.state.storage.get('joinTokens')) || {};
+    const exp = tokens[token];
+    return Boolean(exp && exp > Date.now());
+  }
+
+  /** Phòng có mật khẩu thì mọi thao tác đọc/ghi nội dung đều cần token hợp lệ. */
+  async denyWithoutAccess(info, url) {
+    if (!info) return jsonResponse({ error: 'Phòng không tồn tại.' }, 404);
+    if (!info.hasPassword) return null;
+    if (await this.isValidJoinToken(info, url.searchParams.get('token'))) return null;
+    return jsonResponse({ ok: false, error: 'Bạn cần nhập mật khẩu phòng để truy cập nội dung này.' }, 401);
+  }
+
+  async checkRoomPassword(info, provided) {
+    if (!info?.hasPassword) return true;
+    if (!provided) return false;
+    if (info.passwordHash && info.passwordSalt) {
+      const { hash } = await hashRoomPassword(provided, info.passwordSalt);
+      return safeEqual(hash, info.passwordHash);
+    }
+    // Tương thích phòng cũ tạo trước khi có băm mật khẩu
+    return Boolean(info.password) && safeEqual(provided, info.password);
+  }
+
+  // ---- Bộ đếm rate limit (cửa sổ cố định 60 giây, lưu trong bộ nhớ instance) ----
+
+  handleRate(body) {
+    const bucket = String(body.bucket || 'default');
+    const limit = Math.max(1, Number(body.limit) || 30);
+    const now = Date.now();
+    const cur = this.rateBuckets.get(bucket);
+    if (!cur || now - cur.windowStart >= 60000) {
+      this.rateBuckets.set(bucket, { windowStart: now, count: 1 });
+      return { allowed: true, remaining: limit - 1, retryAfter: 0 };
+    }
+    if (cur.count >= limit) {
+      return { allowed: false, remaining: 0, retryAfter: Math.ceil((cur.windowStart + 60000 - now) / 1000) };
+    }
+    cur.count++;
+    return { allowed: true, remaining: limit - cur.count, retryAfter: 0 };
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === '/rate' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      return jsonResponse(this.handleRate(body));
+    }
+    if (path.startsWith('/lobby-')) return handleLobby(this, request, path);
+    if (path.startsWith('/acct-')) return handleAccountStore(this, request, path);
+
+    // ---- WebSocket vào phòng ----
+    if (request.headers.get('Upgrade') === 'websocket') {
+      const info = await this.getRoomInfo();
+      if (!info || !info.active) {
+        return jsonResponse({ error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
+      }
+      if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
+        return jsonResponse({ error: `Phòng đã đầy (tối đa ${MAX_PARTICIPANTS} người).` }, 403);
+      }
+      if (info.hasPassword && !(await this.isValidJoinToken(info, url.searchParams.get('token')))) {
+        return jsonResponse({ error: 'Cần nhập đúng mật khẩu phòng trước khi kết nối.' }, 401);
+      }
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.state.acceptWebSocket(server);
+      this.broadcastPresence();
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (path === '/init' && request.method === 'POST') {
+      const body = await request.json();
+      const pwd = String(body.password || '').trim();
+      const plan = normalizePlan(body.plan);
+      const durationLimitMinutes = resolveDurationMinutes(plan, body.durationLimitMinutes);
+      const hostToken = randomToken(18);
+      let passwordHash = '';
+      let passwordSalt = '';
+      if (pwd) {
+        const hashed = await hashRoomPassword(pwd);
+        passwordHash = hashed.hash;
+        passwordSalt = hashed.salt;
+      }
+      const roomInfo = {
+        code: normalizeCode(body.code),
+        language: body.language || 'Tiếng Việt',
+        hostName: String(body.hostName || '').trim().slice(0, 40) || 'Chủ phòng',
+        hostEmail: body.hostEmail || '',
+        hasPassword: Boolean(pwd),
+        passwordHash,
+        passwordSalt,
+        hostToken,
+        plan,
+        durationLimitMinutes,
+        createdAt: Date.now(),
+        active: true,
+      };
+      await this.state.storage.put('roomInfo', roomInfo);
+      return jsonResponse({
+        code: roomInfo.code,
+        language: roomInfo.language,
+        hostName: roomInfo.hostName,
+        hasPassword: roomInfo.hasPassword,
+        plan: roomInfo.plan,
+        durationLimitMinutes: roomInfo.durationLimitMinutes,
+        createdAt: roomInfo.createdAt,
+        hostToken,
+      });
+    }
+
+    if (path === '/upgrade' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (!info || !info.active) return jsonResponse({ ok: false, error: 'Phòng không tồn tại.' }, 404);
+      const body = await request.json().catch(() => ({}));
+      const plan = normalizePlan(body.plan);
+      const durationLimitMinutes = resolveDurationMinutes(plan, body.durationLimitMinutes);
+      if (durationLimitMinutes < (Number(info.durationLimitMinutes) || 15)) {
+        return jsonResponse({ ok: false, error: 'Gói mới phải có thời lượng lớn hơn gói hiện tại của phòng.' }, 400);
+      }
+      const updated = { ...info, plan, durationLimitMinutes };
+      await this.state.storage.put('roomInfo', updated);
+      this.broadcast({ type: 'plan-upgraded', plan, durationLimitMinutes, createdAt: info.createdAt, serverNow: Date.now() });
+      return jsonResponse({ ok: true, plan, durationLimitMinutes, createdAt: info.createdAt, serverNow: Date.now() });
+    }
+
+    if (path === '/verify' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (!info || !info.active) {
+        return jsonResponse({ ok: false, error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
+      }
+      if (roomRemainingMs(info) <= 0) {
+        return jsonResponse({ ok: false, expired: true, error: 'Phòng này đã hết thời lượng họp.' }, 410);
+      }
+      if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
+        return jsonResponse({ ok: false, full: true, error: `Phòng này đã đủ ${MAX_PARTICIPANTS}/${MAX_PARTICIPANTS} người tham gia.` }, 409);
+      }
+      const body = await request.json().catch(() => ({}));
+      const provided = String(body.password || '').trim();
+      if (!(await this.checkRoomPassword(info, provided))) {
+        return jsonResponse({ ok: false, hasPassword: true, error: 'Mật khẩu phòng không đúng.' }, 401);
+      }
+      const token = await this.issueJoinToken();
+      return jsonResponse({ ok: true, language: info.language, token });
+    }
+
+    if (path === '/guard') {
+      // Router gọi trước khi tốn tài nguyên AI: phòng còn tồn tại, còn thời lượng và người gọi có quyền không?
+      const info = await this.getRoomInfo();
+      if (!info || !info.active) return jsonResponse({ ok: false, error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
+      if (roomRemainingMs(info) <= 0) {
+        return jsonResponse({ ok: false, expired: true, error: `Phòng đã hết thời lượng ${info.durationLimitMinutes} phút. Hãy nâng cấp gói để gia hạn.` }, 403);
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    if (path === '/status') {
+      const info = await this.getRoomInfo();
+      const transcript = await this.getTranscript();
+      const chatTurns = (await this.state.storage.get('chatTurns')) || 0;
+      const count = this.state.getWebSockets().length;
+      const now = Date.now();
+      const remainingMs = roomRemainingMs(info, now);
+      return jsonResponse({
+        exists: Boolean(info && info.active),
+        roomCode: info?.code || '',
+        language: info?.language || 'Tiếng Việt',
+        hostName: info?.hostName || '',
+        hasPassword: Boolean(info?.hasPassword),
+        plan: info?.plan || 'free',
+        durationLimitMinutes: info?.durationLimitMinutes || 15,
+        remainingSeconds: Math.max(0, Math.ceil(remainingMs / 1000)),
+        expired: Boolean(info) && remainingMs <= 0,
+        serverNow: now,
+        participants: count,
+        maxParticipants: MAX_PARTICIPANTS,
+        isFull: count >= MAX_PARTICIPANTS,
+        transcriptCount: transcript.length,
+        remainingChatTurns: Math.max(0, MAX_CHAT_TURNS - chatTurns),
+        cloudAsrEnabled: Boolean(this.env.OPENAI_API_KEY),
+        dailyEnabled: Boolean(this.env.DAILY_API_KEY),
+        createdAt: info?.createdAt || 0,
+        metrics: this.computeMetrics(),
+      });
+    }
+
+    if (path === '/metrics') {
+      return jsonResponse(this.computeMetrics());
+    }
+
+    if (path === '/broadcast' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (!info || !info.active || roomRemainingMs(info) <= 0) {
+        return jsonResponse({ error: 'Phòng đã hết thời lượng hoặc đã đóng.' }, 403);
+      }
+      const event = await request.json();
+      if (typeof event.latencyMs === 'number' && event.latencyMs >= 0) {
+        if (event.provisional) this.provisionalLatencies.push(event.latencyMs);
+        else this.finalLatencies.push(event.latencyMs);
+      }
+      if (!event.provisional && event.originalText) {
+        const list = await this.getTranscript();
+        const filtered = list.filter((e) => e.utteranceId !== event.utteranceId);
+        filtered.push({
+          utteranceId: event.utteranceId,
+          time: event.time || nowTimeStr(),
+          speaker: event.speaker || 'Bạn',
+          sourceLang: event.sourceLang || 'vi',
+          targetLang: event.targetLang || 'ja',
+          originalText: event.originalText,
+          translatedText: event.translatedText || '',
+        });
+        await this.state.storage.put('transcript', filtered);
+      }
+      this.broadcast({ type: 'subtitle', ...event });
+      return jsonResponse(event);
+    }
+
+    if (path === '/transcript') {
+      const info = await this.getRoomInfo();
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
+      const entries = await this.getTranscript();
+      return jsonResponse({ roomCode: info?.code || '', entries });
+    }
+
+    if (path === '/transcript.txt') {
+      const info = await this.getRoomInfo();
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
+      const code = info?.code || 'ROOM';
+      const entries = await this.getTranscript();
+      const lines = [
+        '==================================================',
+        'JP-VN TRANSLATE · BẢN GHI HỘI THOẠI SONG NGỮ',
+        `Mã phòng: ${code}`,
+        `Tổng số câu: ${entries.length}`,
+        '==================================================',
+        '',
+      ];
+      if (!entries.length) {
+        lines.push('(Chưa có câu hội thoại nào được ghi nhận trong phòng này.)');
+      } else {
+        for (const e of entries) {
+          lines.push(`[${e.time}] ${e.speaker} (${e.sourceLang.toUpperCase()} -> ${e.targetLang.toUpperCase()})`);
+          lines.push(`  Gốc : ${e.originalText}`);
+          lines.push(`  Dịch: ${e.translatedText}`);
+          lines.push('');
+        }
+      }
+      return new Response(lines.join('\n'), {
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'content-disposition': `attachment; filename="transcript-${code}.txt"`,
+        },
+      });
+    }
+
+    if (path === '/chat' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
+      const body = await request.json().catch(() => ({}));
+      const q = String(body.question || '').trim();
+      const focus = String(body.focusSentence || '').trim();
+      const usedNow = (await this.state.storage.get('chatTurns')) || 0;
+      const base = { usedTurns: usedNow, remainingTurns: Math.max(0, MAX_CHAT_TURNS - usedNow) };
+
+      if (!info || roomRemainingMs(info) <= 0) {
+        return jsonResponse({
+          ...base, allowed: false,
+          answerVi: 'Phòng đã hết thời lượng họp nên trợ lý tạm dừng. Hãy nâng cấp gói để tiếp tục.',
+          answerJa: 'ミーティング時間が終了したため、アシスタントは停止しています。',
+          provider: 'time-limit', notice: 'Hết thời lượng phòng',
+        });
+      }
+      if (!q) {
+        return jsonResponse({ ...base, allowed: false, answerVi: 'Vui lòng nhập câu hỏi.', answerJa: '質問を入力してください。', provider: 'validation', notice: 'Câu hỏi trống' });
+      }
+      if (BLOCKED_CONTENT.test(q) || (focus && BLOCKED_CONTENT.test(focus))) {
+        return jsonResponse({
+          ...base, allowed: false,
+          answerVi: 'Nội dung này không nằm trong phạm vi hỗ trợ học ngôn ngữ của trợ lý.',
+          answerJa: 'この内容は言語学習サポートの対象外のため回答できません。',
+          provider: 'content-filter', notice: 'Đã chặn bởi bộ lọc nội dung',
+        });
+      }
+      if (usedNow >= MAX_CHAT_TURNS) {
+        return jsonResponse({
+          allowed: false,
+          answerVi: `Phòng này đã dùng hết ${MAX_CHAT_TURNS} lượt hỏi đáp trợ lý.`,
+          answerJa: `このルームのチャットボット利用回数上限（${MAX_CHAT_TURNS}回）に達しました。`,
+          usedTurns: MAX_CHAT_TURNS, remainingTurns: 0, provider: 'rate-limit', notice: 'Đã đạt giới hạn lượt',
+        });
+      }
+
+      const nextUsed = usedNow + 1;
+      await this.state.storage.put('chatTurns', nextUsed);
+      const transcript = await this.getTranscript();
+      const reply = await askBilingualBot(q, focus, transcript.slice(-8), nextUsed, Math.max(0, MAX_CHAT_TURNS - nextUsed), this.env);
+      return jsonResponse(reply);
+    }
+
+    if (path === '/leave' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      const createdAt = info?.createdAt || Date.now();
+      const seconds = Math.max(1, Math.floor((Date.now() - createdAt) / 1000));
+      const transcript = await this.getTranscript();
+      if (info && this.state.getWebSockets().length <= 1) {
+        await this.state.storage.put('roomInfo', { ...info, active: false });
+      }
+      return jsonResponse({ durationSeconds: seconds, transcriptCount: transcript.length });
+    }
+
+    return jsonResponse({ error: 'Not found' }, 404);
+  }
+}

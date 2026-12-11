@@ -1,0 +1,209 @@
+// Hằng số & tiện ích dùng chung cho toàn bộ Worker
+
+export const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const PROVISIONAL_TARGET_MS = 2000;
+export const FINAL_TARGET_MS = 4000;
+export const MAX_CHAT_TURNS = 20;
+export const MAX_PARTICIPANTS = 2;
+
+// Gói người dùng -> số phút tối đa mỗi phòng
+export const PLAN_LIMITS = { free: 15, pro: 60, business: 240 };
+
+// Giới hạn tần suất theo IP (số lượt / 60 giây)
+export const RATE_LIMITS = {
+  'create-room': 10,
+  verify: 10,
+  translate: 30,
+  converse: 20,
+  document: 6,
+  utterance: 150,
+  chat: 30,
+  auth: 10,
+};
+
+export const BLOCKED_CONTENT = /(hack|ddos|malware|ransomware|exploit|\bbom\b|vũ khí|tự tử|ma túy|porn|xxx|\bsex\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)/i;
+
+export const OFFLINE_FALLBACK = {
+  'xin chào': 'こんにちは',
+  'cảm ơn': 'ありがとうございます',
+  'tạm biệt': 'さようなら',
+  'こんにちは': 'Xin chào',
+  'ありがとうございます': 'Cảm ơn bạn rất nhiều',
+  'よろしくお願いします': 'Rất mong được hợp tác với bạn',
+};
+
+export const LANG_LABELS = {
+  vi: 'Tiếng Việt',
+  ja: '日本語',
+  en: 'English',
+  ko: '한국어',
+  zh: '中文',
+};
+
+const VI_DIACRITICS = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+
+export function normalizeCode(code) {
+  const clean = (code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length === 8) return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+  return (code || '').trim().toUpperCase();
+}
+
+export function randomRoomCode() {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) out += '-';
+    out += ALPHABET[bytes[i] % ALPHABET.length];
+  }
+  return out;
+}
+
+export function randomToken(byteLen = 24) {
+  const bytes = new Uint8Array(byteLen);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
+
+export function normalizeLang(lang) {
+  const l = (lang || '').trim().toLowerCase();
+  if (l.startsWith('ja') || l.includes('jp') || l.includes('日本') || l.includes('nhật')) return 'ja';
+  if (l.startsWith('en') || l.includes('english') || l.includes('anh')) return 'en';
+  if (l.startsWith('ko') || l.includes('kr') || l.includes('한국') || l.includes('hàn')) return 'ko';
+  if (l.startsWith('zh') || l.includes('cn') || l.includes('中文') || l.includes('trung')) return 'zh';
+  return 'vi';
+}
+
+export function detectLang(text, fallback) {
+  if (!text || !text.trim()) return normalizeLang(fallback);
+  let kana = 0;
+  let hangul = 0;
+  let cjk = 0;
+  let viDia = 0;
+  let latin = 0;
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if ((code >= 0x3040 && code <= 0x309f) || (code >= 0x30a0 && code <= 0x30ff)) kana++;
+    else if ((code >= 0xac00 && code <= 0xd7af) || (code >= 0x1100 && code <= 0x11ff) || (code >= 0x3130 && code <= 0x318f)) hangul++;
+    else if (code >= 0x4e00 && code <= 0x9fff) cjk++;
+    else if (VI_DIACRITICS.test(ch)) { viDia++; latin++; }
+    else if (/[A-Za-z]/.test(ch)) latin++;
+  }
+  if (kana > 0) return 'ja';
+  if (hangul > 0) return 'ko';
+  if (cjk > 0 && cjk >= latin / 3) return normalizeLang(fallback) === 'ja' ? 'ja' : 'zh';
+  if (viDia > 0) return 'vi';
+  if (latin > 0) return normalizeLang(fallback) === 'vi' ? 'vi' : 'en';
+  return normalizeLang(fallback);
+}
+
+export function oppositeLang(lang) {
+  return normalizeLang(lang) === 'vi' ? 'ja' : 'vi';
+}
+
+export function nowTimeStr() {
+  return new Date().toTimeString().slice(0, 8);
+}
+
+export function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', ...extraHeaders },
+  });
+}
+
+export function parseGlossary(raw) {
+  const pairs = [];
+  if (!raw || !raw.trim()) return pairs;
+  for (const line of raw.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    let idx = t.indexOf('=');
+    if (idx <= 0) idx = t.indexOf(':');
+    if (idx > 0 && idx < t.length - 1) {
+      const term = t.slice(0, idx).trim();
+      const target = t.slice(idx + 1).trim();
+      if (term && target) pairs.push([term, target]);
+    }
+  }
+  return pairs;
+}
+
+export function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function normalizePlan(p) {
+  const k = String(p || 'free').trim().toLowerCase();
+  return PLAN_LIMITS[k] ? k : 'free';
+}
+
+export function resolveDurationMinutes(plan, requested) {
+  const maxMin = PLAN_LIMITS[normalizePlan(plan)] || 15;
+  const req = Number(requested);
+  if (Number.isFinite(req) && req >= 5) return Math.min(maxMin, Math.round(req));
+  return maxMin;
+}
+
+export function clientIp(request) {
+  return request.headers.get('cf-connecting-ip')
+    || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+    || 'local';
+}
+
+// ---- Băm mật khẩu ----
+
+function toHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
+}
+
+/** So sánh 2 chuỗi trong thời gian cố định để tránh tấn công dò theo thời gian phản hồi. */
+export function safeEqual(a, b) {
+  const x = String(a || '');
+  const y = String(b || '');
+  let diff = x.length ^ y.length;
+  const len = Math.max(x.length, y.length);
+  for (let i = 0; i < len; i++) diff |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0);
+  return diff === 0;
+}
+
+/** SHA-256 có salt riêng — dùng cho mật khẩu phòng (nhanh, đủ an toàn với mật khẩu tạm thời). */
+export async function hashRoomPassword(password, saltHex) {
+  const salt = saltHex || randomToken(16);
+  const data = new TextEncoder().encode(`${salt}:${password}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return { salt, hash: toHex(new Uint8Array(digest)) };
+}
+
+/** PBKDF2-SHA256 — dùng cho mật khẩu tài khoản người dùng. */
+export async function hashUserPassword(password, saltHex, iterations = 10000) {
+  const salt = saltHex ? fromHex(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  return { salt: toHex(salt), hash: toHex(new Uint8Array(bits)), iterations };
+}
+
+// ---- Cookie phiên đăng nhập ----
+
+export const SESSION_COOKIE = 'jpvn_session';
+export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+export function readCookie(request, name) {
+  const raw = request.headers.get('cookie') || '';
+  for (const part of raw.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return '';
+}
+
+export function sessionCookie(token, request, maxAge = SESSION_TTL_SECONDS) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}

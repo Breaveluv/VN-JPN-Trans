@@ -84,6 +84,17 @@ public class SubtitlePipelineService {
             String langHint,
             boolean provisional,
             String utteranceId) {
+        return processUtterance(roomCode, text, speaker, langHint, null, provisional, utteranceId);
+    }
+
+    public Optional<SubtitleEvent> processUtterance(
+            String roomCode,
+            String text,
+            String speaker,
+            String langHint,
+            String requestedTargetLang,
+            boolean provisional,
+            String utteranceId) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
@@ -92,7 +103,10 @@ public class SubtitlePipelineService {
         String id = (utteranceId == null || utteranceId.isBlank()) ? UUID.randomUUID().toString() : utteranceId;
 
         String detectedLang = LanguageDetector.detect(text, langHint);
-        String targetLang = LanguageDetector.opposite(detectedLang);
+        String targetLang = (requestedTargetLang != null && !requestedTargetLang.isBlank()
+                && !LanguageDetector.normalize(requestedTargetLang).equals(detectedLang))
+                ? LanguageDetector.normalize(requestedTargetLang)
+                : LanguageDetector.opposite(detectedLang);
         TranslationService.TranslationResult translated = translation.translate(text.trim(), detectedLang, targetLang);
         long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
 

@@ -25,6 +25,7 @@
   </nav>
   <div class="masthead-right">
     <button type="button" class="plan-pill" id="headerPlanBtn" title="Xem hoặc nâng cấp gói thời lượng phòng họp">✨ Gói Free · 15p</button>
+    <button type="button" class="btn btn-line" id="authHeaderBtn" style="padding:6px 12px;font-size:12px;min-height:auto">Đăng nhập</button>
     <span class="pill-badge">Cloudflare SQLite</span>
   </div>
 </header>
@@ -206,6 +207,36 @@
   </div>
 </main>
 
+<!-- Modal Đăng nhập / Đăng ký tài khoản gắn gói người dùng -->
+<div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+  <form class="panel modal-card" id="authForm" novalidate>
+    <div class="panel-head">
+      <h2 class="panel-title" id="authModalTitle">Đăng nhập tài khoản</h2>
+      <button type="button" class="btn btn-quiet" id="closeAuthModalBtn">Đóng</button>
+    </div>
+    <p class="hint" id="authModalSubtitle">Đăng nhập để lưu gói người dùng (Free / Pro / Business) và tạo phòng họp lâu hơn.</p>
+    <div class="row-actions" style="margin-top:0">
+      <button type="button" class="btn btn-solid" id="authTabLogin" style="flex:1;padding:9px">Đăng nhập</button>
+      <button type="button" class="btn btn-line" id="authTabRegister" style="flex:1;padding:9px">Đăng ký</button>
+    </div>
+    <label class="field hidden" id="authNameField">
+      <span>Tên hiển thị <strong style="color:var(--amber)">*</strong></span>
+      <input class="control" id="authNameInput" type="text" placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name">
+    </label>
+    <label class="field">
+      <span>Email <strong style="color:var(--amber)">*</strong></span>
+      <input class="control" id="authEmailInput" type="email" placeholder="ban@example.com" autocomplete="email">
+    </label>
+    <label class="field">
+      <span>Mật khẩu <strong style="color:var(--amber)">*</strong></span>
+      <input class="control" id="authPasswordInput" type="password" placeholder="Tối thiểu 6 ký tự" autocomplete="current-password">
+    </label>
+    <div class="alert hidden" id="authError" role="alert" style="margin:0"></div>
+    <button type="submit" class="btn btn-solid" id="authSubmitBtn">Đăng nhập</button>
+    <button type="button" class="btn btn-danger-ghost hidden" id="authLogoutBtn">Đăng xuất khỏi tài khoản</button>
+  </form>
+</div>
+
 <!-- Modal nâng cấp gói người dùng -->
 <div class="modal-backdrop hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
   <div class="panel modal-card modal-card-wide">
@@ -349,10 +380,121 @@
       business: { name: 'Business', maxMinutes: 240, options: [30, 60, 120, 240], badge: '💎 Business · 4 giờ', cls: 'business' }
     };
 
+    var currentUser = null;
+    var authMode = 'login';
+    var authHeaderBtn = document.getElementById('authHeaderBtn');
+    var authModal = document.getElementById('authModal');
+    var closeAuthModalBtn = document.getElementById('closeAuthModalBtn');
+    var authForm = document.getElementById('authForm');
+    var authTabLogin = document.getElementById('authTabLogin');
+    var authTabRegister = document.getElementById('authTabRegister');
+    var authNameField = document.getElementById('authNameField');
+    var authNameInput = document.getElementById('authNameInput');
+    var authEmailInput = document.getElementById('authEmailInput');
+    var authPasswordInput = document.getElementById('authPasswordInput');
+    var authError = document.getElementById('authError');
+    var authSubmitBtn = document.getElementById('authSubmitBtn');
+    var authLogoutBtn = document.getElementById('authLogoutBtn');
+    var authModalTitle = document.getElementById('authModalTitle');
+
     function getUserPlan() {
-      var p = (localStorage.getItem('jpvn.userPlan') || 'free').toLowerCase();
+      var p = currentUser ? currentUser.plan : 'free';
+      p = (p || 'free').toLowerCase();
       return PLANS[p] ? p : 'free';
     }
+
+    function renderAuthUI() {
+      if (!authHeaderBtn) return;
+      if (currentUser) {
+        authHeaderBtn.textContent = '👤 ' + currentUser.name;
+        if (createNameInput && !createNameInput.value) createNameInput.value = currentUser.name;
+        if (joinNameInput && !joinNameInput.value) joinNameInput.value = currentUser.name;
+        if (authLogoutBtn) authLogoutBtn.classList.remove('hidden');
+      } else {
+        authHeaderBtn.textContent = 'Đăng nhập';
+        if (authLogoutBtn) authLogoutBtn.classList.add('hidden');
+      }
+      renderPlanUI();
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      var isReg = mode === 'register';
+      if (authModalTitle) authModalTitle.textContent = isReg ? 'Tạo tài khoản mới' : 'Đăng nhập tài khoản';
+      if (authSubmitBtn) authSubmitBtn.textContent = isReg ? 'Đăng ký ngay' : 'Đăng nhập';
+      if (authNameField) authNameField.classList.toggle('hidden', !isReg);
+      if (authTabLogin) authTabLogin.className = isReg ? 'btn btn-line' : 'btn btn-solid';
+      if (authTabRegister) authTabRegister.className = isReg ? 'btn btn-solid' : 'btn btn-line';
+      if (authError) authError.classList.add('hidden');
+    }
+
+    function openAuthModal(mode) {
+      setAuthMode(mode || 'login');
+      if (authModal) authModal.classList.remove('hidden');
+      if (authEmailInput) authEmailInput.focus();
+    }
+
+    if (authHeaderBtn) authHeaderBtn.addEventListener('click', function () { openAuthModal('login'); });
+    if (closeAuthModalBtn) closeAuthModalBtn.addEventListener('click', function () { if (authModal) authModal.classList.add('hidden'); });
+    if (authModal) authModal.addEventListener('click', function (e) { if (e.target === authModal) authModal.classList.add('hidden'); });
+    if (authTabLogin) authTabLogin.addEventListener('click', function () { setAuthMode('login'); });
+    if (authTabRegister) authTabRegister.addEventListener('click', function () { setAuthMode('register'); });
+
+    if (authForm) {
+      authForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (authError) authError.classList.add('hidden');
+        var endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        var payload = {
+          email: (authEmailInput.value || '').trim(),
+          password: authPasswordInput.value || '',
+          name: (authNameInput ? authNameInput.value : '').trim()
+        };
+        authSubmitBtn.disabled = true;
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.data.user) {
+              if (authError) { authError.textContent = (res.data && res.data.error) || 'Đăng nhập thất bại.'; authError.classList.remove('hidden'); }
+              return;
+            }
+            currentUser = res.data.user;
+            localStorage.setItem('jpvn.userPlan', currentUser.plan || 'free');
+            localStorage.setItem('jpvn.displayName', currentUser.name || '');
+            authPasswordInput.value = '';
+            renderAuthUI();
+            if (authModal) authModal.classList.add('hidden');
+          })
+          .catch(function () {
+            if (authError) { authError.textContent = 'Không thể kết nối máy chủ.'; authError.classList.remove('hidden'); }
+          })
+          .finally(function () { authSubmitBtn.disabled = false; });
+      });
+    }
+
+    if (authLogoutBtn) {
+      authLogoutBtn.addEventListener('click', function () {
+        fetch('/api/auth/logout', { method: 'POST' }).finally(function () {
+          currentUser = null;
+          localStorage.setItem('jpvn.userPlan', 'free');
+          renderAuthUI();
+          if (authModal) authModal.classList.add('hidden');
+        });
+      });
+    }
+
+    fetch('/api/auth/me')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        currentUser = (d && d.user) || null;
+        if (currentUser) localStorage.setItem('jpvn.userPlan', currentUser.plan || 'free');
+        renderAuthUI();
+      })
+      .catch(function () { renderAuthUI(); });
 
     function renderPlanUI() {
       var key = getUserPlan();
@@ -402,12 +544,34 @@
     document.querySelectorAll('.choose-plan-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var chosen = btn.getAttribute('data-plan') || 'free';
-        localStorage.setItem('jpvn.userPlan', chosen);
-        renderPlanUI();
-        if (planModalNote) {
-          planModalNote.textContent = '✓ Đã cập nhật sang gói ' + PLANS[chosen].name + ' (tối đa ' + PLANS[chosen].maxMinutes + ' phút/phòng)!';
+        if (!currentUser) {
+          if (planModal) planModal.classList.add('hidden');
+          openAuthModal('register');
+          if (authError) {
+            authError.textContent = 'Vui lòng đăng nhập hoặc đăng ký tài khoản để gắn gói ' + PLANS[chosen].name + '.';
+            authError.classList.remove('hidden');
+          }
+          return;
         }
-        setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 650);
+        fetch('/api/auth/plan', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ plan: chosen })
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.data.user) {
+              if (planModalNote) planModalNote.textContent = (res.data && res.data.error) || 'Không thể nâng cấp gói.';
+              return;
+            }
+            currentUser = res.data.user;
+            localStorage.setItem('jpvn.userPlan', currentUser.plan);
+            renderPlanUI();
+            if (planModalNote) {
+              planModalNote.textContent = '✓ Đã cập nhật gói ' + PLANS[currentUser.plan].name + ' cho tài khoản ' + currentUser.email + '!';
+            }
+            setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 650);
+          });
       });
     });
     renderPlanUI();
@@ -467,6 +631,9 @@
           if (password) {
             sessionStorage.setItem('jpvn.verified.' + data.code, '1');
           }
+          if (data.hostToken) {
+            sessionStorage.setItem('jpvn.token.' + data.code, data.hostToken);
+          }
           sessionStorage.setItem('jpvn.host.' + data.code, '1');
           window.location.href = '/room.html?code=' + encodeURIComponent(data.code)
             + '&lang=' + encodeURIComponent(lang)
@@ -517,6 +684,9 @@
             return;
           }
           sessionStorage.setItem('jpvn.verified.' + code, '1');
+          if (res.data && res.data.token) {
+            sessionStorage.setItem('jpvn.token.' + code, res.data.token);
+          }
           var partnerLang = res.data.language === '日本語' ? 'Tiếng Việt' : '日本語';
           window.location.href = '/room.html?code=' + encodeURIComponent(code)
             + '&lang=' + encodeURIComponent(partnerLang)

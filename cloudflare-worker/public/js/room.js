@@ -60,15 +60,27 @@
   };
   var roomPlan = (localStorage.getItem('jpvn.userPlan') || 'free').toLowerCase();
   if (!PLANS[roomPlan]) roomPlan = 'free';
+  var roomToken = sessionStorage.getItem('jpvn.token.' + roomCode) || '';
   var roomCreatedAt = Date.now();
   var roomDurationMinutes = PLANS[roomPlan].maxMinutes;
   var meetingTimerId = null;
   var meetingExpired = false;
   var twoMinWarnShown = false;
 
-  if (timeLimitExportBtn) {
-    timeLimitExportBtn.href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt';
+  function roomHeaders(extra) {
+    var h = extra ? Object.assign({}, extra) : {};
+    if (roomToken) h['x-room-token'] = roomToken;
+    return h;
   }
+
+  function updateExportLinks() {
+    var href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt'
+      + (roomToken ? ('?token=' + encodeURIComponent(roomToken)) : '');
+    if (timeLimitExportBtn) timeLimitExportBtn.href = href;
+    var topExport = document.getElementById('exportTxtLink');
+    if (topExport) topExport.href = href;
+  }
+  updateExportLinks();
 
   function renderPlanBadges() {
     var info = PLANS[roomPlan] || PLANS.free;
@@ -162,13 +174,20 @@
       localStorage.setItem('jpvn.userPlan', chosen);
       fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: roomHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
       })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          roomPlan = (d && d.plan) || chosen;
-          roomDurationMinutes = (d && d.durationLimitMinutes) || info.maxMinutes;
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
+        .then(function (res) {
+          var d = res.data || {};
+          if (!res.ok || !d.ok) {
+            if (planModalNote) {
+              planModalNote.textContent = d.error || 'Vui lòng đăng nhập tài khoản ở trang chủ để nâng cấp gói.';
+            }
+            return;
+          }
+          roomPlan = d.plan || chosen;
+          roomDurationMinutes = d.durationLimitMinutes || info.maxMinutes;
           meetingExpired = false;
           twoMinWarnShown = false;
           renderPlanBadges();
@@ -241,10 +260,16 @@
               return;
             }
             sessionStorage.setItem('jpvn.verified.' + roomCode, '1');
+            if (res.data && res.data.token) {
+              roomToken = res.data.token;
+              sessionStorage.setItem('jpvn.token.' + roomCode, roomToken);
+              updateExportLinks();
+            }
             displayName = val;
             localStorage.setItem('jpvn.displayName', val);
             applySelfName();
             if (nameGateModal) nameGateModal.classList.add('hidden');
+            connectWs();
             sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
           });
         return;
@@ -667,7 +692,7 @@
     .catch(function () { connectWs(); });
 
   // Nạp lại lịch sử phụ đề đã lưu trong SQLite (F07)
-  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/transcript')
+  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/transcript', { headers: roomHeaders() })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (data) {
       if (data && Array.isArray(data.entries)) {
@@ -745,7 +770,7 @@
 
       fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/chat', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: roomHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ question: q, focusSentence: focusedSentence })
       })
         .then(function (r) { return r.json(); })
@@ -775,7 +800,9 @@
     if (roomBlockedFull) return;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(proto + '//' + window.location.host + '/ws?room=' + encodeURIComponent(roomCode));
+    var wsUrl = proto + '//' + window.location.host + '/ws?room=' + encodeURIComponent(roomCode)
+      + (roomToken ? ('&token=' + encodeURIComponent(roomToken)) : '');
+    ws = new WebSocket(wsUrl);
 
     ws.onopen = function () {
       wsStatus.textContent = 'WS: Đã kết nối';
@@ -948,7 +975,7 @@
     if (!text || !text.trim()) return Promise.resolve();
     return fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/utterance', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: roomHeaders({ 'content-type': 'application/json' }),
       body: JSON.stringify({
         text: text.trim(),
         speaker: displayName || 'Bạn',
@@ -959,7 +986,20 @@
         utteranceId: utteranceId || genId()
       })
     })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (data) {
+          if (!r.ok && data && data.error) {
+            showAlert(data.error);
+            if (r.status === 403 && data.expired && timeLimitModal) {
+              meetingExpired = true;
+              stopMic();
+              timeLimitModal.classList.remove('hidden');
+            }
+            return null;
+          }
+          return data;
+        });
+      })
       .then(function (ev) { if (ev && ev.utteranceId) renderSubtitleEvent(ev); })
       .catch(function () {});
   }

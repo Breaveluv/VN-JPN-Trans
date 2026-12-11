@@ -1,5 +1,6 @@
 package vn.jpvn.translate.web;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import vn.jpvn.translate.auth.UserAccountService;
 import vn.jpvn.translate.chat.ChatbotService;
 import vn.jpvn.translate.metrics.LatencyTracker;
 import vn.jpvn.translate.room.Room;
@@ -28,18 +30,21 @@ public class RoomController {
     private final DailyService dailyService;
     private final TranscriptService transcriptService;
     private final ChatbotService chatbotService;
+    private final UserAccountService accounts;
 
     public RoomController(
             RoomService rooms,
             LatencyTracker latencyTracker,
             DailyService dailyService,
             TranscriptService transcriptService,
-            ChatbotService chatbotService) {
+            ChatbotService chatbotService,
+            UserAccountService accounts) {
         this.rooms = rooms;
         this.latencyTracker = latencyTracker;
         this.dailyService = dailyService;
         this.transcriptService = transcriptService;
         this.chatbotService = chatbotService;
+        this.accounts = accounts;
     }
 
     @GetMapping("/")
@@ -61,8 +66,13 @@ public class RoomController {
             @RequestParam(defaultValue = "Chủ phòng") String name,
             @RequestParam(defaultValue = "") String password,
             @RequestParam(defaultValue = "free") String plan,
-            @RequestParam(defaultValue = "15") int durationLimitMinutes) {
-        Room room = rooms.create(language, name, password, plan, durationLimitMinutes);
+            @RequestParam(defaultValue = "15") int durationLimitMinutes,
+            HttpServletRequest req) {
+        String sessionToken = AuthController.readSessionCookie(req);
+        String effectivePlan = accounts.findBySession(sessionToken)
+                .map(UserAccountService.UserProfile::plan)
+                .orElse(plan);
+        Room room = rooms.create(language, name, password, effectivePlan, durationLimitMinutes);
         return "redirect:/rooms/" + room.code() + "?host=1";
     }
 
@@ -75,6 +85,14 @@ public class RoomController {
         var found = rooms.find(normalized);
         if (found.isEmpty()) {
             redirectAttributes.addFlashAttribute("joinError", "Không tìm thấy phòng " + normalized + ".");
+            return "redirect:/join";
+        }
+        if (found.get().isExpired()) {
+            redirectAttributes.addFlashAttribute("joinError", "Phòng " + normalized + " đã hết thời lượng họp.");
+            return "redirect:/join";
+        }
+        if (rooms.participantCount(normalized) >= RoomService.MAX_PARTICIPANTS) {
+            redirectAttributes.addFlashAttribute("joinError", "Phòng " + normalized + " đã đủ tối đa 2/2 người tham gia.");
             return "redirect:/join";
         }
         if (!rooms.verifyPassword(normalized, password)) {

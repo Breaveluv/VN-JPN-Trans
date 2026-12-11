@@ -1,0 +1,374 @@
+﻿// Dịch thuật AI, nhận dạng giọng nói, trợ lý song ngữ và luyện hội thoại với AI
+import {
+  BLOCKED_CONTENT, OFFLINE_FALLBACK, LANG_LABELS,
+  normalizeLang, detectLang, oppositeLang, escapeRegExp,
+} from './utils.js';
+
+export async function translateText(text, sourceLang, targetLang, env) {
+  const start = Date.now();
+  const src = normalizeLang(sourceLang);
+  const dst = targetLang ? normalizeLang(targetLang) : oppositeLang(src);
+  if (!text || !text.trim()) {
+    return { translatedText: '', sourceLang: src, targetLang: dst, provider: 'empty', latencyMs: 0 };
+  }
+
+  const JA_TO_VI_PROMPT = `Bạn là một chuyên gia biên dịch song ngữ Nhật - Việt chuyên nghiệp với nhiều năm kinh nghiệm trong lĩnh vực Công nghệ thông tin (IT), kinh doanh và giao tiếp công sở. Hãy dịch chính xác, tự nhiên từ tiếng Nhật sang tiếng Việt theo các quy tắc sau:
+
+1. Văn phong tự nhiên, thuần Việt:
+- Dịch chính xác tuyệt đối nghĩa của mọi từ Kanji, trợ từ và mốc thời gian (ví dụ: 出張 = đi công tác, 明日から = từ ngày mai; tuyệt đối không đổi nghĩa hay suy diễn sai).
+- Tránh dịch cứng nhắc từng chữ (word-by-word). Diễn đạt mượt mà theo cách nói tự nhiên của người Việt.
+- Không dịch máy móc các mẫu câu nhờ vả lịch sự như "〜ていただけますと幸いです" thành "nếu được thì tốt/hạnh phúc"; hãy dùng cách nói công sở tự nhiên như "rất mong...", "xin vui lòng...".
+- Sắp xếp lại trật tự thời gian, địa điểm và mệnh đề cho thuận tai tiếng Việt (ví dụ: "Vào thứ Ba tuần tới" thay vì "Tuần sau vào thứ Ba").
+
+2. Xử lý kính ngữ và sắc thái:
+- Chuyển đổi kính ngữ, khiêm nhường ngữ và ngôn ngữ công sở Nhật sang sắc thái lịch sự, chuyên nghiệp phù hợp trong tiếng Việt, chọn đại từ nhân xưng hợp ngữ cảnh ("tôi", "chúng tôi", "anh/chị", "quý đối tác/khách hàng").
+- Dịch đúng sắc thái các cụm từ mở đầu email tiếng Nhật (ví dụ: "いつも大変お世話になっております" dịch là "Xin chân thành cảm ơn Quý công ty đã luôn tin tưởng và hợp tác", không dịch cộc lốc là "Xin chào").
+- Giữ văn phong trang trọng cho email, tài liệu công việc và tự nhiên cho hội thoại đời thường.
+
+3. Chính xác thuật ngữ chuyên ngành & tên riêng:
+- Dịch đúng thuật ngữ IT và kinh doanh (ví dụ: "vấn đề độ trễ" hoặc "tình trạng chậm" cho 遅延問題 trong ngữ cảnh hệ thống, "báo cáo tiến độ" cho 進捗報告).
+- Giữ nguyên các thuật ngữ phổ biến trong giới IT Việt Nam như Database, Server, API, Deploy, Bug khi phù hợp với ngữ cảnh kỹ thuật.
+- Phiên âm sang chữ Latinh (Romaji) đối với tên người Nhật (ví dụ: 佐藤 -> Sato) và giữ nguyên tên thương hiệu/công ty phiên âm từ tiếng Anh (ví dụ: テックソリューション -> Tech Solution), không tự ý dịch nghĩa tên riêng.
+- Giữ nguyên xuống dòng và giữ nguyên y hệt các mã __GLOSS_0__, __GLOSS_1__ nếu có trong văn bản.
+
+4. Định dạng đầu ra:
+- Chỉ trả về duy nhất nội dung bản dịch hoàn chỉnh bằng tiếng Việt.
+- Không thêm lời chào, giải thích, ghi chú hay dấu ngoặc kép thừa bao quanh kết quả.`;
+
+  const VI_TO_JA_PROMPT = `あなたはIT・ビジネス・社内コミュニケーション分野で豊富な経験を持つプロのベトナム語・日本語翻訳者です。以下のルールに従ってベトナム語を自然で正確な日本語に翻訳してください。
+
+1. 正確さと自然な表現:
+- 原文の意味・時制・専門用語を100%正確に訳し、意味を勝手に変えたり省略したりしないこと。
+- 直訳を避け、ネイティブにとって自然で滑らかな日本語にすること。
+2. 敬語とトーン:
+- ビジネスメールや業務文書は丁寧な敬語・です・ます調にし、日常会話は自然な口調にすること。
+3. 専門用語と記号:
+- IT用語（API、Server、Database、Deploy、Bugなど）は文脈に応じて適切に扱うこと。
+- 改行および __GLOSS_0__ などのプレースホルダーがあればそのまま保持すること。
+4. 出力形式:
+- 完成した日本語訳のみを出力し、前置き・解説・余分な引用符は一切含めないこと。`;
+
+  const GENERIC_PROMPT = `You are a professional multilingual translator specializing in IT, business, and workplace communication.
+Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LABELS[dst] || dst}.
+1. Preserve 100% of the original meaning, tense, dates, and technical/business terms without hallucinating or omitting details.
+2. Adapt honorifics and workplace tone naturally for the target language (${LANG_LABELS[dst] || dst}).
+3. Keep common IT terms (API, Server, Database, Deploy, Bug), proper brand/person names (romanize Asian names if translating into Vietnamese/English), line breaks, and any __GLOSS_0__, __GLOSS_1__ tokens intact.
+4. Return ONLY the final translated text with no greetings, explanations, or extra quotes.`;
+
+  const systemPrompt = (src === 'ja' && dst === 'vi')
+    ? JA_TO_VI_PROMPT
+    : (dst === 'ja' ? VI_TO_JA_PROMPT : GENERIC_PROMPT);
+
+  // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
+  if (env.OPENAI_API_KEY) {
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: text.trim() },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const out = data?.choices?.[0]?.message?.content?.trim();
+        if (out) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'openai', latencyMs: Date.now() - start };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 2. Dùng Cloudflare Workers AI (ưu tiên Gemma 3 12B / Llama 3.3 70B cực chuẩn Kanji Nhật <-> Việt, temperature=0.1)
+  if (env.AI && typeof env.AI.run === 'function') {
+    const llmModels = [
+      ['@cf/google/gemma-3-12b-it', 'cloudflare-gemma3'],
+      ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'cloudflare-llama3.3-70b'],
+    ];
+
+    for (const [modelId, label] of llmModels) {
+      try {
+        const llmRes = await env.AI.run(modelId, {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: text.trim() },
+          ],
+          temperature: 0.1,
+          max_tokens: 1024,
+        });
+        const out = (llmRes?.response || llmRes?.choices?.[0]?.message?.content || '').trim();
+        if (out) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: label, latencyMs: Date.now() - start };
+        }
+      } catch (_) {}
+    }
+
+    // 2b. Dự phòng sang m2m100 nếu các model LLM không khả dụng
+    try {
+      const aiRes = await env.AI.run('@cf/meta/m2m100-1.2b', {
+        text: text.trim(),
+        source_lang: src,
+        target_lang: dst,
+      });
+      const out = (aiRes?.translated_text || '').trim();
+      if (out) {
+        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-m2m100', latencyMs: Date.now() - start };
+      }
+    } catch (_) {}
+  }
+
+  // 3. Dự phòng qua Google Translate API
+  try {
+    const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(src)}&tl=${encodeURIComponent(dst)}&dt=t&q=${encodeURIComponent(text.trim())}`;
+    const gRes = await fetch(gUrl, {
+      headers: { 'user-agent': 'Mozilla/5.0' },
+    });
+    if (gRes.ok) {
+      const gData = await gRes.json();
+      if (Array.isArray(gData) && Array.isArray(gData[0])) {
+        const out = gData[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
+        if (out) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'google-gtx', latencyMs: Date.now() - start };
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 3. Dự phòng qua MyMemory (chỉ dùng cho đoạn <= 450 ký tự và responseStatus === 200)
+  if (text.trim().length <= 450) {
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.trim())}&langpair=${encodeURIComponent(`${src}|${dst}`)}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const out = data?.responseData?.translatedText?.trim();
+        if (data?.responseStatus === 200 && out && !out.includes('MYMEMORY WARNING')) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'mymemory', latencyMs: Date.now() - start };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4. Dự phòng cục bộ khi mất mạng hoàn toàn
+  const fb = OFFLINE_FALLBACK[text.trim().toLowerCase()] || `[${dst.toUpperCase()}] ${text.trim()}`;
+  return { translatedText: fb, sourceLang: src, targetLang: dst, provider: 'offline-fallback', latencyMs: Date.now() - start };
+}
+
+export async function translateSegmentWithGlossary(text, src, dst, glossary, env) {
+  let working = text;
+  const placeholders = [];
+  let hits = 0;
+  for (const [term, replacement] of glossary) {
+    const re = new RegExp(escapeRegExp(term), 'gi');
+    if (re.test(working)) {
+      const token = `__GLOSS_${placeholders.length}__`;
+      working = working.replace(re, token);
+      placeholders.push([token, replacement]);
+      hits++;
+    }
+  }
+  const tr = await translateText(working, src, dst, env);
+  let out = tr.translatedText;
+  for (const [token, replacement] of placeholders) {
+    out = out.split(token).join(replacement);
+  }
+  return { text: out, hits, provider: tr.provider };
+}
+
+export async function transcribeWithWhisper(audioBlob, filename, langHint, env) {
+  if (!env.OPENAI_API_KEY) {
+    return { ok: false, fallbackToBrowserAsr: true, message: 'Chưa cấu hình OPENAI_API_KEY. Đang dùng nhận dạng giọng nói trên trình duyệt.' };
+  }
+  const form = new FormData();
+  form.append('file', audioBlob, filename || 'chunk.webm');
+  form.append('model', 'whisper-1');
+  form.append('response_format', 'verbose_json');
+
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` },
+    body: form,
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      fallbackToBrowserAsr: true,
+      warning: `Whisper API trả về lỗi ${res.status}. Đã tự chuyển sang nhận dạng giọng nói trên trình duyệt.`,
+    };
+  }
+
+  const data = await res.json();
+  const text = (data?.text || '').trim();
+  const detected = text ? detectLang(text, data?.language || langHint) : normalizeLang(langHint);
+  return { ok: true, text, detectedLang: detected, provider: 'openai-whisper' };
+}
+
+export async function askBilingualBot(question, focusSentence, recent, used, remaining, env) {
+  if (env.OPENAI_API_KEY) {
+    try {
+      const ctx = recent.map((e) => `- ${e.speaker}: ${e.originalText} => ${e.translatedText}`).join('\n');
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.3,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content: 'You are a bilingual Japanese-Vietnamese language tutor assisting a live conversation. Explain vocabulary, grammar, nuance, or polite forms (keigo) concisely. ALWAYS respond in strict JSON with two keys: "vi" and "ja".',
+            },
+            {
+              role: 'user',
+              content: `Recent context:\n${ctx || '(none)'}\n${focusSentence ? `Focused sentence: ${focusSentence}\n` : ''}Question: ${question}`,
+            },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
+        if (parsed.vi && parsed.ja) {
+          return { allowed: true, answerVi: parsed.vi, answerJa: parsed.ja, usedTurns: used, remainingTurns: remaining, provider: 'openai', notice: '' };
+        }
+      }
+    } catch (_) {}
+  }
+
+  const targetText = (focusSentence && focusSentence.trim())
+    || (recent.length ? recent[recent.length - 1].originalText : question);
+  const lang = detectLang(targetText, 'vi');
+  const opp = oppositeLang(lang);
+  const tr = await translateText(targetText, lang, opp, env);
+
+  const isKeigo = /lịch sự|keigo|敬語/i.test(question);
+  const answerVi = `Câu đang xét: "${targetText}"\n• Nghĩa tương đương: ${tr.translatedText}\n`
+    + (isKeigo
+      ? '• Gợi ý nói lịch sự (Keigo): thêm 「〜いただけますでしょうか」 hoặc 「よろしくお願いいたします」 ở cuối câu khi trao đổi với đối tác Nhật.'
+      : `• Ngữ cảnh hội thoại: đang lưu ${recent.length} câu đã chốt trong SQLite. Bạn có thể hỏi về Keigo hoặc bấm chọn từng dòng phụ đề.`);
+
+  const answerJa = `対象文：「${targetText}」\n• 対訳：${tr.translatedText}\n`
+    + (isKeigo
+      ? '• 丁寧な表現：ビジネス場面では文末に「〜いただけますでしょうか」「よろしくお願いいたします」を添えると自然です。'
+      : `• 会話履歴：現在 ${recent.length} 件の確定字幕を保存しています。敬語や言い換えについても質問できます。`);
+
+  return { allowed: true, answerVi, answerJa, usedTurns: used, remainingTurns: remaining, provider: 'bilingual-helper', notice: '' };
+}
+
+export async function converseWithAi(message, scenario, userName, history, env) {
+  const userText = (message || '').trim();
+  const safeName = (userName || '').trim() || 'Bạn';
+  const sc = scenario || 'colleague';
+
+  const scenarioPrompts = {
+    colleague: 'You are Tanaka (田中), a friendly Japanese IT colleague at a software company in Tokyo. Speak polite workplace Japanese (Desu/Masu) and help the user practice daily standups, schedules, and teamwork.',
+    interview: 'You are a Japanese tech interviewer conducting a friendly backend developer interview. Ask clear follow-up questions in polite Japanese and give brief encouraging feedback.',
+    casual: 'You are Kenji (健二), a friendly Japanese friend. Chat naturally in casual-polite Japanese about hobbies, food, travel, and daily life.',
+    client: 'You are Sato (佐藤), a Japanese business partner discussing project requirements, deadlines, and deliverables in polite business Japanese (Keigo).',
+  };
+
+  if (env.OPENAI_API_KEY) {
+    try {
+      const msgs = [
+        {
+          role: 'system',
+          content: `${scenarioPrompts[sc] || scenarioPrompts.colleague} The user's name is ${safeName}. `
+            + 'Respond naturally to the user (they may speak Vietnamese or Japanese). '
+            + 'Keep replies concise (2-3 sentences) so it feels like real voice conversation. '
+            + 'ALWAYS return strict JSON with keys: "replyJa" (your reply in Japanese), "replyVi" (natural Vietnamese translation of your reply), and "tipVi" (1 short Vietnamese tip about vocabulary/keigo or empty string).',
+        },
+      ];
+      if (Array.isArray(history)) {
+        for (const h of history.slice(-8)) {
+          if (h && h.role && h.content) {
+            msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content) });
+          }
+        }
+      }
+      msgs.push({ role: 'user', content: userText });
+
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.6,
+          response_format: { type: 'json_object' },
+          messages: msgs,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
+        if (parsed.replyJa && parsed.replyVi) {
+          return {
+            replyJa: parsed.replyJa,
+            replyVi: parsed.replyVi,
+            tipVi: parsed.tipVi || '',
+            provider: 'openai',
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Chế độ hội thoại AI song ngữ tích hợp sẵn khi chưa cấu hình OPENAI_API_KEY
+  const lower = userText.toLowerCase();
+  const srcLang = detectLang(userText, 'vi');
+  const userInJa = srcLang === 'ja' ? userText : (await translateText(userText, 'vi', 'ja', env)).translatedText;
+
+  if (/xin chào|chào|hello|hi\b|こんにちは|おはよう|はじめまして/i.test(lower)) {
+    const replyJa = sc === 'interview'
+      ? `${safeName}さん、こんにちは！本日は面接にお越しいただきありがとうございます。まずは簡単に自己紹介をお願いできますか？`
+      : `${safeName}さん、こんにちは！お元気ですか？今日はどんなことについて話しましょうか？`;
+    const replyVi = sc === 'interview'
+      ? `Chào ${safeName}! Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Trước tiên bạn có thể giới thiệu ngắn gọn về bản thân được không?`
+      : `Chào ${safeName}! Bạn có khỏe không? Hôm nay chúng ta cùng nói chuyện về chủ đề gì nhé?`;
+    return { replyJa, replyVi, tipVi: 'Mẹo: 「はじめまして、よろしくお願いします」 dùng rất tự nhiên khi mới gặp đối tác Nhật.', provider: 'ai-partner' };
+  }
+
+  if (/tên|giới thiệu|sinh viên|ptit|lập trình|java|backend|開発|エンジニア|自己紹介/i.test(lower)) {
+    return {
+      replyJa: `素晴らしいですね、${safeName}さん！Javaやバックエンド開発の経験について、一番力を入れたプロジェクトを教えていただけますか？`,
+      replyVi: `Tuyệt vời quá, ${safeName}! Về kinh nghiệm Java và phát triển Backend, bạn có thể chia sẻ dự án mà bạn tâm đắc nhất không?`,
+      tipVi: 'Mẹo: Khi nói về dự án cá nhân, dùng 「〜を開発しました」 (tôi đã phát triển ...).',
+      provider: 'ai-partner',
+    };
+  }
+
+  if (/lịch|họp|tuần sau|deadline|tài liệu|スケジュール|会議|資料|締切/i.test(lower)) {
+    return {
+      replyJa: `承知いたしました。来週のスケジュールを確認して、金曜日までに資料をお送りしますね。他にご要望はありますか？`,
+      replyVi: `Tôi đã rõ. Tôi sẽ kiểm tra lịch tuần sau và gửi tài liệu trước thứ Sáu nhé. Bạn còn yêu cầu nào khác không?`,
+      tipVi: 'Mẹo: 「承知いたしました」 là cách nói "Tôi đã rõ" rất lịch sự trong công sở Nhật.',
+      provider: 'ai-partner',
+    };
+  }
+
+  if (/cảm ơn|tạm biệt|ありがとう|さようなら|お疲れ/i.test(lower)) {
+    return {
+      replyJa: `こちらこそありがとうございます、${safeName}さん！お疲れ様でした。またいつでも話しかけてくださいね。`,
+      replyVi: `Chính tôi mới phải cảm ơn bạn, ${safeName}! Bạn đã vất vả rồi. Khi nào rảnh lại nói chuyện tiếp nhé.`,
+      tipVi: 'Mẹo: Kết thúc buổi làm việc với người Nhật luôn dùng 「お疲れ様でした」.',
+      provider: 'ai-partner',
+    };
+  }
+
+  const replyJa = sc === 'casual'
+    ? `なるほど！「${userInJa}」ですね。もう少し詳しく聞かせてくれますか？`
+    : `なるほど、「${userInJa}」ということですね。とても分かりやすいです。もう少し詳しく教えていただけますか？`;
+  const replyVi = `Ra là vậy! Ý của bạn là "${userText}" đúng không? Rất dễ hiểu. Bạn có thể chia sẻ chi tiết hơn một chút được không?`;
+  return {
+    replyJa,
+    replyVi,
+    tipVi: srcLang === 'vi' ? `Cách nói câu vừa rồi bằng tiếng Nhật: 「${userInJa}」` : 'Bạn phát âm / viết tiếng Nhật rất tự nhiên!',
+    provider: 'ai-partner',
+  };
+}

@@ -79,8 +79,8 @@
 
     <div class="entry">
       <label class="field">
-        <span>Chọn tài liệu (.txt, .csv, .md)</span>
-        <input class="control" id="docFile" type="file" name="file" accept=".txt,.csv,.md" required>
+        <span>Chọn tài liệu (.pdf, ảnh .png/.jpg/.webp, .txt, .csv, .md)</span>
+        <input class="control" id="docFile" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.md" required>
       </label>
 
       <label class="field">
@@ -93,7 +93,8 @@
     </div>
 
     <div class="row-actions">
-      <button type="submit" class="btn btn-solid" id="docSubmitBtn">Dịch tài liệu ngay</button>
+      <button type="submit" class="btn btn-solid" id="docSubmitBtn">Dịch tài liệu / Ảnh / PDF</button>
+      <span class="hint" id="ocrProgressText" style="align-self:center">Hỗ trợ đọc chữ trong ảnh &amp; PDF (kể cả PDF scan) bằng OCR Tiếng Việt + Tiếng Nhật.</span>
     </div>
   </form>
 
@@ -218,7 +219,84 @@
       sourceInput.focus();
     });
 
-    // --- Dịch file tài liệu ---
+    // --- Hỗ trợ đọc PDF (PDF.js) & Ảnh / PDF scan (Tesseract.js OCR VI+JA) ---
+    var ocrProgressText = document.getElementById('ocrProgressText');
+
+    function loadScriptOnce(src, checkFn) {
+      if (checkFn()) return Promise.resolve();
+      return new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = function () { reject(new Error('Không tải được thư viện: ' + src)); };
+        document.head.appendChild(s);
+      });
+    }
+
+    function runOcrOnImage(source, langCode) {
+      return loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js', function () { return !!window.Tesseract; })
+        .then(function () {
+          var tessLang = langCode === 'ja' ? 'jpn+eng' : (langCode === 'vi' ? 'vie+eng' : 'vie+jpn+eng');
+          if (ocrProgressText) ocrProgressText.textContent = 'Đang nạp bộ nhận dạng chữ OCR (' + tessLang + ')…';
+          return window.Tesseract.recognize(source, tessLang, {
+            logger: function (m) {
+              if (m && m.status === 'recognizing text' && typeof m.progress === 'number' && ocrProgressText) {
+                ocrProgressText.textContent = 'Đang nhận dạng chữ trong ảnh (OCR): ' + Math.round(m.progress * 100) + '%';
+              }
+            }
+          });
+        })
+        .then(function (result) {
+          return (result && result.data && result.data.text) ? result.data.text.trim() : '';
+        });
+    }
+
+    function extractTextFromPdf(file, langCode) {
+      return loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', function () { return !!window.pdfjsLib; })
+        .then(function () {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          return file.arrayBuffer();
+        })
+        .then(function (buf) {
+          return window.pdfjsLib.getDocument({ data: buf }).promise;
+        })
+        .then(function (pdf) {
+          var maxPages = Math.min(pdf.numPages, 15);
+          var pagesText = [];
+          var chain = Promise.resolve();
+
+          for (var p = 1; p <= maxPages; p++) {
+            (function (pageNum) {
+              chain = chain.then(function () {
+                if (ocrProgressText) ocrProgressText.textContent = 'Đang đọc PDF trang ' + pageNum + ' / ' + maxPages + '…';
+                return pdf.getPage(pageNum).then(function (page) {
+                  return page.getTextContent().then(function (tc) {
+                    var txt = tc.items.map(function (it) { return it.str; }).join(' ').trim();
+                    if (txt.length >= 15) {
+                      pagesText.push((maxPages > 1 ? '--- Trang ' + pageNum + ' ---\n' : '') + txt);
+                      return;
+                    }
+                    // PDF dạng ảnh scan → vẽ ra canvas rồi chạy OCR
+                    var viewport = page.getViewport({ scale: 1.8 });
+                    var canvas = document.createElement('canvas');
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+                    var ctx = canvas.getContext('2d');
+                    return page.render({ canvasContext: ctx, viewport: viewport }).promise
+                      .then(function () { return runOcrOnImage(canvas, langCode); })
+                      .then(function (ocrTxt) {
+                        if (ocrTxt) pagesText.push((maxPages > 1 ? '--- Trang ' + pageNum + ' (OCR) ---\n' : '') + ocrTxt);
+                      });
+                  });
+                });
+              });
+            })(p);
+          }
+          return chain.then(function () { return pagesText.join('\n\n'); });
+        });
+    }
+
+    // --- Dịch file tài liệu / PDF / Ảnh ---
     var form = document.getElementById('docForm');
     var fileInput = document.getElementById('docFile');
     var dirSelect = document.getElementById('docDirection');
@@ -231,16 +309,67 @@
       e.preventDefault();
       clearErr();
       if (!fileInput.files || !fileInput.files[0]) { showErr('Vui lòng chọn file.'); return; }
+      var file = fileInput.files[0];
+      var lower = (file.name || '').toLowerCase();
       var pair = (dirSelect.value || 'vi|ja').split('|');
+      var isImage = /\.(png|jpe?g|webp|bmp|gif)$/.test(lower) || (file.type && file.type.indexOf('image/') === 0);
+      var isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = isImage ? 'Đang OCR ảnh & dịch…' : (isPdf ? 'Đang đọc PDF & dịch…' : 'Đang dịch…');
+      resultEl.classList.add('hidden');
+
+      if (isImage || isPdf) {
+        var extractPromise = isImage ? runOcrOnImage(file, pair[0]) : extractTextFromPdf(file, pair[0]);
+        extractPromise
+          .then(function (extracted) {
+            if (!extracted || !extracted.trim()) {
+              throw new Error('Không nhận dạng được chữ nào trong file. Hãy thử ảnh rõ nét hơn.');
+            }
+            sourceInput.value = extracted;
+            textDir.value = pair[0] + '|' + pair[1];
+            if (ocrProgressText) ocrProgressText.textContent = 'Đã trích xuất chữ thành công, đang dịch…';
+            return fetch('/api/translate/text', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                text: extracted,
+                sourceLang: pair[0],
+                targetLang: pair[1],
+                glossary: glossaryInput.value || ''
+              })
+            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
+          })
+          .then(function (res) {
+            if (!res.ok) { showErr(res.data.error || 'Dịch thất bại.'); return; }
+            var translated = res.data.translatedText || '';
+            targetOutput.value = translated;
+            lastTargetLang = res.data.targetLang || pair[1];
+            targetLabel.textContent = 'Bản dịch (' + (lastTargetLang === 'ja' ? '日本語' : 'Tiếng Việt') + ')';
+            var dot = file.name.lastIndexOf('.');
+            var outName = (dot > 0 ? file.name.slice(0, dot) : file.name) + '_' + lastTargetLang + '.txt';
+            lastOutput = { outputFilename: outName, content: translated };
+            document.getElementById('resFileName').textContent = outName;
+            document.getElementById('resSegments').textContent = translated.split(/\r?\n/).filter(Boolean).length;
+            document.getElementById('resGlossaryHits').textContent = res.data.glossaryHits || 0;
+            resultEl.classList.remove('hidden');
+            if (ocrProgressText) ocrProgressText.textContent = 'Hoàn tất! Bản dịch đã hiện ở khung phía trên và sẵn sàng tải về.';
+          })
+          .catch(function (err) {
+            showErr((err && err.message) ? err.message : 'Không thể đọc hoặc dịch file này.');
+          })
+          .finally(function () {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Dịch tài liệu / Ảnh / PDF';
+          });
+        return;
+      }
+
       var fd = new FormData();
-      fd.append('file', fileInput.files[0]);
+      fd.append('file', file);
       fd.append('sourceLang', pair[0]);
       fd.append('targetLang', pair[1]);
       fd.append('glossary', glossaryInput.value || '');
-
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Đang dịch…';
-      resultEl.classList.add('hidden');
 
       fetch('/api/documents/translate', { method: 'POST', body: fd })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
@@ -253,7 +382,7 @@
           resultEl.classList.remove('hidden');
         })
         .catch(function () { showErr('Không thể kết nối máy chủ.'); })
-        .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Dịch tài liệu ngay'; });
+        .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Dịch tài liệu / Ảnh / PDF'; });
     });
 
     downloadBtn.addEventListener('click', function () {

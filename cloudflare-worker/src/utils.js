@@ -4,6 +4,8 @@ export const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const PROVISIONAL_TARGET_MS = 2000;
 export const FINAL_TARGET_MS = 4000;
 export const MAX_CHAT_TURNS = 20;
+export const MAX_CHAT_DAILY_GUEST = 40;
+export const MAX_CHAT_DAILY_USER = 100;
 export const MAX_PARTICIPANTS = 2;
 
 // Gói người dùng -> số phút tối đa mỗi phòng

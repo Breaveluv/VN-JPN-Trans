@@ -4,9 +4,9 @@
 <body class="theme">
 <header th:replace="~{fragments/layout :: nav('join')}"></header>
 <main class="hero">
-  <p class="eyebrow">Phiên dịch hội thoại thời gian thực · JA ↔ VI</p>
+  <p class="eyebrow">Phiên dịch hội thoại thời gian thực · 5 ngôn ngữ (VN · JP · EN · KR · CN)</p>
   <h1 class="display">Nói bằng tiếng của bạn.<br>Họ đọc bằng tiếng của họ.</h1>
-  <p class="lede">Hai người vào cùng một phòng trên trình duyệt. Hệ thống nhận dạng lời nói, dịch hai chiều và hiển thị phụ đề song ngữ dưới 2 giây.</p>
+  <p class="lede">Hai người vào cùng một phòng trên trình duyệt. Hệ thống nhận dạng lời nói 5 ngôn ngữ (Việt, Nhật, Anh, Hàn, Trung), dịch ngữ cảnh và hiển thị phụ đề song ngữ thời gian thực.</p>
 
   <div class="entry">
     <form th:action="@{/rooms}" method="post" class="panel" id="createRoomForm" novalidate>
@@ -187,16 +187,16 @@
 
   <div class="specs-strip">
     <div class="spec-item">
-      <strong>&lt; 2 giây</strong>
-      <span>Bản dịch tạm thời</span>
+      <strong>&lt; 2 giây (Web Speech)</strong>
+      <span>Bản tạm thời qua Web Speech API</span>
     </div>
     <div class="spec-item">
-      <strong>&lt; 4 giây</strong>
-      <span>Bản dịch ổn định</span>
+      <strong>&lt; 4 giây (Bản chốt)</strong>
+      <span>~4–6 giây nếu dùng chunk Whisper 3,5 giây</span>
     </div>
     <div class="spec-item">
-      <strong>Không lưu âm thanh</strong>
-      <span>Chỉ xử lý trong phiên họp</span>
+      <strong>Không lưu file audio trên server</strong>
+      <span>Nhận dạng qua trình duyệt (Web Speech) hoặc OpenAI Whisper</span>
     </div>
   </div>
 </main>

@@ -28,6 +28,7 @@ public class RoomService {
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> roomParticipants = new ConcurrentHashMap<>();
+    private final Map<String, Set<String>> roomTokens = new ConcurrentHashMap<>();
     private final RoomRepository roomRepository;
 
     public RoomService() {
@@ -155,6 +156,21 @@ public class RoomService {
         return set == null ? 0 : set.size();
     }
 
+    public String issueJoinToken(String code) {
+        String normalized = normalize(code);
+        byte[] bytes = new byte[18];
+        random.nextBytes(bytes);
+        String token = HexFormat.of().formatHex(bytes);
+        roomTokens.computeIfAbsent(normalized, k -> ConcurrentHashMap.newKeySet()).add(token);
+        return token;
+    }
+
+    public boolean isValidJoinToken(String code, String token) {
+        if (token == null || token.isBlank()) return false;
+        Set<String> set = roomTokens.get(normalize(code));
+        return set != null && set.contains(token);
+    }
+
     private String hashPasswordIfPresent(String password) {
         if (password == null || password.isBlank()) return "";
         String trimmed = password.trim();
@@ -217,6 +233,7 @@ public class RoomService {
         String normalized = normalize(code);
         Room removed = rooms.remove(normalized);
         roomParticipants.remove(normalized);
+        roomTokens.remove(normalized);
         if (roomRepository != null) {
             try {
                 roomRepository.findById(normalized).ifPresent(doc -> {

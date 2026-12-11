@@ -270,6 +270,7 @@
             applySelfName();
             if (nameGateModal) nameGateModal.classList.add('hidden');
             connectWs();
+            loadTranscript();
             sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
           });
         return;
@@ -657,6 +658,53 @@
     if (ws) { try { ws.close(); } catch (e) {} }
   }
 
+  function loadTranscript() {
+    if (!roomToken) return;
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/transcript', { headers: roomHeaders() })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data && Array.isArray(data.entries)) {
+          data.entries.forEach(function (entry) {
+            spokenUtteranceIds[entry.utteranceId] = true;
+            renderSubtitleEvent(entry);
+          });
+        }
+      })
+      .catch(function () {});
+  }
+
+  function ensurePublicRoomTokenAndConnect() {
+    if (roomToken) {
+      updateExportLinks();
+      connectWs();
+      loadTranscript();
+      return;
+    }
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/verify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: '' })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (res.data && res.data.full) {
+          showRoomFullBlock();
+          return;
+        }
+        if (!res.ok || !res.data || !res.data.token) {
+          openJoinGate(true);
+          return;
+        }
+        roomToken = res.data.token;
+        sessionStorage.setItem('jpvn.token.' + roomCode, roomToken);
+        sessionStorage.setItem('jpvn.verified.' + roomCode, '1');
+        updateExportLinks();
+        connectWs();
+        loadTranscript();
+      })
+      .catch(function () {});
+  }
+
   fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status?t=' + Date.now(), { cache: 'no-store' })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (data) {
@@ -671,13 +719,12 @@
       startMeetingTimer();
       if (!data.exists) {
         showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
-      } else if (data.isFull) {
+      } else if (data.isFull && !roomToken) {
         showRoomFullBlock();
+      } else if (data.hasPassword && !roomToken) {
+        openJoinGate(true);
       } else {
-        if (data.hasPassword && sessionStorage.getItem('jpvn.verified.' + roomCode) !== '1') {
-          openJoinGate(true);
-        }
-        connectWs();
+        ensurePublicRoomTokenAndConnect();
       }
       if (typeof data.participants === 'number') {
         updatePresence(data.participants);
@@ -689,20 +736,7 @@
         dailyToggleBtn.classList.add('hidden');
       }
     })
-    .catch(function () { connectWs(); });
-
-  // Nạp lại lịch sử phụ đề đã lưu trong SQLite (F07)
-  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/transcript', { headers: roomHeaders() })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (data) {
-      if (data && Array.isArray(data.entries)) {
-        data.entries.forEach(function (entry) {
-          spokenUtteranceIds[entry.utteranceId] = true; // Không đọc TTS lại câu cũ
-          renderSubtitleEvent(entry);
-        });
-      }
-    })
-    .catch(function () {});
+    .catch(function () { ensurePublicRoomTokenAndConnect(); });
 
   // F05: Đọc bản dịch bằng giọng nói (TTS) hỗ trợ 5 ngôn ngữ VI / JA / EN / KO / ZH
   function speakTranslation(text, targetLang) {

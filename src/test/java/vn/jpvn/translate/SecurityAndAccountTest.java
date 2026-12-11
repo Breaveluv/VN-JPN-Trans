@@ -66,5 +66,21 @@ class SecurityAndAccountTest {
         assertTrue(rl.allow("1.2.3.4", "translate", 2));
         assertFalse(rl.allow("1.2.3.4", "translate", 2));
         assertTrue(rl.allow("5.6.7.8", "translate", 2));
+
+        assertTrue(rl.allowDaily("ip:1.2.3.4", "chat", 2));
+        assertTrue(rl.allowDaily("ip:1.2.3.4", "chat", 2));
+        assertFalse(rl.allowDaily("ip:1.2.3.4", "chat", 2));
+    }
+
+    @Test
+    void roomJoinTokenProtectsTranscriptAccess() {
+        RoomService rooms = new RoomService();
+        Room r = rooms.create("Tiếng Việt", "Nam", "", "free", 15);
+        assertFalse(rooms.isValidJoinToken(r.code(), null));
+        assertFalse(rooms.isValidJoinToken(r.code(), "fake-token"));
+        String token = rooms.issueJoinToken(r.code());
+        assertTrue(rooms.isValidJoinToken(r.code(), token));
+        rooms.end(r.code());
+        assertFalse(rooms.isValidJoinToken(r.code(), token));
     }
 }

@@ -117,12 +117,11 @@ export class RoomHub {
     return Boolean(exp && exp > Date.now());
   }
 
-  /** Phòng có mật khẩu thì mọi thao tác đọc/ghi nội dung đều cần token hợp lệ. */
+  /** Mọi phòng (kể cả phòng công khai) đều yêu cầu token của chủ phòng hoặc người tham gia hợp lệ để đọc/ghi nội dung. */
   async denyWithoutAccess(info, url) {
     if (!info) return jsonResponse({ error: 'Phòng không tồn tại.' }, 404);
-    if (!info.hasPassword) return null;
     if (await this.isValidJoinToken(info, url.searchParams.get('token'))) return null;
-    return jsonResponse({ ok: false, error: 'Bạn cần nhập mật khẩu phòng để truy cập nội dung này.' }, 401);
+    return jsonResponse({ ok: false, error: 'Cần xác thực người tham gia phòng (token hợp lệ) để truy cập nội dung này.' }, 401);
   }
 
   async checkRoomPassword(info, provided) {
@@ -162,10 +161,23 @@ export class RoomHub {
       const body = await request.json().catch(() => ({}));
       return jsonResponse(this.handleRate(body));
     }
+    if (path === '/daily-quota' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const action = String(body.action || 'chat');
+      const limit = Math.max(1, Number(body.limit) || 40);
+      const dayKey = new Date().toISOString().slice(0, 10);
+      const key = `dq:${action}:${dayKey}`;
+      const used = (await this.state.storage.get(key)) || 0;
+      if (used >= limit) {
+        return jsonResponse({ allowed: false, used, remaining: 0, limit });
+      }
+      await this.state.storage.put(key, used + 1);
+      return jsonResponse({ allowed: true, used: used + 1, remaining: limit - (used + 1), limit });
+    }
     if (path.startsWith('/lobby-')) return handleLobby(this, request, path);
     if (path.startsWith('/acct-')) return handleAccountStore(this, request, path);
 
-    // ---- WebSocket vào phòng ----
+    // ---- WebSocket vào phòng (luôn yêu cầu token hợp lệ cho mọi phòng) ----
     if (request.headers.get('Upgrade') === 'websocket') {
       const info = await this.getRoomInfo();
       if (!info || !info.active) {
@@ -174,8 +186,8 @@ export class RoomHub {
       if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
         return jsonResponse({ error: `Phòng đã đầy (tối đa ${MAX_PARTICIPANTS} người).` }, 403);
       }
-      if (info.hasPassword && !(await this.isValidJoinToken(info, url.searchParams.get('token')))) {
-        return jsonResponse({ error: 'Cần nhập đúng mật khẩu phòng trước khi kết nối.' }, 401);
+      if (!(await this.isValidJoinToken(info, url.searchParams.get('token')))) {
+        return jsonResponse({ error: 'Cần xác thực người tham gia phòng (token hợp lệ) trước khi kết nối WebSocket.' }, 401);
       }
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);

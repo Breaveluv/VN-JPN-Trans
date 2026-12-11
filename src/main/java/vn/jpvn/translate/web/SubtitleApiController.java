@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import vn.jpvn.translate.auth.UserAccountService;
 import vn.jpvn.translate.chat.ChatbotService;
 import vn.jpvn.translate.config.RateLimitService;
 import vn.jpvn.translate.metrics.LatencyTracker;
@@ -51,6 +52,7 @@ public class SubtitleApiController {
     private final TranscriptService transcriptService;
     private final ChatbotService chatbotService;
     private final RateLimitService rateLimit;
+    private final UserAccountService accounts;
 
     public SubtitleApiController(
             RoomService rooms,
@@ -59,7 +61,8 @@ public class SubtitleApiController {
             DailyService dailyService,
             TranscriptService transcriptService,
             ChatbotService chatbotService,
-            RateLimitService rateLimit) {
+            RateLimitService rateLimit,
+            UserAccountService accounts) {
         this.rooms = rooms;
         this.pipeline = pipeline;
         this.latencyTracker = latencyTracker;
@@ -67,6 +70,7 @@ public class SubtitleApiController {
         this.transcriptService = transcriptService;
         this.chatbotService = chatbotService;
         this.rateLimit = rateLimit;
+        this.accounts = accounts;
     }
 
     @GetMapping("/status")
@@ -116,7 +120,14 @@ public class SubtitleApiController {
                     "error", "Phòng này đã đủ tối đa " + RoomService.MAX_PARTICIPANTS + " người tham gia."
             ));
         }
-        return ResponseEntity.ok(Map.of("ok", true, "isFull", false, "participants", count, "maxParticipants", RoomService.MAX_PARTICIPANTS));
+        String token = rooms.issueJoinToken(normalized);
+        return ResponseEntity.ok(Map.of(
+                "ok", true,
+                "isFull", false,
+                "participants", count,
+                "maxParticipants", RoomService.MAX_PARTICIPANTS,
+                "token", token
+        ));
     }
 
     @PostMapping("/upgrade")
@@ -232,20 +243,37 @@ public class SubtitleApiController {
                 .orElseGet(() -> ResponseEntity.badRequest().body(Map.of("error", "Nội dung trống")));
     }
 
-    /** F07: Lấy danh sách transcript song ngữ dạng JSON */
+    /** F07: Lấy danh sách transcript song ngữ dạng JSON (yêu cầu token người tham gia) */
     @GetMapping("/transcript")
-    public ResponseEntity<?> getTranscript(@PathVariable String code) {
+    public ResponseEntity<?> getTranscript(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest req) {
         String normalized = RoomService.normalize(code);
+        String resolved = (token != null && !token.isBlank()) ? token : req.getHeader("X-Room-Token");
+        if (!rooms.isValidJoinToken(normalized, resolved)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Cần xác thực người tham gia phòng (token hợp lệ) để đọc bản ghi."));
+        }
         return ResponseEntity.ok(Map.of(
                 "roomCode", normalized,
                 "entries", transcriptService.getEntries(normalized)
         ));
     }
 
-    /** F07: Xuất bản ghi hội thoại song ngữ ra file .txt */
+    /** F07: Xuất bản ghi hội thoại song ngữ ra file .txt (yêu cầu token người tham gia) */
     @GetMapping("/transcript.txt")
-    public ResponseEntity<byte[]> exportTranscriptTxt(@PathVariable String code) {
+    public ResponseEntity<byte[]> exportTranscriptTxt(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest req) {
         String normalized = RoomService.normalize(code);
+        String resolved = (token != null && !token.isBlank()) ? token : req.getHeader("X-Room-Token");
+        if (!rooms.isValidJoinToken(normalized, resolved)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body("401 Unauthorized: Cần xác thực người tham gia phòng để tải bản ghi.".getBytes(StandardCharsets.UTF_8));
+        }
         String content = transcriptService.exportAsText(normalized);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"transcript-" + normalized + ".txt\"")
@@ -253,14 +281,28 @@ public class SubtitleApiController {
                 .body(content.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** F08: Chatbot hỏi đáp và giải thích song ngữ theo ngữ cảnh hội thoại */
+    /** F08: Chatbot hỏi đáp và giải thích song ngữ theo ngữ cảnh hội thoại (kèm hạn mức ngày theo IP/tài khoản) */
     @PostMapping("/chat")
     public ResponseEntity<ChatbotService.ChatResponse> askChatbot(
             @PathVariable String code,
-            @RequestBody ChatRequest request) {
+            @RequestBody ChatRequest request,
+            HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
         if (rooms.find(normalized).isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        var userOpt = accounts.findBySession(AuthController.readSessionCookie(httpReq));
+        String identity = userOpt.map(u -> "user:" + u.email()).orElse("ip:" + httpReq.getRemoteAddr());
+        int dailyLimit = userOpt.isPresent() ? 100 : 40;
+        if (!rateLimit.allowDaily(identity, "chat", dailyLimit)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(new ChatbotService.ChatResponse(
+                    false,
+                    "Bạn đã dùng hết hạn mức " + dailyLimit + " lượt trợ lý AI trong ngày hôm nay.",
+                    "本日のAIアシスタント利用上限（" + dailyLimit + "回）に達しました。",
+                    dailyLimit,
+                    0,
+                    "daily-quota",
+                    "Đã đạt giới hạn ngày"));
         }
         ChatbotService.ChatResponse reply = chatbotService.ask(
                 normalized,

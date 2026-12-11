@@ -2,7 +2,7 @@
 // Export RoomHub Durable Object và định tuyến toàn bộ API + Assets
 
 import {
-  RATE_LIMITS, BLOCKED_CONTENT,
+  RATE_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT,
   normalizeCode, randomRoomCode, normalizeLang, detectLang, oppositeLang,
   nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan,
 } from './utils.js';
@@ -283,6 +283,29 @@ export default {
       if (action === 'chat' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'chat');
         if (limited) return limited;
+        // Giới hạn tổng lượt chatbot theo ngày theo tài khoản (hoặc theo IP nếu là khách) để tránh tạo nhiều phòng vượt quota
+        const user = await getSessionUser(request, env);
+        const quotaId = user ? `user:${user.email}` : `ip:${clientIp(request)}`;
+        const dailyLimit = user ? MAX_CHAT_DAILY_USER : MAX_CHAT_DAILY_GUEST;
+        try {
+          const qStub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(`__QUOTA__${quotaId}`));
+          const qRes = await qStub.fetch('https://room/daily-quota', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'chat', limit: dailyLimit }),
+          });
+          const qData = await qRes.json();
+          if (!qData.allowed) {
+            return jsonResponse({
+              allowed: false,
+              answerVi: `Bạn đã dùng hết hạn mức ${dailyLimit} lượt trợ lý AI trong ngày hôm nay (tính theo ${user ? 'tài khoản' : 'địa chỉ IP'}).`,
+              answerJa: `本日のAIアシスタント利用上限（${dailyLimit}回）に達しました。`,
+              usedTurns: dailyLimit,
+              remainingTurns: 0,
+              provider: 'daily-quota',
+              notice: 'Đã đạt giới hạn ngày',
+            }, 429);
+          }
+        } catch (_) {}
         return stub.fetch(`https://room/chat${tokenQs}`, { method: 'POST', body: await request.text() });
       }
 

@@ -209,6 +209,15 @@
     .then(function (res) {
       if (!res.ok && res.data && res.data.isFull && roomFullModal) {
         roomFullModal.classList.remove('hidden');
+        return;
+      }
+      if (res.ok && res.data && res.data.token) {
+        var tok = res.data.token;
+        sessionStorage.setItem('jpvn.token.' + roomCode, tok);
+        document.querySelectorAll('a[href*="/transcript.txt"]').forEach(function (a) {
+          var base = a.getAttribute('href').split('?')[0];
+          a.setAttribute('href', base + '?token=' + encodeURIComponent(tok));
+        });
       }
     })
     .catch(function () {});

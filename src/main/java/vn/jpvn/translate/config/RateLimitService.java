@@ -1,10 +1,12 @@
 package vn.jpvn.translate.config;
 
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.stereotype.Service;
 
-/** Giới hạn tần suất theo IP (cửa sổ 60 giây) để bảo vệ các endpoint AI và xác thực. */
+/** Giới hạn tần suất theo phút và hạn mức theo ngày theo IP / tài khoản để bảo vệ các endpoint AI và xác thực. */
 @Service
 public class RateLimitService {
 
@@ -16,6 +18,7 @@ public class RateLimitService {
     }
 
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> dailyCounters = new ConcurrentHashMap<>();
 
     public boolean allow(String ip, String action, int maxPerMinute) {
         String key = (ip == null ? "local" : ip) + ":" + action;
@@ -37,5 +40,11 @@ public class RateLimitService {
             b.count++;
             return true;
         }
+    }
+
+    public boolean allowDaily(String identity, String action, int maxPerDay) {
+        String key = (identity == null ? "local" : identity) + ":" + action + ":" + LocalDate.now();
+        AtomicInteger counter = dailyCounters.computeIfAbsent(key, k -> new AtomicInteger(0));
+        return counter.incrementAndGet() <= maxPerDay;
     }
 }

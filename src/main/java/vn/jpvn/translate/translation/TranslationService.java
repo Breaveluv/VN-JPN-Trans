@@ -112,17 +112,15 @@ public class TranslationService {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setBearerAuth(properties.getOpenai().getApiKey());
 
-        String srcName = "ja".equals(src) ? "Japanese" : "Vietnamese";
-        String dstName = "ja".equals(dst) ? "Japanese" : "Vietnamese";
+        String systemPrompt = "vi".equals(dst)
+                ? "Bạn là biên dịch viên Nhật-Việt chuyên nghiệp. Hãy dịch sang tiếng Việt thật tự nhiên, mềm mại, trôi chảy theo ngữ cảnh như người Việt viết thực tế; tránh dịch cứng từng từ. Giữ nguyên các mã __GLOSS_n__ nếu có. Chỉ trả về bản dịch."
+                : "You are a professional Vietnamese-Japanese translator. Translate into natural, idiomatic Japanese (polite Desu/Masu style). Avoid stiff word-for-word translation. Preserve any __GLOSS_n__ tokens. Return ONLY the translated text.";
 
         Map<String, Object> payload = Map.of(
                 "model", properties.getOpenai().getTranslateModel(),
-                "temperature", 0.2,
+                "temperature", 0.35,
                 "messages", List.of(
-                        Map.of("role", "system", "content",
-                                "You are a real-time conversational interpreter. Translate naturally from "
-                                        + srcName + " to " + dstName
-                                        + ". Return ONLY the translated sentence with no explanation."),
+                        Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", text)
                 )
         );

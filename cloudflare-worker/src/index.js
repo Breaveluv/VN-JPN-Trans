@@ -103,21 +103,20 @@ async function translateText(text, sourceLang, targetLang, env) {
     return { translatedText: '', sourceLang: src, targetLang: dst, provider: 'empty', latencyMs: 0 };
   }
 
+  // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
   if (env.OPENAI_API_KEY) {
     try {
-      const srcName = src === 'ja' ? 'Japanese' : 'Vietnamese';
-      const dstName = dst === 'ja' ? 'Japanese' : 'Vietnamese';
+      const systemPrompt = dst === 'vi'
+        ? 'Bạn là biên dịch viên Nhật-Việt chuyên nghiệp. Hãy dịch đoạn tiếng Nhật sang tiếng Việt thật tự nhiên, mềm mại, trôi chảy và sát nghĩa ngữ cảnh như người Việt viết thực tế; tránh dịch cứng từng từ. Giữ nguyên xuống dòng và các mã __GLOSS_n__ nếu có. Chỉ trả về bản dịch, không giải thích thêm.'
+        : 'You are a professional Vietnamese-Japanese translator. Translate into natural, idiomatic Japanese that sounds fluent to native speakers (polite Desu/Masu style). Avoid stiff word-for-word translation. Preserve line breaks and any __GLOSS_n__ tokens. Return ONLY the translated text.';
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
         body: JSON.stringify({
           model: 'gpt-4o-mini',
-          temperature: 0.2,
+          temperature: 0.35,
           messages: [
-            {
-              role: 'system',
-              content: `You are a real-time conversational interpreter. Translate naturally from ${srcName} to ${dstName}. Return ONLY the translated sentence with no explanation.`,
-            },
+            { role: 'system', content: systemPrompt },
             { role: 'user', content: text.trim() },
           ],
         }),
@@ -132,8 +131,27 @@ async function translateText(text, sourceLang, targetLang, env) {
     } catch (_) {}
   }
 
-  // 2. Dùng Cloudflare Workers AI miễn phí (@cf/meta/m2m100-1.2b) — chạy trực tiếp trên GPU Cloudflare, không bị chặn IP
+  // 2. Dùng Cloudflare Workers AI LLM (@cf/meta/llama-3.1-8b-instruct) để dịch tự nhiên, mềm nghĩa theo ngữ cảnh
   if (env.AI && typeof env.AI.run === 'function') {
+    try {
+      const systemPrompt = dst === 'vi'
+        ? 'Bạn là biên dịch viên Nhật-Việt giàu kinh nghiệm. Hãy dịch văn bản tiếng Nhật sang tiếng Việt thật tự nhiên, mềm mại, mượt mà, đúng ngữ cảnh và cách diễn đạt của người Việt; tuyệt đối không dịch cứng từng từ. Giữ nguyên các đoạn xuống dòng và giữ nguyên y hệt các mã __GLOSS_0__, __GLOSS_1__ nếu có. Chỉ xuất ra đúng phần bản dịch tiếng Việt, không mở đầu, không giải thích.'
+        : 'あなたはベトナム語から日本語へのプロの翻訳者です。直訳を避け、ネイティブにとって自然で滑らかな日本語（丁寧なです・ます調）に翻訳してください。改行や __GLOSS_0__ などの記号があればそのまま保持してください。翻訳結果のみを出力し、説明や前置きは一切書かないでください。';
+      const llmRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: text.trim() },
+        ],
+        temperature: 0.35,
+        max_tokens: 1024,
+      });
+      const out = (llmRes?.response || '').trim();
+      if (out) {
+        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-llama', latencyMs: Date.now() - start };
+      }
+    } catch (_) {}
+
+    // 2b. Dự phòng sang m2m100 nếu Llama gặp lỗi
     try {
       const aiRes = await env.AI.run('@cf/meta/m2m100-1.2b', {
         text: text.trim(),
@@ -142,7 +160,7 @@ async function translateText(text, sourceLang, targetLang, env) {
       });
       const out = (aiRes?.translated_text || '').trim();
       if (out) {
-        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-ai', latencyMs: Date.now() - start };
+        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-m2m100', latencyMs: Date.now() - start };
       }
     } catch (_) {}
   }
@@ -699,22 +717,23 @@ export default {
       const glossary = parseGlossary(String(body.glossary || ''));
 
       const start = Date.now();
-      const lines = rawText.split(/\r?\n/);
-      const outLines = [];
+      // Dịch theo từng khối văn bản (tối đa ~900 ký tự/khối) để LLM hiểu trọn ngữ cảnh và dịch mềm mượt hơn
+      const paragraphs = rawText.split(/\r?\n\s*\r?\n/);
+      const outBlocks = [];
       let glossaryHits = 0;
-      for (const line of lines) {
-        if (!line.trim()) {
-          outLines.push('');
+      for (const block of paragraphs) {
+        if (!block.trim()) {
+          outBlocks.push('');
           continue;
         }
-        const r = await translateSegmentWithGlossary(line, src, dst, glossary, env);
+        const r = await translateSegmentWithGlossary(block.trim(), src, dst, glossary, env);
         glossaryHits += r.hits;
-        outLines.push(r.text);
+        outBlocks.push(r.text);
       }
       return jsonResponse({
         sourceLang: src,
         targetLang: dst,
-        translatedText: outLines.join('\n'),
+        translatedText: outBlocks.join('\n\n'),
         glossaryHits,
         latencyMs: Math.max(1, Date.now() - start),
       });

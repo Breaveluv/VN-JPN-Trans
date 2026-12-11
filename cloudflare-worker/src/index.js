@@ -132,18 +132,54 @@ async function translateText(text, sourceLang, targetLang, env) {
     } catch (_) {}
   }
 
-  try {
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.trim())}&langpair=${encodeURIComponent(`${src}|${dst}`)}`;
-    const res = await fetch(url);
-    if (res.ok) {
-      const data = await res.json();
-      const out = data?.responseData?.translatedText?.trim();
+  // 2. Dùng Cloudflare Workers AI miễn phí (@cf/meta/m2m100-1.2b) — chạy trực tiếp trên GPU Cloudflare, không bị chặn IP
+  if (env.AI && typeof env.AI.run === 'function') {
+    try {
+      const aiRes = await env.AI.run('@cf/meta/m2m100-1.2b', {
+        text: text.trim(),
+        source_lang: src,
+        target_lang: dst,
+      });
+      const out = (aiRes?.translated_text || '').trim();
       if (out) {
-        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'mymemory', latencyMs: Date.now() - start };
+        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-ai', latencyMs: Date.now() - start };
+      }
+    } catch (_) {}
+  }
+
+  // 3. Dự phòng qua Google Translate API
+  try {
+    const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(src)}&tl=${encodeURIComponent(dst)}&dt=t&q=${encodeURIComponent(text.trim())}`;
+    const gRes = await fetch(gUrl, {
+      headers: { 'user-agent': 'Mozilla/5.0' },
+    });
+    if (gRes.ok) {
+      const gData = await gRes.json();
+      if (Array.isArray(gData) && Array.isArray(gData[0])) {
+        const out = gData[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
+        if (out) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'google-gtx', latencyMs: Date.now() - start };
+        }
       }
     }
   } catch (_) {}
 
+  // 3. Dự phòng qua MyMemory (chỉ dùng cho đoạn <= 450 ký tự và responseStatus === 200)
+  if (text.trim().length <= 450) {
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.trim())}&langpair=${encodeURIComponent(`${src}|${dst}`)}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const out = data?.responseData?.translatedText?.trim();
+        if (data?.responseStatus === 200 && out && !out.includes('MYMEMORY WARNING')) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'mymemory', latencyMs: Date.now() - start };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4. Dự phòng cục bộ khi mất mạng hoàn toàn
   const fb = OFFLINE_FALLBACK[text.trim().toLowerCase()] || `[${dst.toUpperCase()}] ${text.trim()}`;
   return { translatedText: fb, sourceLang: src, targetLang: dst, provider: 'offline-fallback', latencyMs: Date.now() - start };
 }

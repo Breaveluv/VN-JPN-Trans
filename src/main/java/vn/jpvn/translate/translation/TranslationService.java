@@ -77,14 +77,26 @@ public class TranslationService {
 
         if (properties.getTranslation().isMymemoryEnabled()) {
             try {
-                String out = translateWithMyMemory(text, src, dst);
-                if (!out.isBlank()) {
+                String gOut = translateWithGoogleGtx(text, src, dst);
+                if (!gOut.isBlank()) {
                     long elapsed = System.currentTimeMillis() - start;
-                    log.info("MyMemory translate ({}->{}) in {}ms", src, dst, elapsed);
-                    return new TranslationResult(out, src, dst, "mymemory", elapsed);
+                    log.info("Google GTX translate ({}->{}) in {}ms", src, dst, elapsed);
+                    return new TranslationResult(gOut, src, dst, "google-gtx", elapsed);
                 }
             } catch (Exception e) {
-                log.warn("MyMemory translation failed, using offline fallback: {}", e.getMessage());
+                log.warn("Google GTX translation failed, trying MyMemory: {}", e.getMessage());
+            }
+            if (text.trim().length() <= 450) {
+                try {
+                    String out = translateWithMyMemory(text, src, dst);
+                    if (!out.isBlank() && !out.contains("MYMEMORY WARNING")) {
+                        long elapsed = System.currentTimeMillis() - start;
+                        log.info("MyMemory translate ({}->{}) in {}ms", src, dst, elapsed);
+                        return new TranslationResult(out, src, dst, "mymemory", elapsed);
+                    }
+                } catch (Exception e) {
+                    log.warn("MyMemory translation failed, using offline fallback: {}", e.getMessage());
+                }
             }
         }
 
@@ -120,6 +132,21 @@ public class TranslationService {
         JsonNode body = res.getBody();
         if (body == null) return "";
         return body.path("choices").path(0).path("message").path("content").asText("").trim();
+    }
+
+    private String translateWithGoogleGtx(String text, String src, String dst) {
+        String encoded = URLEncoder.encode(text.trim(), StandardCharsets.UTF_8);
+        URI uri = URI.create("https://translate.googleapis.com/translate_a/single?client=gtx&sl="
+                + src + "&tl=" + dst + "&dt=t&q=" + encoded);
+        JsonNode json = restTemplate.getForObject(uri, JsonNode.class);
+        if (json == null || !json.isArray() || json.isEmpty() || !json.get(0).isArray()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (JsonNode seg : json.get(0)) {
+            if (seg.isArray() && !seg.isEmpty() && seg.get(0).isTextual()) {
+                sb.append(seg.get(0).asText());
+            }
+        }
+        return sb.toString().trim();
     }
 
     private String translateWithMyMemory(String text, String src, String dst) {

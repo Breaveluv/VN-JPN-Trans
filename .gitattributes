@@ -1,2 +1,3 @@
-# Giữ trọng tâm thống kê ngôn ngữ trên GitHub là dự án chính Java Spring Boot
-cloudflare-worker/** linguist-vendored
+.gitattributes text eol=lf
+cloudflare-worker/** linguist-vendored=true
+src/main/resources/static/js/** linguist-vendored=true

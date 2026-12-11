@@ -4,7 +4,7 @@
 import {
   RATE_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT, SESSION_COOKIE,
   normalizeCode, randomRoomCode, normalizeLang, detectLang, oppositeLang,
-  nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan, readCookie,
+  nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan, readCookie, safeEqual,
 } from './utils.js';
 import {
   translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi,
@@ -100,11 +100,14 @@ export default {
       if (billRes) return billRes;
     }
 
-    // 0b. Admin Realtime Overview (/api/admin/overview)
+    // 0b. Admin Realtime Overview (/api/admin/overview) — bắt buộc cấu hình ADMIN_KEY trong Secrets
     if (path === '/api/admin/overview' && request.method === 'GET') {
-      const expectedKey = env.ADMIN_KEY || 'jpvn-admin';
+      const expectedKey = env.ADMIN_KEY || '';
+      if (!expectedKey) {
+        return jsonResponse({ error: 'Trang quản trị đang khóa: chưa cấu hình ADMIN_KEY trong Cloudflare Secrets.' }, 503);
+      }
       const providedKey = request.headers.get('x-admin-key') || url.searchParams.get('key') || '';
-      if (providedKey !== expectedKey) {
+      if (!safeEqual(providedKey, expectedKey)) {
         return jsonResponse({ error: 'Sai mã quản trị ADMIN_KEY.' }, 401);
       }
       const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));

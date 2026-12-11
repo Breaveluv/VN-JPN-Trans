@@ -232,15 +232,8 @@
   var camBtnText = document.getElementById('camBtnText');
   var localVideo = document.getElementById('localVideo');
   var selfPlaceholder = document.getElementById('selfPlaceholder');
-  var remoteVideo = document.getElementById('remoteVideo');
-  var partnerPlaceholder = document.getElementById('partnerPlaceholder');
-  var localStage = document.getElementById('localStage');
-  var dailyStage = document.getElementById('dailyStage');
   var dailyToggleBtn = document.getElementById('dailyToggleBtn');
-  var dailyBtnText = document.getElementById('dailyBtnText');
-  var dailyFrame = null;
 
-  var langSwitchBtn = document.getElementById('langSwitchBtn');
   var ttsToggleBtn = document.getElementById('ttsToggleBtn');
   var ttsBtnText = document.getElementById('ttsBtnText');
   var chatToggleBtn = document.getElementById('chatToggleBtn');

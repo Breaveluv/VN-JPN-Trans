@@ -7,3 +7,11 @@ out/
 .env
 application-local.properties
 src/main/resources/application-local.properties
+.env.*
+!.env.example
+.dev.vars
+**/.dev.vars
+**/.wrangler/
+**/node_modules/
+*.key
+*.pem

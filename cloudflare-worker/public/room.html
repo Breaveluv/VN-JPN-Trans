@@ -54,15 +54,20 @@
 
   <div class="alert hidden" id="mediaAlert" role="alert"></div>
 
-  <!-- Khung yêu cầu nhập tên nếu người dùng vào trực tiếp bằng link mời -->
+  <!-- Khung yêu cầu nhập tên / mật khẩu nếu vào trực tiếp bằng link mời -->
   <div class="modal-backdrop hidden" id="nameGateModal" role="dialog" aria-modal="true" aria-labelledby="nameGateTitle">
-    <form class="panel modal-card" id="nameGateForm">
-      <h2 class="panel-title" id="nameGateTitle">Nhập tên để tham gia phòng</h2>
-      <p class="hint">Tên của bạn sẽ hiển thị trên khung video và trong phụ đề song ngữ.</p>
+    <form class="panel modal-card" id="nameGateForm" novalidate>
+      <h2 class="panel-title" id="nameGateTitle">Tham gia phòng họp</h2>
+      <p class="hint">Điền tên hiển thị của bạn (và mật khẩu nếu phòng có khóa).</p>
       <label class="field">
         <span>Tên hiển thị <strong style="color:var(--amber)">*</strong></span>
-        <input class="control" id="nameGateInput" type="text" placeholder="VD: Nguyễn Nam / 田中" maxlength="40" autocomplete="name" required>
+        <input class="control" id="nameGateInput" type="text" placeholder="VD: Nguyễn Nam / 田中" maxlength="40" autocomplete="name">
       </label>
+      <label class="field hidden" id="passwordGateField">
+        <span>Mật khẩu phòng 🔒 <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="passwordGateInput" type="password" placeholder="Nhập mật khẩu phòng" maxlength="32" autocomplete="off">
+      </label>
+      <span class="field-error hidden" id="gateError"></span>
       <button type="submit" class="btn btn-solid">Tham gia phòng</button>
     </form>
   </div>

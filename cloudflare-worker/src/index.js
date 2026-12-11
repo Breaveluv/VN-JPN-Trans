@@ -527,14 +527,82 @@ export class RoomHub {
 
     if (url.pathname.endsWith('/init') && request.method === 'POST') {
       const body = await request.json();
+      const pwd = (body.password || '').trim();
       const roomInfo = {
         code: normalizeCode(body.code),
         language: body.language || 'Tiếng Việt',
+        hostName: (body.hostName || '').trim() || 'Chủ phòng',
+        password: pwd,
+        hasPassword: Boolean(pwd),
         createdAt: Date.now(),
         active: true,
       };
       await this.state.storage.put('roomInfo', roomInfo);
-      return jsonResponse(roomInfo);
+      return jsonResponse({
+        code: roomInfo.code,
+        language: roomInfo.language,
+        hostName: roomInfo.hostName,
+        hasPassword: roomInfo.hasPassword,
+        createdAt: roomInfo.createdAt,
+      });
+    }
+
+    if (url.pathname.endsWith('/verify') && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (!info || !info.active) {
+        return jsonResponse({ ok: false, error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
+      }
+      if (!info.hasPassword) {
+        return jsonResponse({ ok: true, language: info.language });
+      }
+      const body = await request.json().catch(() => ({}));
+      const provided = String(body.password || '').trim();
+      if (provided && provided === info.password) {
+        return jsonResponse({ ok: true, language: info.language });
+      }
+      return jsonResponse({ ok: false, hasPassword: true, error: 'Mật khẩu phòng không đúng.' }, 401);
+    }
+
+    if (url.pathname.endsWith('/lobby-list') && request.method === 'GET') {
+      const map = (await this.state.storage.get('lobbyRooms')) || {};
+      const cutoff = Date.now() - 6 * 60 * 60 * 1000;
+      const active = [];
+      let changed = false;
+      for (const [k, v] of Object.entries(map)) {
+        if (!v || (v.createdAt || 0) < cutoff) {
+          delete map[k];
+          changed = true;
+        } else {
+          active.push(v);
+        }
+      }
+      if (changed) await this.state.storage.put('lobbyRooms', map);
+      active.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      return jsonResponse({ rooms: active });
+    }
+
+    if (url.pathname.endsWith('/lobby-add') && request.method === 'POST') {
+      const item = await request.json();
+      const map = (await this.state.storage.get('lobbyRooms')) || {};
+      map[item.code] = {
+        code: item.code,
+        hostName: item.hostName || 'Chủ phòng',
+        language: item.language || 'Tiếng Việt',
+        hasPassword: Boolean(item.hasPassword),
+        createdAt: item.createdAt || Date.now(),
+      };
+      await this.state.storage.put('lobbyRooms', map);
+      return jsonResponse({ ok: true });
+    }
+
+    if (url.pathname.endsWith('/lobby-remove') && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const map = (await this.state.storage.get('lobbyRooms')) || {};
+      if (body.code && map[body.code]) {
+        delete map[body.code];
+        await this.state.storage.put('lobbyRooms', map);
+      }
+      return jsonResponse({ ok: true });
     }
 
     if (url.pathname.endsWith('/status')) {
@@ -545,6 +613,8 @@ export class RoomHub {
         exists: Boolean(info && info.active),
         roomCode: info?.code || '',
         language: info?.language || 'Tiếng Việt',
+        hostName: info?.hostName || '',
+        hasPassword: Boolean(info?.hasPassword),
         participants: this.state.getWebSockets().length,
         transcriptCount: transcript.length,
         remainingChatTurns: Math.max(0, MAX_CHAT_TURNS - chatTurns),
@@ -676,14 +746,30 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // 1. Tạo phòng mới
+    // 1. Danh sách phòng đang mở & Tạo phòng mới (có thể đặt mật khẩu)
+    if (path === '/api/rooms' && request.method === 'GET') {
+      const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
+      return lobby.fetch('https://room/lobby-list');
+    }
+
     if (path === '/api/rooms' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const code = randomRoomCode();
       const language = body.language || 'Tiếng Việt';
+      const hostName = (body.hostName || '').trim() || 'Chủ phòng';
+      const password = (body.password || '').trim();
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
-      await stub.fetch('https://room/init', { method: 'POST', body: JSON.stringify({ code, language }) });
-      return jsonResponse({ code, language });
+      const initRes = await stub.fetch('https://room/init', {
+        method: 'POST',
+        body: JSON.stringify({ code, language, hostName, password }),
+      });
+      const info = await initRes.json();
+      const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
+      await lobby.fetch('https://room/lobby-add', {
+        method: 'POST',
+        body: JSON.stringify(info),
+      });
+      return jsonResponse(info);
     }
 
     // 1b. Nói chuyện luyện hội thoại trực tiếp với AI (Việt / Nhật)
@@ -817,11 +903,23 @@ export default {
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
 
       if (action === 'status' && request.method === 'GET') return stub.fetch('https://room/status');
+      if (action === 'verify' && request.method === 'POST') {
+        return stub.fetch('https://room/verify', { method: 'POST', body: await request.text() });
+      }
       if (action === 'metrics' && request.method === 'GET') return stub.fetch('https://room/metrics');
       if (action === 'transcript' && request.method === 'GET') return stub.fetch('https://room/transcript');
       if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch('https://room/transcript.txt');
       if (action === 'daily' && request.method === 'GET') return jsonResponse(await createDailySession(code, env));
-      if (action === 'leave' && request.method === 'POST') return stub.fetch('https://room/leave', { method: 'POST' });
+      if (action === 'leave' && request.method === 'POST') {
+        const leaveRes = await stub.fetch('https://room/leave', { method: 'POST' });
+        const statusRes = await stub.fetch('https://room/status');
+        const st = await statusRes.json().catch(() => ({}));
+        if (!st.exists) {
+          const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
+          await lobby.fetch('https://room/lobby-remove', { method: 'POST', body: JSON.stringify({ code }) });
+        }
+        return leaveRes;
+      }
       if (action === 'chat' && request.method === 'POST') {
         return stub.fetch('https://room/chat', { method: 'POST', body: await request.text() });
       }

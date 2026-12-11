@@ -26,7 +26,16 @@
           <option th:each="lang : ${languages}" th:value="${lang}" th:text="${lang}">Tiếng Việt</option>
         </select>
       </label>
-      <p class="hint">Ngôn ngữ của đối phương được nhận diện tự động khi bắt đầu nói.</p>
+      <label class="switch">
+        <input type="checkbox" id="usePasswordToggle">
+        <span>Đặt mật khẩu cho phòng này</span>
+      </label>
+      <label class="field hidden" id="createPasswordField">
+        <span>Mật khẩu phòng <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="createPasswordInput" type="password" name="password" placeholder="Nhập mật khẩu (VD: 123456)" maxlength="32" autocomplete="new-password">
+        <span class="field-error hidden" id="createPasswordError"></span>
+      </label>
+      <p class="hint">Để không mật khẩu nếu muốn mọi người vào nhanh bằng mã hoặc danh sách phòng.</p>
       <button type="submit" class="btn btn-solid">Tạo phòng ngay</button>
     </form>
 
@@ -43,14 +52,50 @@
       </label>
       <label class="field">
         <span>Mã phòng 8 ký tự</span>
-        <input class="control code" id="roomCodeInput" type="text" name="code"
+        <input class="control code" id="roomCodeInput" type="text" name="code" th:value="${prefillCode}"
                placeholder="K7Q2-MXJ8" maxlength="9" autocomplete="off" spellcheck="false">
         <span class="field-error hidden" id="roomCodeError"></span>
       </label>
-      <p class="hint">Nhập mã do người tạo phòng gửi, không phân biệt hoa thường.</p>
+      <label class="field">
+        <span>Mật khẩu phòng (nếu phòng có khóa 🔒)</span>
+        <input class="control" id="joinPasswordInput" type="password" name="password"
+               placeholder="Để trống nếu là phòng công khai" maxlength="32" autocomplete="off">
+      </label>
+      <div class="alert" th:if="${joinError}" th:text="${joinError}" role="alert" style="margin:0"></div>
+      <p class="hint">Nhập mã 8 ký tự hoặc chọn phòng đang mở ở danh sách bên dưới.</p>
       <button type="submit" class="btn btn-line">Vào phòng</button>
     </form>
   </div>
+
+  <!-- Danh sách phòng đang mở -->
+  <section class="panel rooms-panel" aria-label="Danh sách phòng đang mở">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Danh sách phòng đang mở</h2>
+        <p class="hint" style="margin-top:4px">Chọn nhanh một phòng đang hoạt động để tham gia.</p>
+      </div>
+      <a class="btn btn-line" th:href="@{/join}" style="padding:8px 14px;font-size:13px">Làm mới</a>
+    </div>
+    <div class="rooms-list">
+      <div class="cap-empty" style="grid-column:1/-1;padding:20px" th:if="${#lists.isEmpty(activeRooms)}">
+        Chưa có phòng nào đang mở. Hãy tạo phòng mới ở phía trên!
+      </div>
+      <div class="room-card" th:each="rm : ${activeRooms}">
+        <div class="room-card-top">
+          <span class="room-card-code" th:text="${rm.code()}">K7Q2-MXJ8</span>
+          <span class="room-card-badge" th:classappend="${rm.hasPassword()} ? ' locked' : ''"
+                th:text="${rm.hasPassword()} ? '🔒 Có mật khẩu' : '🌐 Công khai'">🌐 Công khai</span>
+        </div>
+        <div class="room-card-meta">
+          <span th:text="'Chủ phòng: ' + ${rm.hostName()}">Chủ phòng</span>
+          <span th:text="${rm.language()}">Tiếng Việt</span>
+        </div>
+        <button type="button" class="btn btn-line pick-room-btn"
+                th:attr="data-code=${rm.code()}, data-locked=${rm.hasPassword()}"
+                style="padding:9px 14px;font-size:13px">Vào phòng</button>
+      </div>
+    </div>
+  </section>
 
   <!-- Kiểm tra Micro & Camera trước khi vào phòng -->
   <section class="panel device-panel" aria-label="Kiểm tra Micro và Camera">
@@ -151,12 +196,45 @@
     if (jName) jName.addEventListener('input', function () { setErr(jName, jErr, ''); setErr(cName, cErr, ''); if (cName) cName.value = jName.value; sync(jName.value); });
     if (input) input.addEventListener('input', function () { setErr(input, codeErr, ''); });
 
+    var usePwd = document.getElementById('usePasswordToggle');
+    var pwdField = document.getElementById('createPasswordField');
+    var pwdInput = document.getElementById('createPasswordInput');
+    var pwdErr = document.getElementById('createPasswordError');
+    var joinPwdInput = document.getElementById('joinPasswordInput');
+
+    if (usePwd && pwdField) {
+      usePwd.addEventListener('change', function () {
+        pwdField.classList.toggle('hidden', !usePwd.checked);
+        if (!usePwd.checked) { pwdInput.value = ''; setErr(pwdInput, pwdErr, ''); }
+        else pwdInput.focus();
+      });
+    }
+    if (pwdInput) pwdInput.addEventListener('input', function () { setErr(pwdInput, pwdErr, ''); });
+
     document.getElementById('createRoomForm').addEventListener('submit', function (e) {
       if (!cName.value.trim()) {
         e.preventDefault();
         setErr(cName, cErr, 'Vui lòng nhập tên của bạn trước khi tạo phòng.');
         cName.focus();
+        return;
       }
+      if (usePwd && usePwd.checked && !pwdInput.value.trim()) {
+        e.preventDefault();
+        setErr(pwdInput, pwdErr, 'Vui lòng nhập mật khẩu phòng hoặc bỏ tích đặt mật khẩu.');
+        pwdInput.focus();
+      }
+    });
+
+    document.querySelectorAll('.pick-room-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        input.value = btn.getAttribute('data-code') || '';
+        if (btn.getAttribute('data-locked') === 'true') {
+          if (joinPwdInput) joinPwdInput.focus();
+          input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          document.getElementById('joinRoomForm').requestSubmit();
+        }
+      });
     });
     document.getElementById('joinRoomForm').addEventListener('submit', function (e) {
       if (!jName.value.trim()) {

@@ -46,22 +46,40 @@ public class RoomController {
         return "redirect:/join";
     }
 
-    /** Màn hình 1: vào phòng */
+    /** Màn hình 1: vào phòng + danh sách phòng đang mở */
     @GetMapping("/join")
     public String joinPage(Model model) {
         model.addAttribute("languages", LANGUAGES);
+        model.addAttribute("activeRooms", rooms.listActive());
         return "join";
     }
 
     @PostMapping("/rooms")
-    public String create(@RequestParam(defaultValue = "Tiếng Việt") String language) {
-        Room room = rooms.create(language);
+    public String create(
+            @RequestParam(defaultValue = "Tiếng Việt") String language,
+            @RequestParam(defaultValue = "Chủ phòng") String name,
+            @RequestParam(defaultValue = "") String password) {
+        Room room = rooms.create(language, name, password);
         return "redirect:/rooms/" + room.code();
     }
 
     @PostMapping("/rooms/join")
-    public String joinByCode(@RequestParam String code) {
-        return "redirect:/rooms/" + RoomService.normalize(code);
+    public String joinByCode(
+            @RequestParam String code,
+            @RequestParam(defaultValue = "") String password,
+            RedirectAttributes redirectAttributes) {
+        String normalized = RoomService.normalize(code);
+        var found = rooms.find(normalized);
+        if (found.isEmpty()) {
+            redirectAttributes.addFlashAttribute("joinError", "Không tìm thấy phòng " + normalized + ".");
+            return "redirect:/join";
+        }
+        if (!rooms.verifyPassword(normalized, password)) {
+            redirectAttributes.addFlashAttribute("joinError", "Phòng " + normalized + " có mật khẩu hoặc mật khẩu không đúng.");
+            redirectAttributes.addFlashAttribute("prefillCode", normalized);
+            return "redirect:/join";
+        }
+        return "redirect:/rooms/" + normalized;
     }
 
     /** Màn hình 2: phòng họp. Mã không tồn tại thì hiện thông báo lỗi. */

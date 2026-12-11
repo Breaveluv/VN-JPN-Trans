@@ -2,6 +2,8 @@ package vn.jpvn.translate.room;
 
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,20 +33,38 @@ public class RoomService {
     }
 
     public Room create(String language) {
+        return create(language, "Chủ phòng", "");
+    }
+
+    public Room create(String language, String hostName, String password) {
         String code;
         do {
             code = randomCode();
         } while (rooms.containsKey(code));
-        Room room = new Room(code, language, Instant.now());
+        String safeHost = (hostName == null || hostName.isBlank()) ? "Chủ phòng" : hostName.trim();
+        String safePwd = password == null ? "" : password.trim();
+        Room room = new Room(code, language, Instant.now(), safeHost, safePwd);
         rooms.put(code, room);
         if (roomRepository != null) {
             try {
-                roomRepository.save(new RoomDocument(room.code(), room.language(), room.createdAt(), true));
+                roomRepository.save(new RoomDocument(room.code(), room.language(), safeHost, safePwd, room.createdAt(), true));
             } catch (Exception e) {
                 log.debug("MongoDB unavailable while saving room {}, kept in memory: {}", code, e.getMessage());
             }
         }
         return room;
+    }
+
+    public List<Room> listActive() {
+        return rooms.values().stream()
+                .sorted(Comparator.comparing(Room::createdAt).reversed())
+                .toList();
+    }
+
+    public boolean verifyPassword(String code, String providedPassword) {
+        return find(code)
+                .map(r -> !r.hasPassword() || r.password().equals(providedPassword == null ? "" : providedPassword.trim()))
+                .orElse(false);
     }
 
     public Optional<Room> find(String code) {

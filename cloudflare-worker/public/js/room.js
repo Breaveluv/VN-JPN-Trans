@@ -21,10 +21,14 @@
   var nameGateModal = document.getElementById('nameGateModal');
   var nameGateForm = document.getElementById('nameGateForm');
   var nameGateInput = document.getElementById('nameGateInput');
+  var passwordGateField = document.getElementById('passwordGateField');
+  var passwordGateInput = document.getElementById('passwordGateInput');
+  var gateError = document.getElementById('gateError');
   var selfNameTag = document.getElementById('selfNameTag');
   var selfAvatar = document.getElementById('selfAvatar');
   var partnerNameTag = document.getElementById('partnerNameTag');
   var partnerAvatar = document.getElementById('partnerAvatar');
+  var roomRequiresPassword = false;
 
   function applySelfName() {
     var shown = displayName || 'Bạn';
@@ -39,16 +43,54 @@
     if (partnerAvatar) partnerAvatar.textContent = name.slice(0, 1).toUpperCase();
   }
 
+  function openJoinGate(needPassword) {
+    roomRequiresPassword = roomRequiresPassword || !!needPassword;
+    if (nameGateInput && displayName) nameGateInput.value = displayName;
+    if (passwordGateField) passwordGateField.classList.toggle('hidden', !roomRequiresPassword);
+    if (nameGateModal) nameGateModal.classList.remove('hidden');
+  }
+
   applySelfName();
-  if (!displayName && nameGateModal) {
-    nameGateModal.classList.remove('hidden');
-    if (nameGateInput) setTimeout(function () { nameGateInput.focus(); }, 100);
+  if (!displayName) {
+    openJoinGate(false);
   }
   if (nameGateForm && nameGateInput) {
     nameGateForm.addEventListener('submit', function (e) {
       e.preventDefault();
+      if (gateError) gateError.classList.add('hidden');
       var val = (nameGateInput.value || '').trim();
-      if (!val) return;
+      if (!val) {
+        if (gateError) { gateError.textContent = 'Vui lòng nhập tên hiển thị.'; gateError.classList.remove('hidden'); }
+        nameGateInput.focus();
+        return;
+      }
+      if (roomRequiresPassword && sessionStorage.getItem('jpvn.verified.' + roomCode) !== '1') {
+        var pwd = passwordGateInput ? passwordGateInput.value.trim() : '';
+        if (!pwd) {
+          if (gateError) { gateError.textContent = 'Vui lòng nhập mật khẩu phòng.'; gateError.classList.remove('hidden'); }
+          if (passwordGateInput) passwordGateInput.focus();
+          return;
+        }
+        fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/verify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ password: pwd })
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.data.ok) {
+              if (gateError) { gateError.textContent = (res.data && res.data.error) || 'Mật khẩu không đúng.'; gateError.classList.remove('hidden'); }
+              return;
+            }
+            sessionStorage.setItem('jpvn.verified.' + roomCode, '1');
+            displayName = val;
+            localStorage.setItem('jpvn.displayName', val);
+            applySelfName();
+            if (nameGateModal) nameGateModal.classList.add('hidden');
+            sendSignal({ type: 'peer-info', name: displayName });
+          });
+        return;
+      }
       displayName = val;
       localStorage.setItem('jpvn.displayName', val);
       applySelfName();
@@ -404,6 +446,8 @@
       cloudAsrEnabled = !!data.cloudAsrEnabled;
       if (!data.exists) {
         showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
+      } else if (data.hasPassword && sessionStorage.getItem('jpvn.verified.' + roomCode) !== '1') {
+        openJoinGate(true);
       }
       if (typeof data.participants === 'number') {
         updatePresence(data.participants);

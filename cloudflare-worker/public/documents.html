@@ -167,7 +167,8 @@
           targetOutput.value = res.data.translatedText || '';
           lastTargetLang = res.data.targetLang || 'ja';
           targetLabel.textContent = 'Bản dịch (' + (lastTargetLang === 'ja' ? '日本語' : 'Tiếng Việt') + ')';
-          textLatency.textContent = (res.data.latencyMs / 1000).toFixed(1).replace('.', ',') + ' s ✓';
+          textLatency.textContent = (res.data.latencyMs / 1000).toFixed(1).replace('.', ',') + ' s'
+            + (res.data.provider ? ' · ' + res.data.provider : '') + ' ✓';
           textLatency.classList.add('ok');
         })
         .catch(function () { showErr('Không thể kết nối máy chủ.'); })

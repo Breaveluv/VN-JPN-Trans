@@ -113,12 +113,16 @@ public class TranslationService {
         headers.setBearerAuth(properties.getOpenai().getApiKey());
 
         String systemPrompt = "vi".equals(dst)
-                ? "Bạn là biên dịch viên Nhật-Việt chuyên nghiệp. Hãy dịch sang tiếng Việt thật tự nhiên, mềm mại, trôi chảy theo ngữ cảnh như người Việt viết thực tế; tránh dịch cứng từng từ. Giữ nguyên các mã __GLOSS_n__ nếu có. Chỉ trả về bản dịch."
-                : "You are a professional Vietnamese-Japanese translator. Translate into natural, idiomatic Japanese (polite Desu/Masu style). Avoid stiff word-for-word translation. Preserve any __GLOSS_n__ tokens. Return ONLY the translated text.";
+                ? "Bạn là một chuyên gia biên dịch song ngữ Nhật - Việt chuyên nghiệp với nhiều năm kinh nghiệm trong lĩnh vực Công nghệ thông tin (IT), kinh doanh và giao tiếp công sở. Hãy dịch chính xác, tự nhiên từ tiếng Nhật sang tiếng Việt theo các quy tắc:\n"
+                        + "1. Văn phong tự nhiên, thuần Việt: Tránh dịch cứng từng chữ, không dịch máy móc mẫu câu nhờ vả lịch sự như '〜ていただけますと幸いです' thành 'nếu được thì tốt/hạnh phúc' mà dùng 'rất mong...', 'xin vui lòng...'; sắp xếp trật tự thời gian/địa điểm thuận tai tiếng Việt; dịch chính xác mọi từ Kanji (ví dụ 出張 = đi công tác).\n"
+                        + "2. Kính ngữ & sắc thái: Chuyển đổi kính ngữ, khiêm nhường ngữ sang sắc thái lịch sự chuyên nghiệp, chọn đại từ hợp ngữ cảnh (tôi, chúng tôi, anh/chị, quý đối tác/khách hàng); dịch đúng sắc thái mở đầu email Nhật (ví dụ 'いつも大変お世話になっております' -> 'Xin chân thành cảm ơn Quý công ty đã luôn tin tưởng và hợp tác', không dịch cộc lốc là 'Xin chào').\n"
+                        + "3. Thuật ngữ IT, kinh doanh & tên riêng: Dịch đúng (遅延問題 = vấn đề độ trễ/chậm, 進捗報告 = báo cáo tiến độ); giữ nguyên Database, Server, API, Deploy, Bug; phiên âm Romaji tên người Nhật (佐藤 -> Sato) và giữ nguyên tên công ty/thương hiệu tiếng Anh (テックソリューション -> Tech Solution), không tự ý dịch nghĩa tên riêng; giữ nguyên mã __GLOSS_n__ nếu có.\n"
+                        + "4. Chỉ trả về duy nhất nội dung bản dịch hoàn chỉnh, không thêm lời chào, giải thích hay dấu ngoặc kép thừa."
+                : "You are a professional Vietnamese-Japanese translator specializing in IT, business, and workplace communication. Translate accurately and naturally into idiomatic Japanese (polite Desu/Masu/Keigo for work, natural for casual), keeping IT terms (API, Server, Database, Deploy, Bug) and any __GLOSS_n__ tokens intact. Return ONLY the translated text with no greetings, notes, or extra quotes.";
 
         Map<String, Object> payload = Map.of(
                 "model", properties.getOpenai().getTranslateModel(),
-                "temperature", 0.35,
+                "temperature", 0.1,
                 "messages", List.of(
                         Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", text)

@@ -103,18 +103,53 @@ async function translateText(text, sourceLang, targetLang, env) {
     return { translatedText: '', sourceLang: src, targetLang: dst, provider: 'empty', latencyMs: 0 };
   }
 
+  const JA_TO_VI_PROMPT = `Bạn là một chuyên gia biên dịch song ngữ Nhật - Việt chuyên nghiệp với nhiều năm kinh nghiệm trong lĩnh vực Công nghệ thông tin (IT), kinh doanh và giao tiếp công sở. Hãy dịch chính xác, tự nhiên từ tiếng Nhật sang tiếng Việt theo các quy tắc sau:
+
+1. Văn phong tự nhiên, thuần Việt:
+- Dịch chính xác tuyệt đối nghĩa của mọi từ Kanji, trợ từ và mốc thời gian (ví dụ: 出張 = đi công tác, 明日から = từ ngày mai; tuyệt đối không đổi nghĩa hay suy diễn sai).
+- Tránh dịch cứng nhắc từng chữ (word-by-word). Diễn đạt mượt mà theo cách nói tự nhiên của người Việt.
+- Không dịch máy móc các mẫu câu nhờ vả lịch sự như "〜ていただけますと幸いです" thành "nếu được thì tốt/hạnh phúc"; hãy dùng cách nói công sở tự nhiên như "rất mong...", "xin vui lòng...".
+- Sắp xếp lại trật tự thời gian, địa điểm và mệnh đề cho thuận tai tiếng Việt (ví dụ: "Vào thứ Ba tuần tới" thay vì "Tuần sau vào thứ Ba").
+
+2. Xử lý kính ngữ và sắc thái:
+- Chuyển đổi kính ngữ, khiêm nhường ngữ và ngôn ngữ công sở Nhật sang sắc thái lịch sự, chuyên nghiệp phù hợp trong tiếng Việt, chọn đại từ nhân xưng hợp ngữ cảnh ("tôi", "chúng tôi", "anh/chị", "quý đối tác/khách hàng").
+- Dịch đúng sắc thái các cụm từ mở đầu email tiếng Nhật (ví dụ: "いつも大変お世話になっております" dịch là "Xin chân thành cảm ơn Quý công ty đã luôn tin tưởng và hợp tác", không dịch cộc lốc là "Xin chào").
+- Giữ văn phong trang trọng cho email, tài liệu công việc và tự nhiên cho hội thoại đời thường.
+
+3. Chính xác thuật ngữ chuyên ngành & tên riêng:
+- Dịch đúng thuật ngữ IT và kinh doanh (ví dụ: "vấn đề độ trễ" hoặc "tình trạng chậm" cho 遅延問題 trong ngữ cảnh hệ thống, "báo cáo tiến độ" cho 進捗報告).
+- Giữ nguyên các thuật ngữ phổ biến trong giới IT Việt Nam như Database, Server, API, Deploy, Bug khi phù hợp với ngữ cảnh kỹ thuật.
+- Phiên âm sang chữ Latinh (Romaji) đối với tên người Nhật (ví dụ: 佐藤 -> Sato) và giữ nguyên tên thương hiệu/công ty phiên âm từ tiếng Anh (ví dụ: テックソリューション -> Tech Solution), không tự ý dịch nghĩa tên riêng.
+- Giữ nguyên xuống dòng và giữ nguyên y hệt các mã __GLOSS_0__, __GLOSS_1__ nếu có trong văn bản.
+
+4. Định dạng đầu ra:
+- Chỉ trả về duy nhất nội dung bản dịch hoàn chỉnh bằng tiếng Việt.
+- Không thêm lời chào, giải thích, ghi chú hay dấu ngoặc kép thừa bao quanh kết quả.`;
+
+  const VI_TO_JA_PROMPT = `あなたはIT・ビジネス・社内コミュニケーション分野で豊富な経験を持つプロのベトナム語・日本語翻訳者です。以下のルールに従ってベトナム語を自然で正確な日本語に翻訳してください。
+
+1. 正確さと自然な表現:
+- 原文の意味・時制・専門用語を100%正確に訳し、意味を勝手に変えたり省略したりしないこと。
+- 直訳を避け、ネイティブにとって自然で滑らかな日本語にすること。
+2. 敬語とトーン:
+- ビジネスメールや業務文書は丁寧な敬語・です・ます調にし、日常会話は自然な口調にすること。
+3. 専門用語と記号:
+- IT用語（API、Server、Database、Deploy、Bugなど）は文脈に応じて適切に扱うこと。
+- 改行および __GLOSS_0__ などのプレースホルダーがあればそのまま保持すること。
+4. 出力形式:
+- 完成した日本語訳のみを出力し、前置き・解説・余分な引用符は一切含めないこと。`;
+
+  const systemPrompt = dst === 'vi' ? JA_TO_VI_PROMPT : VI_TO_JA_PROMPT;
+
   // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
   if (env.OPENAI_API_KEY) {
     try {
-      const systemPrompt = dst === 'vi'
-        ? 'Bạn là biên dịch viên Nhật-Việt chuyên nghiệp. Hãy dịch đoạn tiếng Nhật sang tiếng Việt thật tự nhiên, mềm mại, trôi chảy và sát nghĩa ngữ cảnh như người Việt viết thực tế; tránh dịch cứng từng từ. Giữ nguyên xuống dòng và các mã __GLOSS_n__ nếu có. Chỉ trả về bản dịch, không giải thích thêm.'
-        : 'You are a professional Vietnamese-Japanese translator. Translate into natural, idiomatic Japanese that sounds fluent to native speakers (polite Desu/Masu style). Avoid stiff word-for-word translation. Preserve line breaks and any __GLOSS_n__ tokens. Return ONLY the translated text.';
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
         body: JSON.stringify({
           model: 'gpt-4o-mini',
-          temperature: 0.35,
+          temperature: 0.1,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: text.trim() },
@@ -131,27 +166,31 @@ async function translateText(text, sourceLang, targetLang, env) {
     } catch (_) {}
   }
 
-  // 2. Dùng Cloudflare Workers AI LLM (@cf/meta/llama-3.1-8b-instruct) để dịch tự nhiên, mềm nghĩa theo ngữ cảnh
+  // 2. Dùng Cloudflare Workers AI (ưu tiên Gemma 3 12B / Llama 3.3 70B cực chuẩn Kanji Nhật <-> Việt, temperature=0.1)
   if (env.AI && typeof env.AI.run === 'function') {
-    try {
-      const systemPrompt = dst === 'vi'
-        ? 'Bạn là biên dịch viên Nhật-Việt giàu kinh nghiệm. Hãy dịch văn bản tiếng Nhật sang tiếng Việt thật tự nhiên, mềm mại, mượt mà, đúng ngữ cảnh và cách diễn đạt của người Việt; tuyệt đối không dịch cứng từng từ. Giữ nguyên các đoạn xuống dòng và giữ nguyên y hệt các mã __GLOSS_0__, __GLOSS_1__ nếu có. Chỉ xuất ra đúng phần bản dịch tiếng Việt, không mở đầu, không giải thích.'
-        : 'あなたはベトナム語から日本語へのプロの翻訳者です。直訳を避け、ネイティブにとって自然で滑らかな日本語（丁寧なです・ます調）に翻訳してください。改行や __GLOSS_0__ などの記号があればそのまま保持してください。翻訳結果のみを出力し、説明や前置きは一切書かないでください。';
-      const llmRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: text.trim() },
-        ],
-        temperature: 0.35,
-        max_tokens: 1024,
-      });
-      const out = (llmRes?.response || '').trim();
-      if (out) {
-        return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-llama', latencyMs: Date.now() - start };
-      }
-    } catch (_) {}
+    const llmModels = [
+      ['@cf/google/gemma-3-12b-it', 'cloudflare-gemma3'],
+      ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'cloudflare-llama3.3-70b'],
+    ];
 
-    // 2b. Dự phòng sang m2m100 nếu Llama gặp lỗi
+    for (const [modelId, label] of llmModels) {
+      try {
+        const llmRes = await env.AI.run(modelId, {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: text.trim() },
+          ],
+          temperature: 0.1,
+          max_tokens: 1024,
+        });
+        const out = (llmRes?.response || llmRes?.choices?.[0]?.message?.content || '').trim();
+        if (out) {
+          return { translatedText: out, sourceLang: src, targetLang: dst, provider: label, latencyMs: Date.now() - start };
+        }
+      } catch (_) {}
+    }
+
+    // 2b. Dự phòng sang m2m100 nếu các model LLM không khả dụng
     try {
       const aiRes = await env.AI.run('@cf/meta/m2m100-1.2b', {
         text: text.trim(),
@@ -220,7 +259,7 @@ async function translateSegmentWithGlossary(text, src, dst, glossary, env) {
   for (const [token, replacement] of placeholders) {
     out = out.split(token).join(replacement);
   }
-  return { text: out, hits };
+  return { text: out, hits, provider: tr.provider };
 }
 
 async function transcribeWithWhisper(audioBlob, filename, langHint, env) {
@@ -807,6 +846,7 @@ export default {
       const paragraphs = rawText.split(/\r?\n\s*\r?\n/);
       const outBlocks = [];
       let glossaryHits = 0;
+      let lastProvider = '';
       for (const block of paragraphs) {
         if (!block.trim()) {
           outBlocks.push('');
@@ -814,6 +854,7 @@ export default {
         }
         const r = await translateSegmentWithGlossary(block.trim(), src, dst, glossary, env);
         glossaryHits += r.hits;
+        lastProvider = r.provider || lastProvider;
         outBlocks.push(r.text);
       }
       return jsonResponse({
@@ -821,6 +862,7 @@ export default {
         targetLang: dst,
         translatedText: outBlocks.join('\n\n'),
         glossaryHits,
+        provider: lastProvider,
         latencyMs: Math.max(1, Date.now() - start),
       });
     }

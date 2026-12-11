@@ -378,22 +378,36 @@
           }
           activeRoomsList.innerHTML = '';
           rooms.forEach(function (rm) {
+            var maxP = rm.maxParticipants || 2;
+            var curP = Math.min(maxP, rm.participants || 0);
+            var isFull = curP >= maxP;
             var card = document.createElement('div');
             card.className = 'room-card';
             var badgeCls = rm.hasPassword ? 'room-card-badge locked' : 'room-card-badge';
             var badgeText = rm.hasPassword ? '🔒 Có mật khẩu' : '🌐 Công khai';
+            var countLabel = isFull ? (curP + '/' + maxP + ' · Đã đầy') : (curP + '/' + maxP + ' người');
             card.innerHTML =
               '<div class="room-card-top">' +
                 '<span class="room-card-code"></span>' +
                 '<span class="' + badgeCls + '">' + badgeText + '</span>' +
               '</div>' +
               '<div class="room-card-meta"><span></span><span></span></div>' +
-              '<button type="button" class="btn btn-line" style="padding:9px 14px;font-size:13px">Vào phòng</button>';
+              '<div class="room-card-meta"><span>' + countLabel + '</span></div>' +
+              '<button type="button" class="btn btn-line" style="padding:9px 14px;font-size:13px"></button>';
             card.querySelector('.room-card-code').textContent = rm.code;
             var metas = card.querySelectorAll('.room-card-meta span');
             metas[0].textContent = 'Chủ phòng: ' + (rm.hostName || 'Ẩn danh');
             metas[1].textContent = rm.language || 'Tiếng Việt';
-            card.querySelector('button').addEventListener('click', function () {
+            var btn = card.querySelector('button');
+            btn.textContent = isFull ? '⚠️ Đã đầy (2/2)' : 'Vào phòng';
+            if (isFull) btn.className = 'btn btn-danger-ghost';
+            btn.addEventListener('click', function () {
+              if (isFull) {
+                joinError.textContent = '⚠️ Phòng ' + rm.code + ' đã đủ tối đa 2/2 người tham gia, không thể vào thêm!';
+                joinError.classList.remove('hidden');
+                joinError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+              }
               input.value = rm.code;
               if (rm.hasPassword) {
                 joinError.textContent = 'Phòng ' + rm.code + ' có mật khẩu. Vui lòng nhập mật khẩu ở ô phía trên rồi bấm Vào phòng.';

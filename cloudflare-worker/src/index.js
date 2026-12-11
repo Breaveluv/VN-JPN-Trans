@@ -5,6 +5,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PROVISIONAL_TARGET_MS = 2000;
 const FINAL_TARGET_MS = 4000;
 const MAX_CHAT_TURNS = 20;
+const MAX_PARTICIPANTS = 2;
 
 const BLOCKED_CONTENT = /(hack|ddos|malware|ransomware|exploit|\bbom\b|vũ khí|tự tử|ma túy|porn|xxx|\bsex\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)/i;
 
@@ -528,8 +529,21 @@ export class RoomHub {
     }
   }
 
+  async syncLobbyCount() {
+    const info = await this.getRoomInfo();
+    if (!info || !info.code) return;
+    try {
+      const lobby = this.env.ROOM_HUB.get(this.env.ROOM_HUB.idFromName('__LOBBY__'));
+      await lobby.fetch('https://room/lobby-count', {
+        method: 'POST',
+        body: JSON.stringify({ code: info.code, participants: this.state.getWebSockets().length }),
+      });
+    } catch (_) {}
+  }
+
   broadcastPresence() {
-    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length });
+    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length, maxParticipants: MAX_PARTICIPANTS });
+    this.syncLobbyCount();
   }
 
   webSocketMessage(ws, message) {
@@ -557,6 +571,9 @@ export class RoomHub {
     const url = new URL(request.url);
 
     if (request.headers.get('Upgrade') === 'websocket') {
+      if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
+        return jsonResponse({ error: `Phòng đã đầy (tối đa ${MAX_PARTICIPANTS} người).` }, 403);
+      }
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.state.acceptWebSocket(server);
@@ -590,6 +607,9 @@ export class RoomHub {
       const info = await this.getRoomInfo();
       if (!info || !info.active) {
         return jsonResponse({ ok: false, error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
+      }
+      if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
+        return jsonResponse({ ok: false, full: true, error: `Phòng này đã đủ ${MAX_PARTICIPANTS}/${MAX_PARTICIPANTS} người tham gia.` }, 409);
       }
       if (!info.hasPassword) {
         return jsonResponse({ ok: true, language: info.language });
@@ -628,9 +648,21 @@ export class RoomHub {
         hostName: item.hostName || 'Chủ phòng',
         language: item.language || 'Tiếng Việt',
         hasPassword: Boolean(item.hasPassword),
+        participants: 0,
+        maxParticipants: MAX_PARTICIPANTS,
         createdAt: item.createdAt || Date.now(),
       };
       await this.state.storage.put('lobbyRooms', map);
+      return jsonResponse({ ok: true });
+    }
+
+    if (url.pathname.endsWith('/lobby-count') && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const map = (await this.state.storage.get('lobbyRooms')) || {};
+      if (body.code && map[body.code]) {
+        map[body.code].participants = Math.max(0, Number(body.participants) || 0);
+        await this.state.storage.put('lobbyRooms', map);
+      }
       return jsonResponse({ ok: true });
     }
 
@@ -648,13 +680,16 @@ export class RoomHub {
       const info = await this.getRoomInfo();
       const transcript = await this.getTranscript();
       const chatTurns = (await this.state.storage.get('chatTurns')) || 0;
+      const count = this.state.getWebSockets().length;
       return jsonResponse({
         exists: Boolean(info && info.active),
         roomCode: info?.code || '',
         language: info?.language || 'Tiếng Việt',
         hostName: info?.hostName || '',
         hasPassword: Boolean(info?.hasPassword),
-        participants: this.state.getWebSockets().length,
+        participants: count,
+        maxParticipants: MAX_PARTICIPANTS,
+        isFull: count >= MAX_PARTICIPANTS,
         transcriptCount: transcript.length,
         remainingChatTurns: Math.max(0, MAX_CHAT_TURNS - chatTurns),
         cloudAsrEnabled: Boolean(this.env.OPENAI_API_KEY),

@@ -18,6 +18,8 @@
   }
   var partnerDisplayName = '';
 
+  var roomFullModal = document.getElementById('roomFullModal');
+  var roomFullDesc = document.getElementById('roomFullDesc');
   var nameGateModal = document.getElementById('nameGateModal');
   var nameGateForm = document.getElementById('nameGateForm');
   var nameGateInput = document.getElementById('nameGateInput');
@@ -429,7 +431,7 @@
   function updatePresence(count) {
     var n = Math.max(1, count || 1);
     if (participantBadge) {
-      participantBadge.textContent = 'Trong phòng: ' + n;
+      participantBadge.textContent = 'Trong phòng: ' + n + '/2';
       participantBadge.classList.toggle('ok', n >= 2);
     }
     if (partnerStatusText) {
@@ -439,15 +441,32 @@
     }
   }
 
-  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status')
+  var roomBlockedFull = false;
+
+  function showRoomFullBlock() {
+    roomBlockedFull = true;
+    if (nameGateModal) nameGateModal.classList.add('hidden');
+    if (roomFullDesc) {
+      roomFullDesc.textContent = 'Phòng ' + roomCode + ' đã đủ tối đa 2/2 người tham gia nên bạn không thể vào phòng này. Vui lòng quay về trang chủ để tạo phòng mới hoặc chọn phòng khác.';
+    }
+    if (roomFullModal) roomFullModal.classList.remove('hidden');
+    if (ws) { try { ws.close(); } catch (e) {} }
+  }
+
+  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status?t=' + Date.now(), { cache: 'no-store' })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (data) {
       if (!data) return;
       cloudAsrEnabled = !!data.cloudAsrEnabled;
       if (!data.exists) {
         showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
-      } else if (data.hasPassword && sessionStorage.getItem('jpvn.verified.' + roomCode) !== '1') {
-        openJoinGate(true);
+      } else if (data.isFull) {
+        showRoomFullBlock();
+      } else {
+        if (data.hasPassword && sessionStorage.getItem('jpvn.verified.' + roomCode) !== '1') {
+          openJoinGate(true);
+        }
+        connectWs();
       }
       if (typeof data.participants === 'number') {
         updatePresence(data.participants);
@@ -459,7 +478,7 @@
         dailyToggleBtn.classList.add('hidden');
       }
     })
-    .catch(function () {});
+    .catch(function () { connectWs(); });
 
   // Nạp lại lịch sử phụ đề đã lưu trong SQLite (F07)
   fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/transcript')
@@ -566,6 +585,7 @@
 
   // WebSocket realtime kết nối Durable Object RoomHub
   function connectWs() {
+    if (roomBlockedFull) return;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(proto + '//' + window.location.host + '/ws?room=' + encodeURIComponent(roomCode));
@@ -608,12 +628,13 @@
     };
     ws.onclose = function () {
       if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
-      wsStatus.textContent = 'WS: Đang nối lại…';
+      wsStatus.textContent = roomBlockedFull ? 'WS: Phòng đã đầy (2/2)' : 'WS: Đang nối lại…';
       wsStatus.classList.remove('ok');
-      wsReconnectTimer = setTimeout(connectWs, 2500);
+      if (!roomBlockedFull) {
+        wsReconnectTimer = setTimeout(connectWs, 2500);
+      }
     };
   }
-  connectWs();
 
   copyCodeBtn.addEventListener('click', function () {
     if (navigator.clipboard && navigator.clipboard.writeText) {

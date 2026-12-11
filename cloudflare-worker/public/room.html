@@ -54,6 +54,18 @@
 
   <div class="alert hidden" id="mediaAlert" role="alert"></div>
 
+  <!-- Khung cảnh báo chặn hoàn toàn khi phòng đã đầy (2/2 người) -->
+  <div class="modal-backdrop hidden" id="roomFullModal" role="alertdialog" aria-modal="true" aria-labelledby="roomFullTitle">
+    <div class="panel modal-card">
+      <p class="eyebrow" style="margin-bottom:6px;color:var(--bad)">⚠️ Không thể tham gia</p>
+      <h2 class="panel-title" id="roomFullTitle">Phòng đã đầy (2/2 người)</h2>
+      <p class="hint" id="roomFullDesc">Phòng hội thoại này đã đủ tối đa 2 người tham gia nên không thể vào thêm. Vui lòng quay lại trang chủ để tạo phòng mới hoặc chọn phòng khác.</p>
+      <div class="row-actions" style="margin-top:8px">
+        <a class="btn btn-solid" href="/">Quay về trang chủ</a>
+      </div>
+    </div>
+  </div>
+
   <!-- Khung yêu cầu nhập tên / mật khẩu nếu vào trực tiếp bằng link mời -->
   <div class="modal-backdrop hidden" id="nameGateModal" role="dialog" aria-modal="true" aria-labelledby="nameGateTitle">
     <form class="panel modal-card" id="nameGateForm" novalidate>
@@ -208,6 +220,6 @@
     </form>
   </section>
 </main>
-<script src="/js/room.js"></script>
+<script src="/js/room.js?v=3"></script>
 </body>
 </html>

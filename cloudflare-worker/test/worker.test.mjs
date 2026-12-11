@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeCode, normalizeLang, detectLang, parseGlossary,
+  normalizePlan, resolveDurationMinutes, hashRoomPassword,
+  hashUserPassword, safeEqual, readCookie,
+} from '../src/utils.js';
+import { RoomHub } from '../src/room-hub.js';
+
+function createMockHub() {
+  const store = new Map();
+  const sockets = [];
+  const state = {
+    storage: {
+      async get(k) { return store.get(k); },
+      async put(k, v) { store.set(k, v); },
+      async delete(k) { store.delete(k); },
+    },
+    getWebSockets() { return sockets; },
+    acceptWebSocket(ws) { sockets.push(ws); },
+  };
+  return { hub: new RoomHub(state, {}), store, sockets };
+}
+
+test('detectLang phân biệt chính xác 5 ngôn ngữ VN, JP, EN, KR, CN', () => {
+  assert.equal(detectLang('Xin chào, hôm nay trời đẹp lắm', 'en'), 'vi');
+  assert.equal(detectLang('明日から東京へ出張に行きます', 'vi'), 'ja');
+  assert.equal(detectLang('안녕하세요 오늘 회의 일정입니다', 'vi'), 'ko');
+  assert.equal(detectLang('明天我们讨论项目进度', 'vi'), 'zh');
+  assert.equal(detectLang('Let us deploy the backend service today', 'ja'), 'en');
+  assert.equal(normalizeLang('Tiếng Hàn'), 'ko');
+  assert.equal(normalizeCode('k7q2mxj8'), 'K7Q2-MXJ8');
+});
+
+test('parseGlossary và resolveDurationMinutes hoạt động đúng quy tắc gói', () => {
+  const g = parseGlossary('出張 = đi công tác\n# comment\n進捗: tiến độ');
+  assert.deepEqual(g, [['出張', 'đi công tác'], ['進捗', 'tiến độ']]);
+
+  assert.equal(normalizePlan('PRO'), 'pro');
+  assert.equal(normalizePlan('invalid'), 'free');
+  assert.equal(resolveDurationMinutes('free', 60), 15);
+  assert.equal(resolveDurationMinutes('pro', 30), 30);
+  assert.equal(resolveDurationMinutes('business', 300), 240);
+});
+
+test('băm mật khẩu phòng SHA-256 và tài khoản PBKDF2 an toàn', async () => {
+  const r1 = await hashRoomPassword('matkhau123');
+  assert.notEqual(r1.hash, 'matkhau123');
+  const r2 = await hashRoomPassword('matkhau123', r1.salt);
+  assert.equal(safeEqual(r1.hash, r2.hash), true);
+  const r3 = await hashRoomPassword('sai', r1.salt);
+  assert.equal(safeEqual(r1.hash, r3.hash), false);
+
+  const u1 = await hashUserPassword('pass123456');
+  const u2 = await hashUserPassword('pass123456', u1.salt, u1.iterations);
+  assert.equal(safeEqual(u1.hash, u2.hash), true);
+
+  const fakeReq = { headers: new Headers({ cookie: 'a=1; jpvn_session=tok_abc123; b=2' }) };
+  assert.equal(readCookie(fakeReq, 'jpvn_session'), 'tok_abc123');
+});
+
+test('RoomHub yêu cầu token cho transcript, xác thực mật khẩu băm và chặn hết giờ', async () => {
+  const { hub, store } = createMockHub();
+
+  // Tạo phòng có mật khẩu
+  const initRes = await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'ABCD-1234', language: 'Tiếng Việt', hostName: 'Nam', password: 'secret', plan: 'free', durationLimitMinutes: 15 }),
+  }));
+  assert.equal(initRes.status, 200);
+  const info = await initRes.json();
+  assert.ok(info.hostToken);
+  assert.equal(store.get('roomInfo').password, undefined);
+  assert.ok(store.get('roomInfo').passwordHash);
+
+  // Truy cập transcript KHÔNG có token phải bị chặn 401
+  const noTok = await hub.fetch(new Request('https://room/transcript.txt'));
+  assert.equal(noTok.status, 401);
+
+  // Xác thực sai mật khẩu -> 401
+  const badPwd = await hub.fetch(new Request('https://room/verify', {
+    method: 'POST',
+    body: JSON.stringify({ password: 'wrong' }),
+  }));
+  assert.equal(badPwd.status, 401);
+
+  // Xác thực đúng mật khẩu -> cấp token và tải được transcript.txt
+  const okPwd = await hub.fetch(new Request('https://room/verify', {
+    method: 'POST',
+    body: JSON.stringify({ password: 'secret' }),
+  }));
+  assert.equal(okPwd.status, 200);
+  const { token } = await okPwd.json();
+  assert.ok(token);
+
+  const okTxt = await hub.fetch(new Request(`https://room/transcript.txt?token=${token}`));
+  assert.equal(okTxt.status, 200);
+
+  // Giả lập phòng đã hết giờ -> /guard trả 403 expired
+  const roomObj = store.get('roomInfo');
+  roomObj.createdAt = Date.now() - 20 * 60 * 1000;
+  const guardRes = await hub.fetch(new Request(`https://room/guard?token=${token}`));
+  assert.equal(guardRes.status, 403);
+  const guardBody = await guardRes.json();
+  assert.equal(guardBody.expired, true);
+});
+
+test('RoomHub áp dụng giới hạn chatbot theo ngày (daily-quota) và tài khoản đăng nhập', async () => {
+  const { hub } = createMockHub();
+
+  // Daily quota limit = 2
+  const q1 = await (await hub.fetch(new Request('https://room/daily-quota', { method: 'POST', body: JSON.stringify({ action: 'chat', limit: 2 }) }))).json();
+  const q2 = await (await hub.fetch(new Request('https://room/daily-quota', { method: 'POST', body: JSON.stringify({ action: 'chat', limit: 2 }) }))).json();
+  const q3 = await (await hub.fetch(new Request('https://room/daily-quota', { method: 'POST', body: JSON.stringify({ action: 'chat', limit: 2 }) }))).json();
+  assert.equal(q1.allowed, true);
+  assert.equal(q2.allowed, true);
+  assert.equal(q3.allowed, false);
+
+  // Đăng ký -> Nâng cấp gói -> Đăng nhập
+  const regRes = await hub.fetch(new Request('https://room/acct-register', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'nam@example.com', name: 'Nam', password: 'password123' }),
+  }));
+  assert.equal(regRes.status, 200);
+  const reg = await regRes.json();
+  assert.equal(reg.user.plan, 'free');
+
+  const upRes = await hub.fetch(new Request('https://room/acct-plan', {
+    method: 'POST',
+    body: JSON.stringify({ token: reg.token, plan: 'pro' }),
+  }));
+  assert.equal(upRes.status, 200);
+  assert.equal((await upRes.json()).user.plan, 'pro');
+
+  const badLogin = await hub.fetch(new Request('https://room/acct-login', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'nam@example.com', password: 'wrong' }),
+  }));
+  assert.equal(badLogin.status, 401);
+});

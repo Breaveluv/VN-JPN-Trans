@@ -40,32 +40,8 @@
     if (selfHostBadge) selfHostBadge.classList.remove('hidden');
   }
 
-  var headerPlanBtn = document.getElementById('headerPlanBtn');
-  var upgradeInRoomBtn = document.getElementById('upgradeInRoomBtn');
-  var meetingTimerBadge = document.getElementById('meetingTimerBadge');
-  var meetingTimerValue = document.getElementById('meetingTimerValue');
-  var timeLimitModal = document.getElementById('timeLimitModal');
-  var timeLimitDesc = document.getElementById('timeLimitDesc');
-  var timeLimitUpgradeBtn = document.getElementById('timeLimitUpgradeBtn');
   var timeLimitExportBtn = document.getElementById('timeLimitExportBtn');
-  var timeLimitLeaveBtn = document.getElementById('timeLimitLeaveBtn');
-  var planModal = document.getElementById('planModal');
-  var closePlanModalBtn = document.getElementById('closePlanModalBtn');
-  var planModalNote = document.getElementById('planModalNote');
-
-  var PLANS = {
-    free: { name: 'Free', maxMinutes: 15, badge: '✨ Gói Free · 15p', cls: '' },
-    pro: { name: 'Pro', maxMinutes: 60, badge: '⚡ Gói Pro · 60p', cls: 'pro' },
-    business: { name: 'Business', maxMinutes: 240, badge: '💎 Business · 4 giờ', cls: 'business' }
-  };
-  var roomPlan = (localStorage.getItem('jpvn.userPlan') || 'free').toLowerCase();
-  if (!PLANS[roomPlan]) roomPlan = 'free';
   var roomToken = sessionStorage.getItem('jpvn.token.' + roomCode) || '';
-  var roomCreatedAt = Date.now();
-  var roomDurationMinutes = PLANS[roomPlan].maxMinutes;
-  var meetingTimerId = null;
-  var meetingExpired = false;
-  var twoMinWarnShown = false;
 
   function roomHeaders(extra) {
     var h = extra ? Object.assign({}, extra) : {};
@@ -82,126 +58,14 @@
   }
   updateExportLinks();
 
-  function renderPlanBadges() {
-    var info = PLANS[roomPlan] || PLANS.free;
-    if (headerPlanBtn) {
-      headerPlanBtn.textContent = info.badge;
-      headerPlanBtn.className = 'plan-pill' + (info.cls ? (' ' + info.cls) : '');
-    }
-    document.querySelectorAll('#planModal .plan-card').forEach(function (card) {
-      var p = card.getAttribute('data-plan');
-      var isCur = p === roomPlan;
-      card.classList.toggle('active', isCur);
-      var btn = card.querySelector('.choose-plan-btn');
-      if (btn) {
-        btn.disabled = isCur;
-        btn.textContent = isCur ? '✓ Đang áp dụng' : ('Nâng cấp ' + PLANS[p].name);
-      }
-    });
-  }
-
-  function formatCountdown(sec) {
-    var s = Math.max(0, Math.floor(sec));
-    var h = Math.floor(s / 3600);
-    var m = Math.floor((s % 3600) / 60);
-    var r = s % 60;
-    var mm = (m < 10 ? '0' : '') + m;
-    var ss = (r < 10 ? '0' : '') + r;
-    return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
-  }
-
-  function tickMeetingTimer() {
-    var endAt = roomCreatedAt + roomDurationMinutes * 60 * 1000;
-    var remSec = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-    if (meetingTimerValue) meetingTimerValue.textContent = formatCountdown(remSec);
-    if (meetingTimerBadge) {
-      meetingTimerBadge.classList.toggle('warn', remSec > 0 && remSec <= 120);
-      meetingTimerBadge.classList.toggle('expired', remSec === 0);
-    }
-    if (remSec > 0 && remSec <= 120 && !twoMinWarnShown) {
-      twoMinWarnShown = true;
-      showAlert('⏰ Phiên họp còn dưới 2 phút (giới hạn ' + roomDurationMinutes + ' phút). Bấm "✨ Nâng cấp" để gia hạn ngay!');
-    }
-    if (remSec === 0 && !meetingExpired) {
-      meetingExpired = true;
-      stopMic();
-      if (timeLimitDesc) {
-        timeLimitDesc.textContent = 'Phòng ' + roomCode + ' đã hết giới hạn ' + roomDurationMinutes + ' phút của gói ' + (PLANS[roomPlan] ? PLANS[roomPlan].name : 'Free') + '. Nâng cấp gói để gia hạn thêm thời gian ngay lập tức!';
-      }
-      if (timeLimitModal) timeLimitModal.classList.remove('hidden');
-    } else if (remSec > 0 && meetingExpired) {
-      meetingExpired = false;
-      if (timeLimitModal) timeLimitModal.classList.add('hidden');
-    }
-  }
-
-  function startMeetingTimer() {
-    renderPlanBadges();
-    tickMeetingTimer();
-    if (meetingTimerId) clearInterval(meetingTimerId);
-    meetingTimerId = setInterval(tickMeetingTimer, 1000);
-  }
-
-  function openPlanModal() {
-    renderPlanBadges();
-    if (planModal) planModal.classList.remove('hidden');
-  }
-  if (headerPlanBtn) headerPlanBtn.addEventListener('click', openPlanModal);
-  if (upgradeInRoomBtn) upgradeInRoomBtn.addEventListener('click', openPlanModal);
-  if (timeLimitUpgradeBtn) timeLimitUpgradeBtn.addEventListener('click', function () {
-    if (timeLimitModal) timeLimitModal.classList.add('hidden');
-    openPlanModal();
+  var planCtrl = window.createRoomPlanController({
+    roomCode: roomCode,
+    roomHeaders: roomHeaders,
+    showAlert: function (m) { showAlert(m); },
+    clearAlert: function () { clearAlert(); },
+    onExpire: function () { stopMic(); },
+    onLeave: function () { if (leaveRoomBtn) leaveRoomBtn.click(); }
   });
-  if (timeLimitLeaveBtn) timeLimitLeaveBtn.addEventListener('click', function () {
-    if (leaveRoomBtn) leaveRoomBtn.click();
-  });
-  if (closePlanModalBtn) closePlanModalBtn.addEventListener('click', function () {
-    if (planModal) planModal.classList.add('hidden');
-    if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
-  });
-  if (planModal) {
-    planModal.addEventListener('click', function (e) {
-      if (e.target === planModal) {
-        planModal.classList.add('hidden');
-        if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
-      }
-    });
-  }
-  document.querySelectorAll('#planModal .choose-plan-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var chosen = btn.getAttribute('data-plan') || 'pro';
-      var info = PLANS[chosen] || PLANS.pro;
-      localStorage.setItem('jpvn.userPlan', chosen);
-      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
-        method: 'POST',
-        headers: roomHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
-      })
-        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
-        .then(function (res) {
-          var d = res.data || {};
-          if (!res.ok || !d.ok) {
-            if (planModalNote) {
-              planModalNote.textContent = d.error || 'Vui lòng đăng nhập tài khoản ở trang chủ để nâng cấp gói.';
-            }
-            return;
-          }
-          roomPlan = d.plan || chosen;
-          roomDurationMinutes = d.durationLimitMinutes || info.maxMinutes;
-          meetingExpired = false;
-          twoMinWarnShown = false;
-          renderPlanBadges();
-          tickMeetingTimer();
-          clearAlert();
-          if (planModalNote) {
-            planModalNote.textContent = '✓ Đã nâng cấp phòng lên gói ' + PLANS[roomPlan].name + ' (' + roomDurationMinutes + ' phút)!';
-          }
-          setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 650);
-        })
-        .catch(function () { showAlert('Không thể cập nhật gói lúc này.'); });
-    });
-  });
-  startMeetingTimer();
 
   function applySelfName() {
     var shown = displayName || 'Bạn';
@@ -425,18 +289,6 @@
   var ws = null;
   var wsReconnectTimer = null;
   var wsPingTimer = null;
-  var rtcPc = null;
-  var remoteStream = null;
-  var rtcIceQueue = [];
-  var isMakingOffer = false;
-
-  var RTC_CONFIG = {
-    iceServers: [
-      { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' }
-    ]
-  };
 
   function sendSignal(msg) {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -445,160 +297,18 @@
     }
   }
 
-  function clearRemoteVideo() {
-    remoteStream = null;
-    if (remoteVideo) {
-      remoteVideo.srcObject = null;
-      remoteVideo.classList.add('hidden');
-    }
-    if (partnerPlaceholder) partnerPlaceholder.classList.remove('hidden');
-  }
-
-  function closeRtc() {
-    if (rtcPc) {
-      try { rtcPc.close(); } catch (e) {}
-      rtcPc = null;
-    }
-    rtcIceQueue = [];
-    clearRemoteVideo();
-  }
-
-  function ensurePeerConnection() {
-    if (rtcPc) return rtcPc;
-    rtcPc = new RTCPeerConnection(RTC_CONFIG);
-
-    rtcPc.onicecandidate = function (ev) {
-      if (ev.candidate) {
-        sendSignal({ type: 'rtc-ice', candidate: ev.candidate });
-      }
-    };
-
-    rtcPc.ontrack = function (ev) {
-      if (!remoteStream) {
-        remoteStream = new MediaStream();
-      }
-      // Gộp cả video và audio vào cùng 1 MediaStream để track audio không ghi đè mất hình
-      if (!remoteStream.getTracks().some(function (t) { return t.id === ev.track.id; })) {
-        remoteStream.addTrack(ev.track);
-      }
-      if (remoteVideo) {
-        if (remoteVideo.srcObject !== remoteStream) {
-          remoteVideo.srcObject = remoteStream;
-        }
-        if (ev.track.kind === 'video') {
-          remoteVideo.classList.remove('hidden');
-          if (partnerPlaceholder) partnerPlaceholder.classList.add('hidden');
-          ev.track.onended = function () {
-            if (remoteStream && remoteStream.getVideoTracks().every(function (t) { return t.readyState === 'ended'; })) {
-              remoteVideo.classList.add('hidden');
-              if (partnerPlaceholder) partnerPlaceholder.classList.remove('hidden');
-            }
-          };
-        }
-        var playPromise = remoteVideo.play();
-        if (playPromise && playPromise.catch) {
-          playPromise.catch(function () {
-            // Nếu trình duyệt chặn autoplay có tiếng, bật muted tạm để hiện hình ngay
-            remoteVideo.muted = true;
-            remoteVideo.play().catch(function () {});
-          });
-        }
-      }
-    };
-
-    rtcPc.onconnectionstatechange = function () {
-      if (!rtcPc) return;
-      if (rtcPc.connectionState === 'disconnected' || rtcPc.connectionState === 'failed' || rtcPc.connectionState === 'closed') {
-        clearRemoteVideo();
-      }
-    };
-
-    syncLocalTracksToPeer();
-    return rtcPc;
-  }
-
-  function syncLocalTracksToPeer() {
-    if (!rtcPc) return;
-    var desiredTracks = [];
-    if (videoStream) videoStream.getVideoTracks().forEach(function (t) { desiredTracks.push({ track: t, stream: videoStream }); });
-    if (audioStream) audioStream.getAudioTracks().forEach(function (t) { desiredTracks.push({ track: t, stream: audioStream }); });
-
-    var senders = rtcPc.getSenders();
-    desiredTracks.forEach(function (item) {
-      var existing = senders.find(function (s) { return s.track && s.track.kind === item.track.kind; });
-      if (existing) {
-        if (existing.track !== item.track) existing.replaceTrack(item.track).catch(function () {});
-      } else {
-        rtcPc.addTrack(item.track, item.stream);
-      }
-    });
-  }
-
-  function startOfferNegotiation() {
-    if (isMakingOffer) return;
-    var pc = ensurePeerConnection();
-    syncLocalTracksToPeer();
-    if (pc.signalingState !== 'stable') return;
-    isMakingOffer = true;
-    pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
-      .then(function (offer) { return pc.setLocalDescription(offer); })
-      .then(function () {
-        sendSignal({ type: 'rtc-offer', sdp: pc.localDescription });
-      })
-      .catch(function () {})
-      .finally(function () { isMakingOffer = false; });
-  }
-
-  function handleRtcSignal(msg) {
-    if (!msg || msg.senderId === clientId) return;
-    if (msg.type === 'rtc-ready') {
-      if (videoStream || audioStream) {
-        startOfferNegotiation();
-      }
-      return;
-    }
-    if (msg.type === 'rtc-offer' && msg.sdp) {
-      var pc = ensurePeerConnection();
-      var polite = clientId < (msg.senderId || '');
-      var collision = isMakingOffer || pc.signalingState !== 'stable';
-      if (collision && !polite) return;
-
-      var prepare = collision ? pc.setLocalDescription({ type: 'rollback' }) : Promise.resolve();
-      prepare
-        .then(function () { return pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); })
-        .then(function () {
-          syncLocalTracksToPeer();
-          return pc.createAnswer();
-        })
-        .then(function (answer) { return pc.setLocalDescription(answer); })
-        .then(function () {
-          sendSignal({ type: 'rtc-answer', sdp: pc.localDescription });
-          while (rtcIceQueue.length) {
-            pc.addIceCandidate(new RTCIceCandidate(rtcIceQueue.shift())).catch(function () {});
-          }
-        })
-        .catch(function () {});
-      return;
-    }
-    if (msg.type === 'rtc-answer' && msg.sdp && rtcPc) {
-      if (rtcPc.signalingState !== 'have-local-offer') return;
-      rtcPc.setRemoteDescription(new RTCSessionDescription(msg.sdp))
-        .then(function () {
-          while (rtcIceQueue.length) {
-            rtcPc.addIceCandidate(new RTCIceCandidate(rtcIceQueue.shift())).catch(function () {});
-          }
-        })
-        .catch(function () {});
-      return;
-    }
-    if (msg.type === 'rtc-ice' && msg.candidate) {
-      if (rtcPc && rtcPc.remoteDescription) {
-        rtcPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function () {});
-      } else {
-        rtcIceQueue.push(msg.candidate);
-      }
-    }
-  }
+  var rtcCtrl = window.createRoomRtcController({
+    roomCode: roomCode,
+    clientId: clientId,
+    sendSignal: sendSignal,
+    getLocalStreams: function () { return { videoStream: videoStream, audioStream: audioStream }; },
+    stopCam: function () { stopCam(); },
+    showAlert: function (m) { showAlert(m); },
+    clearAlert: function () { clearAlert(); }
+  });
+  function closeRtc() { rtcCtrl.closeRtc(); }
+  function startOfferNegotiation() { rtcCtrl.startOfferNegotiation(); }
+  function handleRtcSignal(msg) { rtcCtrl.handleSignal(msg); }
 
   function genId() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
@@ -709,13 +419,10 @@
     .then(function (data) {
       if (!data) return;
       cloudAsrEnabled = !!data.cloudAsrEnabled;
-      if (data.createdAt) roomCreatedAt = data.createdAt;
-      if (data.plan && PLANS[data.plan]) roomPlan = data.plan;
-      if (data.durationLimitMinutes) roomDurationMinutes = Number(data.durationLimitMinutes);
       if (!isHost && data.hostName && !partnerDisplayName) {
         applyPartnerName(data.hostName, true);
       }
-      startMeetingTimer();
+      planCtrl.syncFromServer(data);
       if (!data.exists) {
         showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
       } else if (data.isFull && !roomToken) {
@@ -861,14 +568,8 @@
           return;
         }
         if (payload.type === 'plan-upgraded') {
-          if (payload.plan && PLANS[payload.plan]) roomPlan = payload.plan;
-          if (payload.durationLimitMinutes) roomDurationMinutes = Number(payload.durationLimitMinutes);
-          meetingExpired = false;
-          twoMinWarnShown = false;
-          renderPlanBadges();
-          tickMeetingTimer();
+          planCtrl.syncFromServer(payload);
           clearAlert();
-          if (timeLimitModal) timeLimitModal.classList.add('hidden');
           return;
         }
         if (payload.type === 'presence') {
@@ -1023,10 +724,8 @@
         return r.json().catch(function () { return null; }).then(function (data) {
           if (!r.ok && data && data.error) {
             showAlert(data.error);
-            if (r.status === 403 && data.expired && timeLimitModal) {
-              meetingExpired = true;
-              stopMic();
-              timeLimitModal.classList.remove('hidden');
+            if (r.status === 403 && data.expired) {
+              planCtrl.markExpired();
             }
             return null;
           }
@@ -1286,60 +985,8 @@
       .catch(function () { showAlert('Không thể mở camera.'); });
   });
 
-  function loadDailyScript() {
-    if (window.DailyIframe) return Promise.resolve();
-    return new Promise(function (resolve, reject) {
-      var s = document.createElement('script');
-      s.src = 'https://unpkg.com/@daily-co/daily-js';
-      s.onload = resolve;
-      s.onerror = function () { reject(new Error('Không tải được Daily SDK.')); };
-      document.head.appendChild(s);
-    });
-  }
-
-  function stopDaily() {
-    if (dailyFrame) { try { dailyFrame.leave(); dailyFrame.destroy(); } catch (e) {} dailyFrame = null; }
-    dailyStage.innerHTML = '';
-    dailyStage.classList.add('hidden');
-    localStage.classList.remove('hidden');
-    dailyToggleBtn.classList.remove('live-on');
-    dailyBtnText.textContent = 'Gọi video Daily';
-  }
-
-  dailyToggleBtn.addEventListener('click', function () {
-    clearAlert();
-    if (dailyFrame) { stopDaily(); return; }
-    dailyBtnText.textContent = 'Đang kết nối…';
-    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily')
-      .then(function (r) { return r.json(); })
-      .then(function (session) {
-        if (!session || !session.enabled || !session.roomUrl) {
-          dailyBtnText.textContent = 'Gọi video Daily';
-          showAlert((session && session.message) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
-          return;
-        }
-        return loadDailyScript().then(function () {
-          stopCam();
-          localStage.classList.add('hidden');
-          dailyStage.classList.remove('hidden');
-          dailyFrame = window.DailyIframe.createFrame(dailyStage, {
-            iframeStyle: { width: '100%', height: '100%', border: '0' },
-            showLeaveButton: true
-          });
-          dailyFrame.on('left-meeting', stopDaily);
-          dailyFrame.join({ url: session.roomUrl, token: session.token || undefined });
-          dailyToggleBtn.classList.add('live-on');
-          dailyBtnText.textContent = 'Rời video Daily';
-        });
-      })
-      .catch(function () {
-        dailyBtnText.textContent = 'Gọi video Daily';
-        showAlert('Không thể kết nối Daily.');
-      });
-  });
-
   window.addEventListener('beforeunload', function () {
-    stopMic(); stopCam(); stopDaily(); closeRtc();
+    stopMic(); stopCam(); rtcCtrl.stopDaily(); closeRtc(); planCtrl.stop();
     if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     if (ws) try { ws.close(); } catch (e) {}

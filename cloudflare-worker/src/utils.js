@@ -8,8 +8,15 @@ export const MAX_CHAT_DAILY_GUEST = 40;
 export const MAX_CHAT_DAILY_USER = 100;
 export const MAX_PARTICIPANTS = 2;
 
-// Gói người dùng -> số phút tối đa mỗi phòng
+// Gói người dùng -> số phút tối đa và số người tối đa mỗi phòng
 export const PLAN_LIMITS = { free: 15, pro: 60, business: 240 };
+export const PLAN_PARTICIPANTS = { free: 2, pro: 4, business: 6 };
+export const PLAN_PRICES_VND = { free: 0, pro: 199000, business: 499000 };
+
+export function maxParticipantsForPlan(plan) {
+  const k = String(plan || 'free').trim().toLowerCase();
+  return PLAN_PARTICIPANTS[k] || 2;
+}
 
 // Giới hạn tần suất theo IP (số lượt / 60 giây)
 export const RATE_LIMITS = {

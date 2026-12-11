@@ -154,6 +154,30 @@ export async function handleAccountStore(hub, request, path) {
     return jsonResponse({ ok: true, glossaries: list });
   }
 
+  if (path === '/acct-oauth-upsert') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const name = String(body.name || '').trim().slice(0, 40) || email.split('@')[0];
+    if (!EMAIL_RE.test(email)) return jsonResponse({ error: 'Email Google không hợp lệ.' }, 400);
+    let user = await storage.get(`user:${email}`);
+    if (!user) {
+      user = { email, name, plan: 'free', provider: 'google', createdAt: Date.now() };
+      await storage.put(`user:${email}`, user);
+    }
+    const token = await createSession(storage, email);
+    return jsonResponse({ user: publicUser(user), token });
+  }
+
+  if (path === '/acct-stats') {
+    const map = await storage.list({ prefix: 'user:' });
+    let freeCount = 0;
+    let paidCount = 0;
+    for (const u of map.values()) {
+      if (u && (u.plan === 'pro' || u.plan === 'business')) paidCount++;
+      else freeCount++;
+    }
+    return jsonResponse({ totalUsers: map.size, freeUsers: freeCount, paidUsers: paidCount });
+  }
+
   return jsonResponse({ error: 'Not found' }, 404);
 }
 
@@ -203,12 +227,85 @@ export async function handleAuthRoutes(request, env, path) {
     return jsonResponse({ ok: true }, 200, { 'set-cookie': sessionCookie('', request, 0) });
   }
 
+  if (action === 'google' && request.method === 'GET') {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      return jsonResponse({
+        error: 'Chưa cấu hình GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET trong Cloudflare Secrets. Hãy dùng đăng nhập Email bên cạnh.',
+      }, 501);
+    }
+    const redirectUri = `${new URL(request.url).origin}/api/auth/google/callback`;
+    const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth'
+      + `?client_id=${encodeURIComponent(env.GOOGLE_CLIENT_ID)}`
+      + `&redirect_uri=${encodeURIComponent(redirectUri)}`
+      + '&response_type=code&scope=openid%20email%20profile&prompt=select_account';
+    return Response.redirect(authUrl, 302);
+  }
+
+  if (action === 'google/callback' && request.method === 'GET') {
+    const url = new URL(request.url);
+    const code = url.searchParams.get('code');
+    if (!code || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      return Response.redirect(`${url.origin}/?authError=google_failed`, 302);
+    }
+    try {
+      const redirectUri = `${url.origin}/api/auth/google/callback`;
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.GOOGLE_CLIENT_ID,
+          client_secret: env.GOOGLE_CLIENT_SECRET,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokData = await tokenRes.json();
+      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { authorization: `Bearer ${tokData.access_token}` },
+      });
+      const gUser = await userRes.json();
+      const { status, data } = await callStore(env, 'oauth-upsert', { email: gUser.email, name: gUser.name });
+      if (status !== 200) return Response.redirect(`${url.origin}/?authError=google_upsert`, 302);
+      return new Response(null, {
+        status: 302,
+        headers: { location: `${url.origin}/`, 'set-cookie': sessionCookie(data.token, request) },
+      });
+    } catch (_) {
+      return Response.redirect(`${url.origin}/?authError=google_error`, 302);
+    }
+  }
+
   if (action === 'plan' && request.method === 'POST') {
     // Chế độ demo: kích hoạt gói ngay, chưa tích hợp cổng thanh toán thật
     const body = await request.json().catch(() => ({}));
     const { status, data } = await callStore(env, 'plan', { token, plan: body.plan });
     if (status !== 200) return jsonResponse({ error: data.error || 'Không thể nâng cấp gói.' }, status);
     return jsonResponse({ user: data.user });
+  }
+
+  if (path === '/acct-oauth-upsert') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const name = String(body.name || '').trim().slice(0, 40) || email.split('@')[0];
+    if (!EMAIL_RE.test(email)) return jsonResponse({ error: 'Email Google không hợp lệ.' }, 400);
+    let user = await storage.get(`user:${email}`);
+    if (!user) {
+      user = { email, name, plan: 'free', provider: 'google', createdAt: Date.now() };
+      await storage.put(`user:${email}`, user);
+    }
+    const token = await createSession(storage, email);
+    return jsonResponse({ user: publicUser(user), token });
+  }
+
+  if (path === '/acct-stats') {
+    const map = await storage.list({ prefix: 'user:' });
+    let freeCount = 0;
+    let paidCount = 0;
+    for (const u of map.values()) {
+      if (u && (u.plan === 'pro' || u.plan === 'business')) paidCount++;
+      else freeCount++;
+    }
+    return jsonResponse({ totalUsers: map.size, freeUsers: freeCount, paidUsers: paidCount });
   }
 
   return jsonResponse({ error: 'Not found' }, 404);

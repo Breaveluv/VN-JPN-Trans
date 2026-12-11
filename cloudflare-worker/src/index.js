@@ -11,6 +11,7 @@ import {
 } from './ai.js';
 import { createDailySession } from './daily.js';
 import { handleAuthRoutes, getSessionUser } from './accounts.js';
+import { handleBillingRoutes } from './billing.js';
 import { RoomHub } from './room-hub.js';
 
 export { RoomHub };
@@ -92,6 +93,33 @@ export default {
         const body = await request.json().catch(() => ({}));
         return users.fetch('https://room/acct-glossary-delete', { method: 'POST', body: JSON.stringify({ id: body.id || url.searchParams.get('id'), token }) });
       }
+    }
+
+    if (path.startsWith('/api/billing/')) {
+      const billRes = await handleBillingRoutes(request, env, path, getSessionUser);
+      if (billRes) return billRes;
+    }
+
+    // 0b. Admin Realtime Overview (/api/admin/overview)
+    if (path === '/api/admin/overview' && request.method === 'GET') {
+      const expectedKey = env.ADMIN_KEY || 'jpvn-admin';
+      const providedKey = request.headers.get('x-admin-key') || url.searchParams.get('key') || '';
+      if (providedKey !== expectedKey) {
+        return jsonResponse({ error: 'Sai mã quản trị ADMIN_KEY.' }, 401);
+      }
+      const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
+      const lobbyData = await (await lobby.fetch('https://room/lobby-list')).json().catch(() => ({ rooms: [] }));
+      const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
+      const userStats = await (await users.fetch('https://room/acct-stats', { method: 'POST', body: '{}' })).json().catch(() => ({ totalUsers: 0, freeUsers: 0, paidUsers: 0 }));
+      const rooms = Array.isArray(lobbyData.rooms) ? lobbyData.rooms : [];
+      const totalOnline = rooms.reduce((acc, r) => acc + (Number(r.participants) || 0), 0);
+      return jsonResponse({
+        timestamp: Date.now(),
+        activeRooms: rooms.length,
+        totalOnline,
+        userStats,
+        rooms,
+      });
     }
 
     if (path.startsWith('/api/auth/')) {
@@ -323,6 +351,9 @@ export default {
         }
         return upRes;
       }
+      if (action === 'moderate' && request.method === 'POST') {
+        return stub.fetch(`https://room/moderate${tokenQs}`, { method: 'POST', body: await request.text() });
+      }
       if (action === 'metrics' && request.method === 'GET') return stub.fetch('https://room/metrics');
       if (action === 'transcript' && request.method === 'GET') return stub.fetch(`https://room/transcript${tokenQs}`);
       if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch(`https://room/transcript.txt${tokenQs}`);
@@ -431,7 +462,10 @@ export default {
         const src = detectLang(text, req.langHint);
         const requestedDst = req.targetLang ? normalizeLang(req.targetLang) : '';
         const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src);
-        const tr = await translateText(text, src, dst, env);
+        const glossary = parseGlossary(String(req.glossary || ''));
+        const tr = glossary.length
+          ? await translateSegmentWithGlossary(text, src, dst, glossary, env).then((r) => ({ translatedText: r.text, provider: r.provider }))
+          : await translateText(text, src, dst, env);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),
           senderId: req.senderId || '',

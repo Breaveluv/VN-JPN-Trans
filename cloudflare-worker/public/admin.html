@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1116">
+  <title>Admin Realtime · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/"><span class="mark-jp">日</span><span class="mark-vn">VN</span></a>
+  <div class="masthead-right">
+    <span class="live is-live"><i></i><span id="adminStatus">Realtime · 5s</span></span>
+    <a class="btn btn-quiet" href="/">Về trang chủ</a>
+  </div>
+</header>
+
+<main class="hero">
+  <p class="eyebrow">Bảng điều khiển quản trị · Realtime Monitor</p>
+  <h1 class="display small">Giám sát hệ thống trực tiếp.</h1>
+
+  <form class="panel" id="adminLoginForm" style="max-width:460px">
+    <h2 class="panel-title">Xác thực quản trị viên</h2>
+    <label class="field">
+      <span>Mã quản trị (ADMIN_KEY — mặc định demo: <code>jpvn-admin</code>)</span>
+      <input class="control" id="adminKeyInput" type="password" placeholder="Nhập ADMIN_KEY" required>
+    </label>
+    <div class="alert hidden" id="adminError" role="alert" style="margin:0"></div>
+    <button type="submit" class="btn btn-solid">Mở bảng giám sát</button>
+  </form>
+
+  <div id="adminBoard" class="hidden" style="display:flex;flex-direction:column;gap:18px">
+    <div class="summary-grid">
+      <div class="summary-card">
+        <span class="summary-label">Phòng đang mở</span>
+        <strong id="statRooms">0</strong>
+      </div>
+      <div class="summary-card">
+        <span class="summary-label">Người đang online</span>
+        <strong id="statOnline" style="color:var(--ok)">0</strong>
+      </div>
+      <div class="summary-card">
+        <span class="summary-label">Tài khoản (Trả phí / Tổng)</span>
+        <strong id="statUsers">0 / 0</strong>
+      </div>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Danh sách phòng hoạt động theo thời gian thực</h2>
+        <span class="hint" id="statUpdated" style="flex:0;white-space:nowrap">—</span>
+      </div>
+      <div class="rooms-list" id="adminRoomsList">
+        <div class="cap-empty" style="grid-column:1/-1">Chưa có phòng nào đang hoạt động.</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+  (function () {
+    var form = document.getElementById('adminLoginForm');
+    var keyInput = document.getElementById('adminKeyInput');
+    var errEl = document.getElementById('adminError');
+    var board = document.getElementById('adminBoard');
+    var statRooms = document.getElementById('statRooms');
+    var statOnline = document.getElementById('statOnline');
+    var statUsers = document.getElementById('statUsers');
+    var statUpdated = document.getElementById('statUpdated');
+    var roomsList = document.getElementById('adminRoomsList');
+
+    var adminKey = sessionStorage.getItem('jpvn.adminKey') || '';
+    var timer = null;
+
+    function fetchOverview() {
+      if (!adminKey) return;
+      fetch('/api/admin/overview', { headers: { 'x-admin-key': adminKey } })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok) {
+            errEl.textContent = (res.data && res.data.error) || 'Sai ADMIN_KEY.';
+            errEl.classList.remove('hidden');
+            sessionStorage.removeItem('jpvn.adminKey');
+            adminKey = '';
+            if (timer) clearInterval(timer);
+            return;
+          }
+          form.classList.add('hidden');
+          board.classList.remove('hidden');
+          var d = res.data;
+          statRooms.textContent = String(d.activeRooms || 0);
+          statOnline.textContent = String(d.totalOnline || 0);
+          var us = d.userStats || {};
+          statUsers.textContent = (us.paidUsers || 0) + ' / ' + (us.totalUsers || 0);
+          statUpdated.textContent = 'Cập nhật: ' + new Date(d.timestamp || Date.now()).toLocaleTimeString('vi-VN');
+
+          var rooms = Array.isArray(d.rooms) ? d.rooms : [];
+          if (!rooms.length) {
+            roomsList.innerHTML = '<div class="cap-empty" style="grid-column:1/-1;padding:16px">Chưa có phòng nào đang hoạt động.</div>';
+            return;
+          }
+          roomsList.innerHTML = '';
+          rooms.forEach(function (rm) {
+            var card = document.createElement('div');
+            card.className = 'room-card';
+            card.innerHTML =
+              '<div class="room-card-top"><span class="room-card-code"></span><span class="room-card-badge"></span></div>' +
+              '<div class="room-card-meta"><span></span><span></span></div>' +
+              '<div class="room-card-meta"><span></span><span></span></div>';
+            card.querySelector('.room-card-code').textContent = rm.code;
+            card.querySelector('.room-card-badge').textContent = (rm.plan || 'free').toUpperCase() + ' · ' + (rm.durationLimitMinutes || 15) + 'p';
+            var spans = card.querySelectorAll('.room-card-meta span');
+            spans[0].textContent = '👑 ' + (rm.hostName || 'Chủ phòng');
+            spans[1].textContent = rm.language || 'Tiếng Việt';
+            spans[2].textContent = 'Online: ' + (rm.participants || 0) + '/' + (rm.maxParticipants || 2);
+            spans[3].textContent = rm.hasPassword ? '🔒 Có mật khẩu' : '🌐 Công khai';
+            roomsList.appendChild(card);
+          });
+        });
+    }
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      errEl.classList.add('hidden');
+      adminKey = keyInput.value.trim();
+      sessionStorage.setItem('jpvn.adminKey', adminKey);
+      fetchOverview();
+      if (timer) clearInterval(timer);
+      timer = setInterval(fetchOverview, 5000);
+    });
+
+    if (adminKey) {
+      fetchOverview();
+      timer = setInterval(fetchOverview, 5000);
+    }
+  })();
+</script>
+</body>
+</html>

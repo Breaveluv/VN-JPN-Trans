@@ -38,7 +38,7 @@ export async function handleLobby(hub, request, path) {
       plan: item.plan || 'free',
       durationLimitMinutes: item.durationLimitMinutes || 15,
       participants: 0,
-      maxParticipants: MAX_PARTICIPANTS,
+      maxParticipants: item.maxParticipants || MAX_PARTICIPANTS,
       createdAt: item.createdAt || Date.now(),
     };
     await storage.put('lobbyRooms', map);

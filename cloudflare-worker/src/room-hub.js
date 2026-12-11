@@ -5,12 +5,13 @@
 //   __USERS__    : tài khoản & phiên đăng nhập
 import {
   MAX_CHAT_TURNS, MAX_PARTICIPANTS, PROVISIONAL_TARGET_MS, FINAL_TARGET_MS, BLOCKED_CONTENT,
-  normalizeCode, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes,
+  normalizeCode, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes, maxParticipantsForPlan,
   hashRoomPassword, safeEqual, randomToken,
 } from './utils.js';
 import { askBilingualBot, generateMeetingSummary } from './ai.js';
 import { handleLobby } from './lobby.js';
 import { handleAccountStore } from './accounts.js';
+import { handleBillingStore } from './billing.js';
 
 const JOIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -69,8 +70,10 @@ export class RoomHub {
     } catch (_) {}
   }
 
-  broadcastPresence() {
-    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length, maxParticipants: MAX_PARTICIPANTS });
+  async broadcastPresence() {
+    const info = await this.getRoomInfo();
+    const maxP = info ? maxParticipantsForPlan(info.plan) : MAX_PARTICIPANTS;
+    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length, maxParticipants: maxP });
     this.syncLobbyCount();
   }
 
@@ -176,6 +179,7 @@ export class RoomHub {
     }
     if (path.startsWith('/lobby-')) return handleLobby(this, request, path);
     if (path.startsWith('/acct-')) return handleAccountStore(this, request, path);
+    if (path.startsWith('/bill-')) return handleBillingStore(this, request, path);
 
     // ---- WebSocket vào phòng (luôn yêu cầu token hợp lệ cho mọi phòng) ----
     if (request.headers.get('Upgrade') === 'websocket') {
@@ -183,8 +187,9 @@ export class RoomHub {
       if (!info || !info.active) {
         return jsonResponse({ error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
       }
-      if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
-        return jsonResponse({ error: `Phòng đã đầy (tối đa ${MAX_PARTICIPANTS} người).` }, 403);
+      const maxP = maxParticipantsForPlan(info.plan);
+      if (this.state.getWebSockets().length >= maxP) {
+        return jsonResponse({ error: `Phòng đã đầy (tối đa ${maxP} người theo gói ${info.plan || 'free'}).` }, 403);
       }
       if (!(await this.isValidJoinToken(info, url.searchParams.get('token')))) {
         return jsonResponse({ error: 'Cần xác thực người tham gia phòng (token hợp lệ) trước khi kết nối WebSocket.' }, 401);
@@ -218,8 +223,10 @@ export class RoomHub {
         passwordHash,
         passwordSalt,
         hostToken,
+        locked: false,
         plan,
         durationLimitMinutes,
+        maxParticipants: maxParticipantsForPlan(plan),
         createdAt: Date.now(),
         active: true,
       };
@@ -229,11 +236,39 @@ export class RoomHub {
         language: roomInfo.language,
         hostName: roomInfo.hostName,
         hasPassword: roomInfo.hasPassword,
+        locked: false,
         plan: roomInfo.plan,
         durationLimitMinutes: roomInfo.durationLimitMinutes,
+        maxParticipants: roomInfo.maxParticipants,
         createdAt: roomInfo.createdAt,
         hostToken,
       });
+    }
+
+    if (path === '/moderate' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (!info || !info.active) return jsonResponse({ error: 'Phòng không tồn tại.' }, 404);
+      const token = url.searchParams.get('token') || '';
+      if (!info.hostToken || !safeEqual(token, info.hostToken)) {
+        return jsonResponse({ error: 'Chỉ chủ phòng mới có quyền điều phối phòng họp.' }, 403);
+      }
+      const body = await request.json().catch(() => ({}));
+      const action = String(body.action || '').trim();
+      if (action === 'lock' || action === 'unlock') {
+        const locked = action === 'lock';
+        await this.state.storage.put('roomInfo', { ...info, locked });
+        this.broadcast({ type: 'room-lock', locked });
+        return jsonResponse({ ok: true, locked });
+      }
+      if (action === 'mute-all') {
+        this.broadcast({ type: 'host-mute', by: info.hostName });
+        return jsonResponse({ ok: true, action: 'mute-all' });
+      }
+      if (action === 'kick') {
+        this.broadcast({ type: 'host-kick', by: info.hostName });
+        return jsonResponse({ ok: true, action: 'kick' });
+      }
+      return jsonResponse({ error: 'Hành động điều phối không hợp lệ.' }, 400);
     }
 
     if (path === '/upgrade' && request.method === 'POST') {
@@ -245,10 +280,11 @@ export class RoomHub {
       if (durationLimitMinutes < (Number(info.durationLimitMinutes) || 15)) {
         return jsonResponse({ ok: false, error: 'Gói mới phải có thời lượng lớn hơn gói hiện tại của phòng.' }, 400);
       }
-      const updated = { ...info, plan, durationLimitMinutes };
+      const maxParticipants = maxParticipantsForPlan(plan);
+      const updated = { ...info, plan, durationLimitMinutes, maxParticipants };
       await this.state.storage.put('roomInfo', updated);
-      this.broadcast({ type: 'plan-upgraded', plan, durationLimitMinutes, createdAt: info.createdAt, serverNow: Date.now() });
-      return jsonResponse({ ok: true, plan, durationLimitMinutes, createdAt: info.createdAt, serverNow: Date.now() });
+      this.broadcast({ type: 'plan-upgraded', plan, durationLimitMinutes, maxParticipants, createdAt: info.createdAt, serverNow: Date.now() });
+      return jsonResponse({ ok: true, plan, durationLimitMinutes, maxParticipants, createdAt: info.createdAt, serverNow: Date.now() });
     }
 
     if (path === '/verify' && request.method === 'POST') {
@@ -256,11 +292,15 @@ export class RoomHub {
       if (!info || !info.active) {
         return jsonResponse({ ok: false, error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
       }
+      if (info.locked) {
+        return jsonResponse({ ok: false, locked: true, error: 'Phòng này đã được chủ phòng khóa, không nhận thêm thành viên.' }, 403);
+      }
       if (roomRemainingMs(info) <= 0) {
         return jsonResponse({ ok: false, expired: true, error: 'Phòng này đã hết thời lượng họp.' }, 410);
       }
-      if (this.state.getWebSockets().length >= MAX_PARTICIPANTS) {
-        return jsonResponse({ ok: false, full: true, error: `Phòng này đã đủ ${MAX_PARTICIPANTS}/${MAX_PARTICIPANTS} người tham gia.` }, 409);
+      const maxP = maxParticipantsForPlan(info.plan);
+      if (this.state.getWebSockets().length >= maxP) {
+        return jsonResponse({ ok: false, full: true, error: `Phòng này đã đủ ${maxP}/${maxP} người tham gia.` }, 409);
       }
       const body = await request.json().catch(() => ({}));
       const provided = String(body.password || '').trim();
@@ -296,14 +336,15 @@ export class RoomHub {
         language: info?.language || 'Tiếng Việt',
         hostName: info?.hostName || '',
         hasPassword: Boolean(info?.hasPassword),
+        locked: Boolean(info?.locked),
         plan: info?.plan || 'free',
         durationLimitMinutes: info?.durationLimitMinutes || 15,
         remainingSeconds: Math.max(0, Math.ceil(remainingMs / 1000)),
         expired: Boolean(info) && remainingMs <= 0,
         serverNow: now,
         participants: count,
-        maxParticipants: MAX_PARTICIPANTS,
-        isFull: count >= MAX_PARTICIPANTS,
+        maxParticipants: info ? maxParticipantsForPlan(info.plan) : MAX_PARTICIPANTS,
+        isFull: count >= (info ? maxParticipantsForPlan(info.plan) : MAX_PARTICIPANTS),
         transcriptCount: transcript.length,
         remainingChatTurns: Math.max(0, MAX_CHAT_TURNS - chatTurns),
         cloudAsrEnabled: Boolean(this.env.OPENAI_API_KEY),

@@ -235,6 +235,7 @@
     </label>
     <div class="alert hidden" id="authError" role="alert" style="margin:0"></div>
     <button type="submit" class="btn btn-solid" id="authSubmitBtn">Đăng nhập</button>
+    <a class="btn btn-line" href="/api/auth/google" id="googleAuthBtn">G · Tiếp tục với Google</a>
     <button type="button" class="btn btn-danger-ghost hidden" id="authLogoutBtn">Đăng xuất khỏi tài khoản</button>
   </form>
 </div>
@@ -281,7 +282,19 @@
         <button type="button" class="btn btn-solid choose-plan-btn" data-plan="business">Nâng cấp Business</button>
       </div>
     </div>
-    <p class="hint" id="planModalNote" style="margin-top:4px">Chế độ demo: Chọn gói để kích hoạt ngay lập tức và kiểm thử thời lượng phòng họp.</p>
+    <p class="hint" id="planModalNote" style="margin-top:4px">Chọn gói Pro hoặc Business để tạo mã VietQR thanh toán tự động.</p>
+    <div class="panel hidden" id="vietqrBox" style="padding:14px;background:var(--ink);margin-top:6px">
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <img id="vietqrImg" src="" alt="Mã VietQR thanh toán" style="width:148px;height:148px;border-radius:10px;background:#fff;padding:6px">
+        <div style="flex:1;min-width:200px;display:flex;flex-direction:column;gap:6px;font-size:13px">
+          <strong style="color:var(--amber)" id="vietqrTitle">Quét mã VietQR để nâng cấp</strong>
+          <span id="vietqrInfo" style="color:var(--paper-2)"></span>
+          <div class="row-actions" style="margin-top:4px">
+            <button type="button" class="btn btn-solid" id="vietqrConfirmDemoBtn" style="padding:8px 14px;font-size:13px">✓ Xác nhận đã chuyển khoản (Demo)</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -543,6 +556,37 @@
         if (e.target === planModal) planModal.classList.add('hidden');
       });
     }
+    var vietqrBox = document.getElementById('vietqrBox');
+    var vietqrImg = document.getElementById('vietqrImg');
+    var vietqrTitle = document.getElementById('vietqrTitle');
+    var vietqrInfo = document.getElementById('vietqrInfo');
+    var vietqrConfirmDemoBtn = document.getElementById('vietqrConfirmDemoBtn');
+    var pendingOrderId = '';
+
+    if (vietqrConfirmDemoBtn) {
+      vietqrConfirmDemoBtn.addEventListener('click', function () {
+        if (!pendingOrderId) return;
+        fetch('/api/billing/confirm-demo', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ orderId: pendingOrderId })
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            if (!res.ok) {
+              if (planModalNote) planModalNote.textContent = (res.data && res.data.error) || 'Chờ webhook xác nhận tự động.';
+              return;
+            }
+            if (currentUser) currentUser.plan = res.data.plan;
+            localStorage.setItem('jpvn.userPlan', res.data.plan);
+            if (vietqrBox) vietqrBox.classList.add('hidden');
+            renderPlanUI();
+            if (planModalNote) planModalNote.textContent = '✓ Thanh toán thành công! Đã kích hoạt gói ' + PLANS[res.data.plan].name + '.';
+            setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 750);
+          });
+      });
+    }
+
     document.querySelectorAll('.choose-plan-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var chosen = btn.getAttribute('data-plan') || 'free';
@@ -550,29 +594,38 @@
           if (planModal) planModal.classList.add('hidden');
           openAuthModal('register');
           if (authError) {
-            authError.textContent = 'Vui lòng đăng nhập hoặc đăng ký tài khoản để gắn gói ' + PLANS[chosen].name + '.';
+            authError.textContent = 'Vui lòng đăng nhập hoặc đăng ký tài khoản để nâng cấp gói ' + PLANS[chosen].name + '.';
             authError.classList.remove('hidden');
           }
           return;
         }
-        fetch('/api/auth/plan', {
+        if (chosen === 'free') {
+          fetch('/api/auth/plan', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ plan: 'free' })
+          }).then(function (r) { return r.json(); }).then(function (d) {
+            if (d && d.user) { currentUser = d.user; localStorage.setItem('jpvn.userPlan', 'free'); renderPlanUI(); }
+          });
+          return;
+        }
+        fetch('/api/billing/checkout', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ plan: chosen })
         })
           .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
           .then(function (res) {
-            if (!res.ok || !res.data.user) {
-              if (planModalNote) planModalNote.textContent = (res.data && res.data.error) || 'Không thể nâng cấp gói.';
+            if (!res.ok || !res.data || !res.data.order) {
+              if (planModalNote) planModalNote.textContent = (res.data && res.data.error) || 'Không tạo được mã thanh toán.';
               return;
             }
-            currentUser = res.data.user;
-            localStorage.setItem('jpvn.userPlan', currentUser.plan);
-            renderPlanUI();
-            if (planModalNote) {
-              planModalNote.textContent = '✓ Đã cập nhật gói ' + PLANS[currentUser.plan].name + ' cho tài khoản ' + currentUser.email + '!';
-            }
-            setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 650);
+            var ord = res.data.order;
+            pendingOrderId = ord.orderId;
+            if (vietqrImg) vietqrImg.src = ord.qrUrl;
+            if (vietqrTitle) vietqrTitle.textContent = 'Thanh toán gói ' + ord.plan.toUpperCase() + ' · ' + ord.amount.toLocaleString('vi-VN') + 'đ';
+            if (vietqrInfo) vietqrInfo.textContent = 'Nội dung CK: ' + ord.transferNote + ' (tự động kích hoạt qua Webhook sau khi chuyển khoản).';
+            if (vietqrBox) vietqrBox.classList.remove('hidden');
           });
       });
     });

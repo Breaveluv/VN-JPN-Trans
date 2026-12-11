@@ -211,3 +211,67 @@ test('Thư viện Glossary theo tài khoản hỗ trợ lưu, liệt kê và xó
   assert.equal(delRes.status, 200);
   assert.equal((await delRes.json()).glossaries.length, 0);
 });
+
+
+test('Phòng nhóm mở rộng theo gói (2/4/6 người) và Chủ phòng khóa/mở khóa phòng', async () => {
+  const { hub } = createMockHub();
+  const init = await (await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'GRP1-0001', language: 'Tiếng Việt', hostName: 'Nam', password: '', plan: 'pro', durationLimitMinutes: 60 }),
+  }))).json();
+  assert.equal(init.maxParticipants, 4);
+
+  // Khách (sai hostToken) không được khóa phòng -> 403
+  const badMod = await hub.fetch(new Request('https://room/moderate?token=fake', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'lock' }),
+  }));
+  assert.equal(badMod.status, 403);
+
+  // Chủ phòng khóa phòng -> người mới verify bị chặn 403
+  const lockRes = await hub.fetch(new Request(`https://room/moderate?token=${init.hostToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'lock' }),
+  }));
+  assert.equal(lockRes.status, 200);
+
+  const blocked = await hub.fetch(new Request('https://room/verify', { method: 'POST', body: '{}' }));
+  assert.equal(blocked.status, 403);
+
+  // Mở khóa -> vào được bình thường
+  await hub.fetch(new Request(`https://room/moderate?token=${init.hostToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'unlock' }),
+  }));
+  const okJoin = await hub.fetch(new Request('https://room/verify', { method: 'POST', body: '{}' }));
+  assert.equal(okJoin.status, 200);
+});
+
+test('Thanh toán VietQR nâng cấp gói tự động và Google OAuth upsert hoạt động đúng', async () => {
+  const { hub } = createMockHub();
+  const oauth = await (await hub.fetch(new Request('https://room/acct-oauth-upsert', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'googleuser@gmail.com', name: 'Google User' }),
+  }))).json();
+  assert.equal(oauth.user.plan, 'free');
+
+  const bill = await (await hub.fetch(new Request('https://room/bill-create', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'googleuser@gmail.com', plan: 'pro' }),
+  }))).json();
+  assert.equal(bill.ok, true);
+  assert.ok(bill.order.qrUrl.includes('img.vietqr.io'));
+
+  const paid = await (await hub.fetch(new Request('https://room/bill-complete', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: bill.order.orderId }),
+  }))).json();
+  assert.equal(paid.ok, true);
+  assert.equal(paid.plan, 'pro');
+
+  const sess = await (await hub.fetch(new Request('https://room/acct-session', {
+    method: 'POST',
+    body: JSON.stringify({ token: oauth.token }),
+  }))).json();
+  assert.equal(sess.user.plan, 'pro');
+});

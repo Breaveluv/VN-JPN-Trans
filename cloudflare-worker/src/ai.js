@@ -1,4 +1,4 @@
-﻿// Dịch thuật AI, nhận dạng giọng nói, trợ lý song ngữ và luyện hội thoại với AI
+// Dịch thuật AI, nhận dạng giọng nói, trợ lý song ngữ và luyện hội thoại với AI
 import {
   BLOCKED_CONTENT, OFFLINE_FALLBACK, LANG_LABELS,
   normalizeLang, detectLang, oppositeLang, escapeRegExp,

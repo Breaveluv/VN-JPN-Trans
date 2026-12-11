@@ -20,6 +20,7 @@
   </a>
   <nav class="nav-links" aria-label="Điều hướng chính">
     <a class="nav-link active" href="/">Phòng hội thoại</a>
+    <a class="nav-link" href="/interpreter.html">Thông dịch 1 máy</a>
     <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
     <a class="nav-link" href="/documents.html">Dịch văn bản &amp; Tài liệu</a>
     <a class="nav-link" href="/dashboard.html">Lịch sử họp</a>
@@ -180,7 +181,15 @@
       <option value="zh">Dịch sang: 中文</option>
     </select>
 
-    <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói tiếng Việt / tiếng Nhật (F05)">
+    <select class="dock-btn hidden" id="roomGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu khi dịch câu trong phòng">
+      <option value="">📚 Glossary: Tắt</option>
+    </select>
+
+    <button type="button" class="dock-btn hidden" id="hostLockBtn" title="Chủ phòng khóa/mở khóa không cho người mới vào">🔒 Khóa phòng</button>
+    <button type="button" class="dock-btn hidden" id="hostMuteBtn" title="Chủ phòng tắt micro của thành viên">🔇 Tắt mic khách</button>
+    <button type="button" class="dock-btn hidden" id="hostKickBtn" title="Chủ phòng mời thành viên rời khỏi phòng">🚪 Mời khách ra</button>
+
+    <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói 5 ngôn ngữ (F05)">
       <span id="ttsBtnText">Đọc dịch (TTS): Tắt</span>
     </button>
 

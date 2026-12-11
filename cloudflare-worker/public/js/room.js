@@ -342,10 +342,58 @@
     });
   }
 
-  function updatePresence(count) {
+  var maxParticipants = 2;
+  var roomLocked = false;
+  var roomGlossaryMap = {};
+  var roomGlossarySelect = document.getElementById('roomGlossarySelect');
+  var hostLockBtn = document.getElementById('hostLockBtn');
+  var hostMuteBtn = document.getElementById('hostMuteBtn');
+  var hostKickBtn = document.getElementById('hostKickBtn');
+
+  if (roomGlossarySelect) {
+    fetch('/api/me/glossaries')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !Array.isArray(d.glossaries) || !d.glossaries.length) return;
+        roomGlossarySelect.classList.remove('hidden');
+        d.glossaries.forEach(function (g) {
+          roomGlossaryMap[g.id] = g.content;
+          var opt = document.createElement('option');
+          opt.value = g.id;
+          opt.textContent = '📚 ' + g.name;
+          roomGlossarySelect.appendChild(opt);
+        });
+      })
+      .catch(function () {});
+  }
+
+  function sendModeration(action) {
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/moderate', {
+      method: 'POST',
+      headers: roomHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ action: action })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok) { showAlert((res.data && res.data.error) || 'Không thể thực hiện thao tác chủ phòng.'); return; }
+        if (typeof res.data.locked === 'boolean') {
+          roomLocked = res.data.locked;
+          if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
+        }
+      });
+  }
+
+  if (isHost) {
+    if (hostLockBtn) { hostLockBtn.classList.remove('hidden'); hostLockBtn.addEventListener('click', function () { sendModeration(roomLocked ? 'unlock' : 'lock'); }); }
+    if (hostMuteBtn) { hostMuteBtn.classList.remove('hidden'); hostMuteBtn.addEventListener('click', function () { sendModeration('mute-all'); }); }
+    if (hostKickBtn) { hostKickBtn.classList.remove('hidden'); hostKickBtn.addEventListener('click', function () { if (confirm('Mời thành viên rời khỏi phòng họp này?')) sendModeration('kick'); }); }
+  }
+
+  function updatePresence(count, maxP) {
+    if (maxP) maxParticipants = Number(maxP) || maxParticipants;
     var n = Math.max(1, count || 1);
     if (participantBadge) {
-      participantBadge.textContent = 'Trong phòng: ' + n + '/2';
+      participantBadge.textContent = 'Trong phòng: ' + n + '/' + maxParticipants;
       participantBadge.classList.toggle('ok', n >= 2);
     }
     if (partnerStatusText) {
@@ -432,8 +480,15 @@
       } else {
         ensurePublicRoomTokenAndConnect();
       }
+      if (typeof data.maxParticipants === 'number') {
+        maxParticipants = data.maxParticipants;
+      }
+      if (typeof data.locked === 'boolean') {
+        roomLocked = data.locked;
+        if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
+      }
       if (typeof data.participants === 'number') {
-        updatePresence(data.participants);
+        updatePresence(data.participants, data.maxParticipants);
       }
       if (chatQuotaBadge && typeof data.remainingChatTurns === 'number') {
         chatQuotaBadge.textContent = 'Còn ' + data.remainingChatTurns + ' lượt';
@@ -569,11 +624,30 @@
         }
         if (payload.type === 'plan-upgraded') {
           planCtrl.syncFromServer(payload);
+          if (payload.maxParticipants) updatePresence(null, payload.maxParticipants);
           clearAlert();
           return;
         }
+        if (payload.type === 'room-lock') {
+          roomLocked = Boolean(payload.locked);
+          if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
+          showAlert(roomLocked ? '🔒 Chủ phòng đã khóa phòng (không nhận thêm người mới).' : '🔓 Chủ phòng đã mở khóa phòng.');
+          return;
+        }
+        if (payload.type === 'host-mute' && !isHost) {
+          stopMic();
+          showAlert('🔇 Chủ phòng đã tắt micro của bạn.');
+          return;
+        }
+        if (payload.type === 'host-kick' && !isHost) {
+          stopMic(); stopCam(); closeRtc();
+          if (ws) try { ws.close(); } catch (_) {}
+          alert('Bạn đã được chủ phòng mời rời khỏi phòng họp.');
+          window.location.href = '/';
+          return;
+        }
         if (payload.type === 'presence') {
-          updatePresence(payload.participants);
+          updatePresence(payload.participants, payload.maxParticipants);
           if (payload.participants < 2) closeRtc();
           else if (displayName) sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
           return;
@@ -795,6 +869,7 @@
         senderId: clientId,
         langHint: selfLangCode,
         targetLang: targetLangCode,
+        glossary: (roomGlossarySelect && roomGlossarySelect.value) ? (roomGlossaryMap[roomGlossarySelect.value] || '') : '',
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
       })

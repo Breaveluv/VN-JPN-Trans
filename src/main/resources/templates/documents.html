@@ -1,16 +1,61 @@
 <!DOCTYPE html>
 <html lang="vi" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('Dịch tài liệu đối tác')}"></head>
+<head th:replace="~{fragments/layout :: head('Dịch văn bản & Tài liệu')}"></head>
 <body class="theme">
 <header th:replace="~{fragments/layout :: nav('documents')}"></header>
-<main class="hero">
-  <p class="eyebrow">F09 · Dịch tài liệu đối tác (PDF · Word · Excel)</p>
-  <h1 class="display small">Dịch tài liệu giữ nguyên bố cục &amp; bảng biểu.</h1>
-  <p class="lede">Tải lên file <code>.docx</code>, <code>.xlsx</code>, <code>.pdf</code> hoặc <code>.txt</code> kèm bảng thuật ngữ riêng của đối tác (Glossary). File tạm tự động xóa sau 15 phút.</p>
+<main class="hero" style="padding-top:36px">
+  <p class="eyebrow">Dịch nhanh Nhật ↔ Việt</p>
+  <h1 class="display small">Dịch đoạn văn bản &amp; Tài liệu đối tác.</h1>
+  <p class="lede">Dán trực tiếp đoạn văn bản để dịch ngay lập tức, hoặc tải lên file <code>.docx</code>, <code>.xlsx</code>, <code>.pdf</code>, <code>.txt</code> giữ nguyên bố cục &amp; bảng biểu.</p>
 
   <div class="alert hidden" id="docAlert" role="alert"></div>
 
+  <!-- Phần 1: Dịch nhanh đoạn văn bản dán vào -->
+  <section class="panel" style="margin-bottom:20px" aria-label="Dịch đoạn văn bản">
+    <div class="panel-head">
+      <h2 class="panel-title">Dịch đoạn văn bản nhanh</h2>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <select id="textDirection" class="control" style="width:auto;padding:8px 12px;font-size:13px">
+          <option value="auto|auto">Tự nhận diện (JA ↔ VI)</option>
+          <option value="vi|ja">Tiếng Việt → Tiếng Nhật</option>
+          <option value="ja|vi">Tiếng Nhật → Tiếng Việt</option>
+        </select>
+        <span class="check-status" id="textLatencyBadge">Dán vào sẽ tự dịch</span>
+      </div>
+    </div>
+
+    <div class="entry">
+      <label class="field">
+        <span>Văn bản gốc (dán vào đây hoặc gõ rồi bấm Dịch)</span>
+        <textarea id="sourceTextInput" class="control" rows="7" placeholder="Dán đoạn tiếng Việt hoặc 日本語 vào đây… (tự dịch ngay khi dán)"></textarea>
+      </label>
+
+      <label class="field">
+        <span id="targetTextLabel">Bản dịch</span>
+        <textarea id="targetTextOutput" class="control jp" rows="7" readonly placeholder="Bản dịch sẽ hiện ngay tại đây…"></textarea>
+      </label>
+    </div>
+
+    <div class="row-actions" style="margin-top:0">
+      <button type="button" class="btn btn-solid" id="translateTextBtn">Dịch ngay</button>
+      <button type="button" class="btn btn-line" id="copyTextBtn">Sao chép bản dịch</button>
+      <button type="button" class="btn btn-line" id="speakTextBtn">🔊 Đọc bản dịch</button>
+      <button type="button" class="btn btn-quiet" id="clearTextBtn">Xóa</button>
+    </div>
+  </section>
+
+  <!-- Phần 2: Dịch file tài liệu đối tác -->
   <form id="docForm" class="panel">
+    <div class="panel-head">
+      <h2 class="panel-title">Dịch file tài liệu &amp; Glossary đối tác</h2>
+      <span class="check-status ok">Tự xóa sau 15 phút</span>
+    </div>
+
+    <label class="field">
+      <span>Glossary thuật ngữ đối tác (áp dụng cho cả văn bản &amp; file — mỗi dòng 1 cặp: <code>gốc = bản dịch</code>)</span>
+      <textarea id="docGlossary" class="control" rows="3" placeholder="hợp đồng khung = 基本契約書&#10;nghiệm thu = 検収&#10;bên A = 甲"></textarea>
+    </label>
+
     <div class="entry">
       <label class="field">
         <span>Chọn tài liệu (.docx, .xlsx, .pdf, .txt · tối đa 15MB)</span>
@@ -18,7 +63,7 @@
       </label>
 
       <label class="field">
-        <span>Chiều dịch</span>
+        <span>Chiều dịch file</span>
         <select id="docDirection" class="control">
           <option value="vi|ja">Tiếng Việt → Tiếng Nhật (VI → JA)</option>
           <option value="ja|vi">Tiếng Nhật → Tiếng Việt (JA → VI)</option>
@@ -26,20 +71,14 @@
       </label>
     </div>
 
-    <label class="field">
-      <span>Glossary thuật ngữ đối tác (mỗi dòng 1 cặp: <code>thuật ngữ gốc = bản dịch</code>)</span>
-      <textarea id="docGlossary" class="control" rows="4" placeholder="hợp đồng khung = 基本契約書&#10;nghiệm thu = 検収&#10;bên A = 甲"></textarea>
-    </label>
-
     <div class="row-actions">
       <button type="submit" class="btn btn-solid" id="docSubmitBtn">Dịch tài liệu ngay</button>
-      <span class="hint" style="align-self:center">File dịch xong sẽ không lưu quá 15 phút trên hệ thống.</span>
     </div>
   </form>
 
   <section id="docResult" class="panel hidden" style="margin-top:20px">
     <div class="panel-head">
-      <h2 class="panel-title">Bản dịch đã sẵn sàng</h2>
+      <h2 class="panel-title">Bản dịch file đã sẵn sàng</h2>
       <span class="check-status ok" id="docRetentionBadge">Tự xóa sau 15 phút</span>
     </div>
     <div class="summary-grid" style="margin-bottom:8px">
@@ -64,29 +103,92 @@
 </main>
 <script>
   (function () {
+    var alertEl = document.getElementById('docAlert');
+    var glossaryInput = document.getElementById('docGlossary');
+
+    // --- Dịch đoạn văn bản nhanh ---
+    var sourceInput = document.getElementById('sourceTextInput');
+    var targetOutput = document.getElementById('targetTextOutput');
+    var targetLabel = document.getElementById('targetTextLabel');
+    var textDir = document.getElementById('textDirection');
+    var textLatency = document.getElementById('textLatencyBadge');
+    var translateBtn = document.getElementById('translateTextBtn');
+    var copyTextBtn = document.getElementById('copyTextBtn');
+    var speakTextBtn = document.getElementById('speakTextBtn');
+    var clearTextBtn = document.getElementById('clearTextBtn');
+    var lastTargetLang = 'ja';
+
+    function showErr(msg) { alertEl.textContent = msg; alertEl.classList.remove('hidden'); }
+    function clearErr() { alertEl.classList.add('hidden'); }
+
+    function runTextTranslate() {
+      clearErr();
+      var text = (sourceInput.value || '').trim();
+      if (!text) { targetOutput.value = ''; return; }
+      var pair = (textDir.value || 'auto|auto').split('|');
+      translateBtn.disabled = true;
+      translateBtn.textContent = 'Đang dịch…';
+      textLatency.textContent = 'Đang xử lý…';
+
+      fetch('/api/translate/text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: text, sourceLang: pair[0], targetLang: pair[1], glossary: glossaryInput.value || '' })
+      })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok) { showErr(res.data.error || 'Dịch thất bại.'); return; }
+          targetOutput.value = res.data.translatedText || '';
+          lastTargetLang = res.data.targetLang || 'ja';
+          targetLabel.textContent = 'Bản dịch (' + (lastTargetLang === 'ja' ? '日本語' : 'Tiếng Việt') + ')';
+          textLatency.textContent = (res.data.latencyMs / 1000).toFixed(1).replace('.', ',') + ' s ✓';
+          textLatency.classList.add('ok');
+        })
+        .catch(function () { showErr('Không thể kết nối máy chủ.'); })
+        .finally(function () { translateBtn.disabled = false; translateBtn.textContent = 'Dịch ngay'; });
+    }
+
+    translateBtn.addEventListener('click', runTextTranslate);
+    sourceInput.addEventListener('paste', function () { setTimeout(runTextTranslate, 60); });
+    sourceInput.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runTextTranslate(); }
+    });
+    textDir.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
+    copyTextBtn.addEventListener('click', function () {
+      if (!targetOutput.value) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(targetOutput.value).then(function () {
+          copyTextBtn.textContent = 'Đã chép ✓';
+          setTimeout(function () { copyTextBtn.textContent = 'Sao chép bản dịch'; }, 1600);
+        });
+      }
+    });
+    speakTextBtn.addEventListener('click', function () {
+      if (!targetOutput.value || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(targetOutput.value);
+      u.lang = lastTargetLang === 'ja' ? 'ja-JP' : 'vi-VN';
+      window.speechSynthesis.speak(u);
+    });
+    clearTextBtn.addEventListener('click', function () {
+      sourceInput.value = ''; targetOutput.value = '';
+      textLatency.textContent = 'Dán vào sẽ tự dịch'; textLatency.classList.remove('ok');
+    });
+
+    // --- Dịch file tài liệu ---
     var form = document.getElementById('docForm');
     var fileInput = document.getElementById('docFile');
     var dirSelect = document.getElementById('docDirection');
-    var glossaryInput = document.getElementById('docGlossary');
     var submitBtn = document.getElementById('docSubmitBtn');
-    var alertEl = document.getElementById('docAlert');
     var resultEl = document.getElementById('docResult');
     var downloadLink = document.getElementById('docDownloadLink');
     var deleteBtn = document.getElementById('docDeleteBtn');
     var currentFileId = null;
 
-    function showErr(msg) {
-      alertEl.textContent = msg;
-      alertEl.classList.remove('hidden');
-    }
-
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      alertEl.classList.add('hidden');
-      if (!fileInput.files || !fileInput.files[0]) {
-        showErr('Vui lòng chọn file tài liệu.');
-        return;
-      }
+      clearErr();
+      if (!fileInput.files || !fileInput.files[0]) { showErr('Vui lòng chọn file tài liệu.'); return; }
       var pair = (dirSelect.value || 'vi|ja').split('|');
       var fd = new FormData();
       fd.append('file', fileInput.files[0]);
@@ -101,10 +203,7 @@
       fetch('/api/documents/translate', { method: 'POST', body: fd })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
         .then(function (res) {
-          if (!res.ok) {
-            showErr(res.data.error || 'Dịch tài liệu thất bại.');
-            return;
-          }
+          if (!res.ok) { showErr(res.data.error || 'Dịch tài liệu thất bại.'); return; }
           var d = res.data;
           currentFileId = d.id;
           document.getElementById('resFileName').textContent = d.outputFilename;
@@ -115,20 +214,13 @@
           resultEl.classList.remove('hidden');
         })
         .catch(function () { showErr('Không thể kết nối máy chủ.'); })
-        .finally(function () {
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Dịch tài liệu ngay';
-        });
+        .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Dịch tài liệu ngay'; });
     });
 
     deleteBtn.addEventListener('click', function () {
       if (!currentFileId) return;
       fetch('/api/documents/' + encodeURIComponent(currentFileId), { method: 'DELETE' })
-        .then(function () {
-          currentFileId = null;
-          resultEl.classList.add('hidden');
-          showErr('Đã xóa file bản dịch khỏi bộ nhớ máy chủ.');
-        });
+        .then(function () { currentFileId = null; resultEl.classList.add('hidden'); });
     });
   })();
 </script>

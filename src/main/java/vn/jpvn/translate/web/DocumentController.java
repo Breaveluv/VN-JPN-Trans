@@ -12,13 +12,17 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.multipart.MultipartFile;
 import vn.jpvn.translate.document.DocumentTranslationService;
+import vn.jpvn.translate.speech.LanguageDetector;
 
 @Controller
 public class DocumentController {
+
+    public record TextTranslateRequest(String text, String sourceLang, String targetLang, String glossary) {}
 
     private final DocumentTranslationService documentService;
 
@@ -26,10 +30,46 @@ public class DocumentController {
         this.documentService = documentService;
     }
 
-    /** Màn hình dịch tài liệu đối tác (F09) */
+    /** Màn hình dịch văn bản & tài liệu đối tác */
     @GetMapping("/documents")
     public String documentsPage() {
         return "documents";
+    }
+
+    @PostMapping("/api/translate/text")
+    @ResponseBody
+    public ResponseEntity<?> translateText(@RequestBody TextTranslateRequest req) {
+        if (req == null || req.text() == null || req.text().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Vui lòng dán hoặc nhập đoạn văn bản cần dịch."));
+        }
+        try {
+            long start = System.currentTimeMillis();
+            String src = (req.sourceLang() != null && !"auto".equalsIgnoreCase(req.sourceLang()))
+                    ? LanguageDetector.normalize(req.sourceLang())
+                    : LanguageDetector.detect(req.text(), "vi");
+            String dst = (req.targetLang() != null && !"auto".equalsIgnoreCase(req.targetLang()))
+                    ? LanguageDetector.normalize(req.targetLang())
+                    : LanguageDetector.opposite(src);
+            DocumentTranslationService.TranslationSummary summary = documentService.translateDocument(
+                    req.text().getBytes(StandardCharsets.UTF_8),
+                    "paste.txt",
+                    src,
+                    dst,
+                    req.glossary() != null ? req.glossary() : "");
+            String translated = documentService.findFile(summary.id())
+                    .map(f -> new String(f.content(), StandardCharsets.UTF_8))
+                    .orElse("");
+            documentService.deleteFile(summary.id());
+            return ResponseEntity.ok(Map.of(
+                    "sourceLang", src,
+                    "targetLang", dst,
+                    "translatedText", translated,
+                    "glossaryHits", summary.glossaryHits(),
+                    "latencyMs", Math.max(1, System.currentTimeMillis() - start)
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("error", "Không thể dịch văn bản: " + e.getMessage()));
+        }
     }
 
     @PostMapping("/api/documents/translate")

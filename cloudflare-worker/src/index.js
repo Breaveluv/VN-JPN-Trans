@@ -649,6 +649,41 @@ export default {
       return jsonResponse(reply);
     }
 
+    // 2a. Dịch nhanh đoạn văn bản dán vào (tự nhận diện VI/JA hoặc chọn chiều, hỗ trợ Glossary)
+    if (path === '/api/translate/text' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const rawText = String(body.text || '');
+      if (!rawText.trim()) return jsonResponse({ error: 'Vui lòng dán hoặc nhập đoạn văn bản cần dịch.' }, 400);
+      const src = body.sourceLang && body.sourceLang !== 'auto'
+        ? normalizeLang(body.sourceLang)
+        : detectLang(rawText, 'vi');
+      const dst = body.targetLang && body.targetLang !== 'auto'
+        ? normalizeLang(body.targetLang)
+        : oppositeLang(src);
+      const glossary = parseGlossary(String(body.glossary || ''));
+
+      const start = Date.now();
+      const lines = rawText.split(/\r?\n/);
+      const outLines = [];
+      let glossaryHits = 0;
+      for (const line of lines) {
+        if (!line.trim()) {
+          outLines.push('');
+          continue;
+        }
+        const r = await translateSegmentWithGlossary(line, src, dst, glossary, env);
+        glossaryHits += r.hits;
+        outLines.push(r.text);
+      }
+      return jsonResponse({
+        sourceLang: src,
+        targetLang: dst,
+        translatedText: outLines.join('\n'),
+        glossaryHits,
+        latencyMs: Math.max(1, Date.now() - start),
+      });
+    }
+
     // 2. F09: Dịch tài liệu văn bản (.txt / .csv) kèm Glossary (không lưu trên server)
     if (path === '/api/documents/translate' && request.method === 'POST') {
       const form = await request.formData();

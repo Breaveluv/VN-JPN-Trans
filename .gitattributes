@@ -1,4 +1,4 @@
 .gitattributes text eol=lf
-cloudflare-worker/* linguist-vendored
-src/main/resources/static/* linguist-vendored
+cloudflare-worker/** linguist-vendored
+src/main/resources/static/** linguist-vendored
 *.js linguist-vendored

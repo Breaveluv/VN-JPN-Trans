@@ -237,3 +237,264 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
   .cap-row,.live.is-live i{animation:none}
   .ring-fill{transition:none}
 }
+
+
+/* --- Host badge, Meeting Timer & Plan Upgrade --- */
+.host-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  color: #fde68a; background: rgba(242, 193, 125, .16);
+  border: 1px solid rgba(242, 193, 125, .42);
+  white-space: nowrap;
+}
+.timer-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px; font-size: 13px;
+  border: 1px solid var(--line); background: var(--ink-2); color: var(--paper);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.timer-pill b { font-weight: 600; color: var(--amber); }
+.timer-pill.warn { border-color: rgba(242, 193, 125, .6); background: rgba(242, 193, 125, .14); }
+.timer-pill.warn b { color: #fbbf24; }
+.timer-pill.expired { border-color: rgba(248, 113, 113, .6); background: rgba(248, 113, 113, .14); }
+.timer-pill.expired b { color: var(--bad); }
+
+.plan-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  cursor: pointer; border: 1px solid rgba(242, 193, 125, .42);
+  background: rgba(242, 193, 125, .12); color: var(--amber-2);
+  transition: background .15s, border-color .15s, transform .1s;
+  white-space: nowrap;
+}
+.plan-pill:hover { background: rgba(242, 193, 125, .22); border-color: var(--amber); }
+.plan-pill.pro { border-color: rgba(96, 165, 250, .5); background: rgba(96, 165, 250, .14); color: #93c5fd; }
+.plan-pill.business { border-color: rgba(52, 211, 153, .5); background: rgba(52, 211, 153, .14); color: #6ee7b7; }
+
+.plan-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: rgba(255,255,255,.025);
+  font-size: 13px; color: var(--paper-3);
+}
+.plan-banner strong { color: var(--paper); }
+
+.modal-card-wide { max-width: 780px; width: 100%; }
+.plan-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+  margin-top: 8px;
+}
+.plan-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 18px; border-radius: 14px;
+  border: 1px solid var(--line); background: rgba(255,255,255,.025);
+}
+.plan-card.active { border-color: var(--amber); background: rgba(242, 193, 125, .07); }
+.plan-card.featured { border-color: rgba(96, 165, 250, .55); }
+.plan-name { font-size: 16px; font-weight: 600; color: var(--paper); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.plan-price { font-family: var(--serif); font-size: 24px; color: var(--amber); }
+.plan-price small { font-family: var(--sans); font-size: 12px; color: var(--paper-3); }
+.plan-features { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--paper-2); flex: 1; }
+.plan-features li::before { content: "✓ "; color: var(--ok); font-weight: 600; }
+
+/* --- Custom 5-Language Picker Chips --- */
+.lang-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.lang-chip {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 11px; border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .025);
+  color: var(--paper); font-family: inherit; font-size: 13px;
+  cursor: pointer; text-align: left;
+  transition: border-color .15s, background .15s, transform .1s, box-shadow .15s;
+}
+.lang-chip:hover {
+  border-color: rgba(242, 193, 125, .45);
+  background: rgba(255, 255, 255, .05);
+}
+.lang-chip.active {
+  border-color: var(--amber);
+  background: rgba(242, 193, 125, .14);
+  box-shadow: 0 0 0 1px rgba(242, 193, 125, .28) inset;
+}
+.lang-chip-code {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 22px; border-radius: 6px; flex-shrink: 0;
+  font-size: 11px; font-weight: 600; letter-spacing: .04em;
+  background: rgba(255, 255, 255, .07); color: var(--paper-3);
+}
+.lang-chip.active .lang-chip-code {
+  background: var(--amber); color: #16181f;
+}
+.lang-chip-text {
+  display: flex; flex-direction: column; min-width: 0; line-height: 1.2;
+}
+.lang-chip-text strong {
+  font-size: 13px; font-weight: 500; color: var(--paper);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lang-chip-text small {
+  font-size: 11px; color: var(--paper-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lang-chip.active .lang-chip-text strong { color: #fde68a; }
+
+select.control, select.dock-btn { color-scheme: dark; }
+select.control option, select.dock-btn option { background: #141722; color: #f3f0e8; }
+
+/* --- Mobile Bottom Tab Bar (App-like Navigation) --- */
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  body.theme {
+    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Header gọn gàng trên mobile */
+  .masthead {
+    padding: 12px 16px;
+    padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  }
+  .nav-links,
+  .masthead-note,
+  .masthead-right .pill-badge {
+    display: none;
+  }
+
+  /* Thanh tab điều hướng dưới đáy màn hình */
+  .mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 40;
+    background: rgba(16, 20, 28, .94);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--line);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    gap: 4px;
+  }
+  .mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    text-decoration: none;
+    color: var(--paper-3);
+    font-size: 11px;
+    font-weight: 500;
+    min-height: 48px;
+    transition: color .15s, background .15s;
+  }
+  .mobile-nav-item svg {
+    width: 20px;
+    height: 20px;
+  }
+  .mobile-nav-item.active {
+    color: var(--amber-2);
+    background: rgba(233, 162, 59, .12);
+  }
+
+  /* Trang chủ & form cảm ứng dễ bấm */
+  .hero { padding: 24px 14px 36px; }
+  .display { font-size: clamp(28px, 8vw, 38px); margin-bottom: 12px; }
+  .lede { font-size: 15px; margin-bottom: 22px; }
+  .panel { padding: 18px 16px; gap: 14px; border-radius: 14px; }
+  .panel-title { font-size: 19px; }
+  .btn, .control { min-height: 44px; font-size: 15px; }
+  .control { font-size: 16px; } /* Chặn Safari iOS tự zoom khi gõ */
+  .lang-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .lang-chip { padding: 10px; min-height: 46px; }
+  .specs-strip { grid-template-columns: 1fr; gap: 12px; }
+  .rooms-list { grid-template-columns: 1fr; }
+
+  /* Phòng họp tối ưu cho màn hình dọc điện thoại */
+  .room { padding: 10px 12px 20px; gap: 10px; min-height: auto; }
+  .room-top { gap: 8px; }
+  .room-id { gap: 6px; width: 100%; justify-content: space-between; }
+  .room-tools {
+    gap: 8px;
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .room-tools::-webkit-scrollbar { display: none; }
+  .room-tools > * { flex-shrink: 0; }
+  .code-pill { padding: 6px 10px; font-size: 13px; }
+  .code-pill strong { font-size: 13px; }
+
+  /* 2 khung video đặt cạnh nhau nhỏ gọn để vừa nhìn mặt vừa đọc phụ đề */
+  .stage {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .frame {
+    aspect-ratio: 4/3;
+    max-height: 148px;
+    border-radius: 10px;
+  }
+  .avatar { width: 40px; height: 40px; font-size: 16px; }
+  .cam-off { font-size: 11px; text-align: center; padding: 0 6px; }
+  figcaption { font-size: 11px; gap: 5px; flex-wrap: wrap; }
+  .seat-state { display: none; }
+  .host-badge { font-size: 10px; padding: 2px 6px; }
+
+  /* Thanh điều khiển vuốt ngang mượt như app họp chuyên nghiệp */
+  .control-dock {
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 10px;
+    gap: 8px;
+    scrollbar-width: none;
+  }
+  .control-dock::-webkit-scrollbar { display: none; }
+  .dock-btn, .dock-meta {
+    flex-shrink: 0;
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  /* Khu phụ đề song ngữ thoáng dễ đọc trên điện thoại */
+  .captions-wrap { min-height: 220px; }
+  .captions-head { padding: 10px 14px; }
+  .captions-scroll { padding: 10px 12px; max-height: 36vh; }
+  .cap-row { padding: 10px 12px; gap: 8px; }
+  .cap-text { font-size: 15px; line-height: 1.5; }
+  .quick-send { padding: 10px 12px; gap: 8px; }
+  .quick-send .btn { padding: 10px 14px; }
+
+  /* Modal dạng Bottom Sheet trượt từ dưới lên giống app iOS/Android */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal-card, .modal-card-wide {
+    max-width: 100%;
+    max-height: 88dvh;
+    overflow-y: auto;
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+    padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .plan-grid { grid-template-columns: 1fr; gap: 10px; }
+  .plan-card { padding: 14px; }
+  .row-actions { flex-direction: column; }
+  .row-actions .btn { width: 100%; }
+}

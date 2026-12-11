@@ -20,12 +20,43 @@
                placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name">
         <span class="field-error hidden" id="createNameError"></span>
       </label>
-      <label class="field">
+      <div class="field">
         <span>Ngôn ngữ bạn sẽ nói</span>
-        <select name="language" class="control">
-          <option th:each="lang : ${languages}" th:value="${lang}" th:text="${lang}">Tiếng Việt</option>
+        <input type="hidden" id="languageSelect" name="language" value="Tiếng Việt">
+        <div class="lang-picker" id="langPicker" role="radiogroup" aria-label="Chọn ngôn ngữ bạn sẽ nói">
+          <button type="button" class="lang-chip active" data-lang="Tiếng Việt" aria-checked="true">
+            <span class="lang-chip-code">VN</span>
+            <span class="lang-chip-text"><strong>Tiếng Việt</strong><small>Vietnamese</small></span>
+          </button>
+          <button type="button" class="lang-chip" data-lang="日本語" aria-checked="false">
+            <span class="lang-chip-code">JP</span>
+            <span class="lang-chip-text"><strong>日本語</strong><small>Tiếng Nhật</small></span>
+          </button>
+          <button type="button" class="lang-chip" data-lang="English" aria-checked="false">
+            <span class="lang-chip-code">EN</span>
+            <span class="lang-chip-text"><strong>English</strong><small>Tiếng Anh</small></span>
+          </button>
+          <button type="button" class="lang-chip" data-lang="한국어" aria-checked="false">
+            <span class="lang-chip-code">KR</span>
+            <span class="lang-chip-text"><strong>한국어</strong><small>Tiếng Hàn</small></span>
+          </button>
+          <button type="button" class="lang-chip" data-lang="中文" aria-checked="false">
+            <span class="lang-chip-code">CN</span>
+            <span class="lang-chip-text"><strong>中文</strong><small>Tiếng Trung</small></span>
+          </button>
+        </div>
+      </div>
+      <input type="hidden" name="plan" id="createPlanInput" value="free">
+      <label class="field">
+        <span>Giới hạn thời gian phòng họp</span>
+        <select name="durationLimitMinutes" id="durationLimitSelect" class="control">
+          <option value="15">15 phút (Gói Free)</option>
         </select>
       </label>
+      <div class="plan-banner">
+        <span>Gói hiện tại: <strong id="currentPlanLabel">Free (tối đa 15 phút/phòng)</strong></span>
+        <button type="button" class="plan-pill" id="openPlanModalBtn">✨ Nâng cấp gói</button>
+      </div>
       <label class="switch">
         <input type="checkbox" id="usePasswordToggle">
         <span>Đặt mật khẩu cho phòng này</span>
@@ -36,7 +67,7 @@
         <span class="field-error hidden" id="createPasswordError"></span>
       </label>
       <p class="hint">Để không mật khẩu nếu muốn mọi người vào nhanh bằng mã hoặc danh sách phòng.</p>
-      <button type="submit" class="btn btn-solid">Tạo phòng ngay</button>
+      <button type="submit" class="btn btn-solid">👑 Tạo phòng ngay</button>
     </form>
 
     <form th:action="@{/rooms/join}" method="post" class="panel" id="joinRoomForm" novalidate>
@@ -87,8 +118,11 @@
                 th:text="${rm.hasPassword()} ? '🔒 Có mật khẩu' : '🌐 Công khai'">🌐 Công khai</span>
         </div>
         <div class="room-card-meta">
-          <span th:text="'Chủ phòng: ' + ${rm.hostName()}">Chủ phòng</span>
+          <span th:text="'👑 ' + ${rm.hostName()}">👑 Chủ phòng</span>
           <span th:text="${rm.language()}">Tiếng Việt</span>
+        </div>
+        <div class="room-card-meta">
+          <span th:text="'⏱ ' + ${rm.durationLimitMinutes()} + ' phút · ' + ${rm.plan().toUpperCase()}">⏱ 15 phút · FREE</span>
         </div>
         <button type="button" class="btn btn-line pick-room-btn"
                 th:attr="data-code=${rm.code()}, data-locked=${rm.hasPassword()}"
@@ -166,6 +200,50 @@
     </div>
   </div>
 </main>
+
+<!-- Modal nâng cấp gói người dùng -->
+<div class="modal-backdrop hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+  <div class="panel modal-card modal-card-wide">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title" id="planModalTitle">✨ Nâng cấp gói người dùng</h2>
+        <p class="hint" style="margin-top:4px">Tăng thời lượng họp mỗi phòng và mở khóa toàn bộ tính năng phiên dịch AI đa ngữ.</p>
+      </div>
+      <button type="button" class="btn btn-quiet" id="closePlanModalBtn">Đóng</button>
+    </div>
+    <div class="plan-grid">
+      <div class="plan-card" data-plan="free">
+        <div class="plan-name"><span>Free</span><span class="room-card-badge">Mặc định</span></div>
+        <div class="plan-price">0đ <small>/ tháng</small></div>
+        <ul class="plan-features">
+          <li>Tối đa <strong>15 phút</strong> / phòng họp</li>
+          <li>Phiên dịch 5 ngôn ngữ</li>
+        </ul>
+        <button type="button" class="btn btn-line choose-plan-btn" data-plan="free">Dùng gói Free</button>
+      </div>
+      <div class="plan-card featured" data-plan="pro">
+        <div class="plan-name"><span>Pro</span><span class="room-card-badge" style="color:#93c5fd;border-color:rgba(96,165,250,.45)">Phổ biến</span></div>
+        <div class="plan-price">199k <small>/ tháng</small></div>
+        <ul class="plan-features">
+          <li>Tối đa <strong>60 phút</strong> / phòng họp</li>
+          <li>Tùy chọn 15 / 30 / 60 phút</li>
+        </ul>
+        <button type="button" class="btn btn-solid choose-plan-btn" data-plan="pro">Nâng cấp lên Pro</button>
+      </div>
+      <div class="plan-card" data-plan="business">
+        <div class="plan-name"><span>Business</span><span class="room-card-badge" style="color:#6ee7b7;border-color:rgba(52,211,153,.45)">Doanh nghiệp</span></div>
+        <div class="plan-price">499k <small>/ tháng</small></div>
+        <ul class="plan-features">
+          <li>Tối đa <strong>240 phút (4 giờ)</strong> / phòng họp</li>
+          <li>Dịch tài liệu lớn &amp; Glossary</li>
+        </ul>
+        <button type="button" class="btn btn-solid choose-plan-btn" data-plan="business">Nâng cấp Business</button>
+      </div>
+    </div>
+    <p class="hint" id="planModalNote" style="margin-top:4px">Chọn gói để kích hoạt ngay và mở rộng giới hạn thời gian phòng họp.</p>
+  </div>
+</div>
+
 <script>
   (function () {
     var input = document.getElementById('roomCodeInput');
@@ -201,6 +279,71 @@
     var pwdInput = document.getElementById('createPasswordInput');
     var pwdErr = document.getElementById('createPasswordError');
     var joinPwdInput = document.getElementById('joinPasswordInput');
+
+    var createPlanInput = document.getElementById('createPlanInput');
+    var langSelect = document.getElementById('languageSelect');
+    document.querySelectorAll('#langPicker .lang-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        document.querySelectorAll('#langPicker .lang-chip').forEach(function (c) {
+          c.classList.remove('active');
+          c.setAttribute('aria-checked', 'false');
+        });
+        chip.classList.add('active');
+        chip.setAttribute('aria-checked', 'true');
+        if (langSelect) langSelect.value = chip.getAttribute('data-lang') || 'Tiếng Việt';
+      });
+    });
+    var durationLimitSelect = document.getElementById('durationLimitSelect');
+    var currentPlanLabel = document.getElementById('currentPlanLabel');
+    var openPlanModalBtn = document.getElementById('openPlanModalBtn');
+    var planModal = document.getElementById('planModal');
+    var closePlanModalBtn = document.getElementById('closePlanModalBtn');
+    var planModalNote = document.getElementById('planModalNote');
+
+    var PLANS = {
+      free: { name: 'Free', maxMinutes: 15, options: [15] },
+      pro: { name: 'Pro', maxMinutes: 60, options: [15, 30, 60] },
+      business: { name: 'Business', maxMinutes: 240, options: [30, 60, 120, 240] }
+    };
+    function renderPlanUI() {
+      var key = (localStorage.getItem('jpvn.userPlan') || 'free').toLowerCase();
+      if (!PLANS[key]) key = 'free';
+      var info = PLANS[key];
+      if (createPlanInput) createPlanInput.value = key;
+      if (currentPlanLabel) currentPlanLabel.textContent = info.name + ' (tối đa ' + info.maxMinutes + ' phút/phòng)';
+      if (durationLimitSelect) {
+        durationLimitSelect.innerHTML = '';
+        info.options.forEach(function (m) {
+          var opt = document.createElement('option');
+          opt.value = String(m);
+          opt.textContent = m >= 240 ? '240 phút (4 giờ · Business)' : (m + ' phút');
+          durationLimitSelect.appendChild(opt);
+        });
+        durationLimitSelect.value = String(info.maxMinutes);
+      }
+      document.querySelectorAll('#planModal .plan-card').forEach(function (card) {
+        var isCur = card.getAttribute('data-plan') === key;
+        card.classList.toggle('active', isCur);
+        var btn = card.querySelector('.choose-plan-btn');
+        if (btn) {
+          btn.disabled = isCur;
+          btn.textContent = isCur ? '✓ Đang sử dụng' : ('Chọn gói ' + PLANS[card.getAttribute('data-plan')].name);
+        }
+      });
+    }
+    if (openPlanModalBtn) openPlanModalBtn.addEventListener('click', function () { renderPlanUI(); if (planModal) planModal.classList.remove('hidden'); });
+    if (closePlanModalBtn) closePlanModalBtn.addEventListener('click', function () { if (planModal) planModal.classList.add('hidden'); });
+    if (planModal) planModal.addEventListener('click', function (e) { if (e.target === planModal) planModal.classList.add('hidden'); });
+    document.querySelectorAll('#planModal .choose-plan-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var chosen = btn.getAttribute('data-plan') || 'free';
+        localStorage.setItem('jpvn.userPlan', chosen);
+        renderPlanUI();
+        if (planModalNote) planModalNote.textContent = '✓ Đã chuyển sang gói ' + PLANS[chosen].name + ' (' + PLANS[chosen].maxMinutes + ' phút/phòng)!';
+        setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 600);
+      });
+    });
+    renderPlanUI();
 
     if (usePwd && pwdField) {
       usePwd.addEventListener('change', function () {

@@ -20,7 +20,8 @@ import vn.jpvn.translate.video.DailyService;
 @Controller
 public class RoomController {
 
-    private static final List<String> LANGUAGES = List.of("Tiếng Việt", "日本語");
+    private static final List<String> LANGUAGES = List.of(
+            "Tiếng Việt", "日本語", "English", "한국어", "中文");
 
     private final RoomService rooms;
     private final LatencyTracker latencyTracker;
@@ -58,9 +59,11 @@ public class RoomController {
     public String create(
             @RequestParam(defaultValue = "Tiếng Việt") String language,
             @RequestParam(defaultValue = "Chủ phòng") String name,
-            @RequestParam(defaultValue = "") String password) {
-        Room room = rooms.create(language, name, password);
-        return "redirect:/rooms/" + room.code();
+            @RequestParam(defaultValue = "") String password,
+            @RequestParam(defaultValue = "free") String plan,
+            @RequestParam(defaultValue = "15") int durationLimitMinutes) {
+        Room room = rooms.create(language, name, password, plan, durationLimitMinutes);
+        return "redirect:/rooms/" + room.code() + "?host=1";
     }
 
     @PostMapping("/rooms/join")

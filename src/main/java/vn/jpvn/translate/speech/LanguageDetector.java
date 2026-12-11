@@ -1,9 +1,23 @@
 package vn.jpvn.translate.speech;
 
+import java.util.Map;
+
 /**
- * Nhận diện nhanh tiếng Nhật ("ja") hay tiếng Việt ("vi") dựa trên tập ký tự.
+ * Nhận diện và chuẩn hóa 5 ngôn ngữ: Tiếng Việt (vi), Tiếng Nhật (ja), Tiếng Anh (en), Tiếng Hàn (ko), Tiếng Trung (zh).
  */
 public final class LanguageDetector {
+
+    private static final String VIETNAMESE_DIACRITICS =
+            "ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ"
+            + "ĂÂĐÊÔƠƯÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ";
+
+    public static final Map<String, String> DISPLAY_NAMES = Map.of(
+            "vi", "Tiếng Việt",
+            "ja", "日本語",
+            "en", "English",
+            "ko", "한국어",
+            "zh", "中文"
+    );
 
     private LanguageDetector() {}
 
@@ -11,37 +25,65 @@ public final class LanguageDetector {
         if (text == null || text.isBlank()) {
             return normalize(fallback);
         }
-        int jpChars = 0;
+        int kanaChars = 0;
+        int hangulChars = 0;
+        int cjkChars = 0;
+        int viDiacriticChars = 0;
         int latinChars = 0;
+
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if ((c >= 0x3040 && c <= 0x309F)       // Hiragana
-                    || (c >= 0x30A0 && c <= 0x30FF) // Katakana
-                    || (c >= 0x4E00 && c <= 0x9FFF)) { // CJK Unified Ideographs
-                jpChars++;
-            } else if (Character.isLetter(c)) {
+            if ((c >= 0x3040 && c <= 0x309F) || (c >= 0x30A0 && c <= 0x30FF)) {
+                kanaChars++;
+            } else if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F)) {
+                hangulChars++;
+            } else if (c >= 0x4E00 && c <= 0x9FFF) {
+                cjkChars++;
+            } else if (VIETNAMESE_DIACRITICS.indexOf(c) >= 0) {
+                viDiacriticChars++;
+                latinChars++;
+            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
                 latinChars++;
             }
         }
-        if (jpChars > 0 && jpChars >= latinChars / 3) {
-            return "ja";
+
+        if (kanaChars > 0) return "ja";
+        if (hangulChars > 0) return "ko";
+        if (cjkChars > 0 && cjkChars >= latinChars / 3) {
+            // CJK thuần không có Hiragana/Katakana -> tiếng Trung (trừ khi gợi ý là tiếng Nhật)
+            return "ja".equals(normalize(fallback)) ? "ja" : "zh";
         }
+        if (viDiacriticChars > 0) return "vi";
         if (latinChars > 0) {
-            return "vi";
+            String fb = normalize(fallback);
+            return "vi".equals(fb) ? "vi" : "en";
         }
         return normalize(fallback);
     }
 
     public static String opposite(String lang) {
-        return "ja".equals(normalize(lang)) ? "vi" : "ja";
+        return "vi".equals(normalize(lang)) ? "ja" : "vi";
     }
 
     public static String normalize(String lang) {
-        if (lang == null) return "vi";
+        if (lang == null || lang.isBlank()) return "vi";
         String lower = lang.trim().toLowerCase();
-        if (lower.startsWith("ja") || lower.contains("jp") || lower.contains("日本")) {
+        if (lower.startsWith("ja") || lower.contains("jp") || lower.contains("日本") || lower.contains("nhật")) {
             return "ja";
         }
+        if (lower.startsWith("en") || lower.contains("anh") || lower.contains("english")) {
+            return "en";
+        }
+        if (lower.startsWith("ko") || lower.contains("kr") || lower.contains("한국") || lower.contains("hàn")) {
+            return "ko";
+        }
+        if (lower.startsWith("zh") || lower.contains("cn") || lower.contains("中文") || lower.contains("trung")) {
+            return "zh";
+        }
         return "vi";
+    }
+
+    public static String displayName(String code) {
+        return DISPLAY_NAMES.getOrDefault(normalize(code), "Tiếng Việt");
     }
 }

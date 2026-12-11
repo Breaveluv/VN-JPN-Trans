@@ -36,6 +36,8 @@ public class SubtitleApiController {
 
     public record ChatRequest(String question, String focusSentence) {}
 
+    public record UpgradeRequest(String plan, Integer durationLimitMinutes) {}
+
     private final RoomService rooms;
     private final SubtitlePipelineService pipeline;
     private final LatencyTracker latencyTracker;
@@ -61,15 +63,35 @@ public class SubtitleApiController {
     @GetMapping("/status")
     public ResponseEntity<Map<String, Object>> status(@PathVariable String code) {
         String normalized = RoomService.normalize(code);
-        if (rooms.find(normalized).isEmpty()) {
+        var opt = rooms.find(normalized);
+        if (opt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
+        var room = opt.get();
         return ResponseEntity.ok(Map.of(
                 "roomCode", normalized,
+                "hostName", room.hostName(),
+                "plan", room.plan(),
+                "durationLimitMinutes", room.durationLimitMinutes(),
+                "createdAt", room.createdAt().toEpochMilli(),
                 "cloudAsrEnabled", pipeline.isCloudAsrEnabled(),
                 "dailyEnabled", dailyService.isEnabled(),
                 "metrics", latencyTracker.getMetrics(normalized)
         ));
+    }
+
+    @PostMapping("/upgrade")
+    public ResponseEntity<?> upgradePlan(@PathVariable String code, @RequestBody UpgradeRequest req) {
+        String normalized = RoomService.normalize(code);
+        int requested = (req != null && req.durationLimitMinutes() != null) ? req.durationLimitMinutes() : 60;
+        String newPlan = (req != null && req.plan() != null) ? req.plan() : "pro";
+        return rooms.upgradePlan(normalized, newPlan, requested)
+                .<ResponseEntity<?>>map(r -> ResponseEntity.ok(Map.of(
+                        "ok", true,
+                        "plan", r.plan(),
+                        "durationLimitMinutes", r.durationLimitMinutes()
+                )))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @GetMapping("/daily")

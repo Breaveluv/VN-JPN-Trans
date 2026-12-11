@@ -3,7 +3,7 @@
 <head th:replace="~{fragments/layout :: head('Phòng ' + ${room.code()})}"></head>
 <body class="theme">
 <header th:replace="~{fragments/layout :: nav('room')}"></header>
-<main class="room" th:attr="data-room-code=${room.code()}, data-self-jp=${selfIsJp}">
+<main class="room" th:attr="data-room-code=${room.code()}, data-self-jp=${selfIsJp}, data-created-at=${room.createdAt().toEpochMilli()}, data-duration-limit=${room.durationLimitMinutes()}, data-plan=${room.plan()}, data-host-name=${room.hostName()}">
   <div class="room-top">
     <div class="room-id">
       <span class="live" id="liveBadge"><i></i><span id="liveText">Chờ bật micro</span></span>
@@ -17,6 +17,10 @@
     </div>
 
     <div class="room-tools">
+      <span class="timer-pill" id="meetingTimerBadge" title="Thời gian còn lại của phiên họp theo gói hiện tại">
+        ⏱ <b id="meetingTimerValue">15:00</b>
+      </span>
+      <button type="button" class="plan-pill" id="upgradeInRoomBtn" title="Nâng cấp gói để họp lâu hơn">✨ Nâng cấp</button>
       <span class="latency" id="latencyBadge" title="Độ trễ đo từ lúc ngừng phát âm đến lúc hiện phụ đề. Mục tiêu bản tạm < 2 giây, bản ổn định < 4 giây.">
         Độ trễ <b id="latencyValue">1,2 s</b>
       </span>
@@ -62,6 +66,7 @@
       </div>
       <figcaption>
         <span class="tag" id="selfNameTag">Bạn</span>
+        <span class="host-badge hidden" id="selfHostBadge">👑 Chủ phòng</span>
         <span th:class="${selfIsJp} ? 'jp' : ''" th:text="${selfLang}">Tiếng Việt</span>
         <span class="seat-state" id="micStateLabel">Micro đang tắt</span>
       </figcaption>
@@ -79,7 +84,8 @@
         </div>
       </div>
       <figcaption>
-        <span class="tag tag-jp">相手</span>
+        <span class="tag tag-jp" id="partnerNameTag">相手</span>
+        <span class="host-badge hidden" id="partnerHostBadge">👑 Chủ phòng</span>
         <span th:class="${selfIsJp} ? '' : 'jp'" th:text="${partnerLang}">日本語</span>
         <span class="seat-state">Tự nhận ngôn ngữ</span>
       </figcaption>
@@ -191,6 +197,52 @@
     </form>
   </section>
 </main>
+
+<div class="modal-backdrop hidden" id="timeLimitModal" role="alertdialog" aria-modal="true" aria-labelledby="timeLimitTitle">
+  <div class="panel modal-card">
+    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">⏰ Hết thời lượng phiên họp</p>
+    <h2 class="panel-title" id="timeLimitTitle">Phòng đã đạt giới hạn thời gian</h2>
+    <p class="hint" id="timeLimitDesc">Gói hiện tại đã hết giới hạn thời gian họp. Nâng cấp gói để gia hạn thêm thời gian ngay lập tức!</p>
+    <div class="row-actions" style="margin-top:8px">
+      <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">✨ Nâng cấp để gia hạn ngay</button>
+      <a class="btn btn-line" th:href="@{/api/rooms/{code}/transcript.txt(code=${room.code()})}">Xuất bản ghi .txt</a>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+  <div class="panel modal-card modal-card-wide">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title" id="planModalTitle">✨ Nâng cấp gói để họp lâu hơn</h2>
+        <p class="hint" style="margin-top:4px">Gia hạn thời gian phiên họp ngay lập tức mà không cần rời phòng.</p>
+      </div>
+      <button type="button" class="btn btn-quiet" id="closePlanModalBtn">Đóng</button>
+    </div>
+    <div class="plan-grid">
+      <div class="plan-card" data-plan="free">
+        <div class="plan-name"><span>Free</span><span class="room-card-badge">Mặc định</span></div>
+        <div class="plan-price">0đ <small>/ tháng</small></div>
+        <ul class="plan-features"><li>Tối đa <strong>15 phút</strong> / phòng</li></ul>
+        <button type="button" class="btn btn-line choose-plan-btn" data-plan="free">Gói Free</button>
+      </div>
+      <div class="plan-card featured" data-plan="pro">
+        <div class="plan-name"><span>Pro</span><span class="room-card-badge" style="color:#93c5fd;border-color:rgba(96,165,250,.45)">Phổ biến</span></div>
+        <div class="plan-price">199k <small>/ tháng</small></div>
+        <ul class="plan-features"><li>Tối đa <strong>60 phút</strong> / phòng</li></ul>
+        <button type="button" class="btn btn-solid choose-plan-btn" data-plan="pro">Nâng cấp lên Pro</button>
+      </div>
+      <div class="plan-card" data-plan="business">
+        <div class="plan-name"><span>Business</span><span class="room-card-badge" style="color:#6ee7b7;border-color:rgba(52,211,153,.45)">Doanh nghiệp</span></div>
+        <div class="plan-price">499k <small>/ tháng</small></div>
+        <ul class="plan-features"><li>Tối đa <strong>240 phút (4 giờ)</strong> / phòng</li></ul>
+        <button type="button" class="btn btn-solid choose-plan-btn" data-plan="business">Nâng cấp Business</button>
+      </div>
+    </div>
+    <p class="hint" id="planModalNote" style="margin-top:4px">Chọn gói để nâng cấp và cộng thêm thời lượng phòng họp ngay lập tức.</p>
+  </div>
+</div>
+
 <script th:src="@{/js/subtitles.js}"></script>
 </body>
 </html>

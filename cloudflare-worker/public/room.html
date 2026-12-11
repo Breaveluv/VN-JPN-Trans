@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1116">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.json">
   <title>Phòng họp · JP-VN</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +24,7 @@
     <a class="nav-link" href="/documents.html">Dịch văn bản &amp; Tài liệu</a>
   </nav>
   <div class="masthead-right">
-    <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
+    <button type="button" class="plan-pill" id="headerPlanBtn" title="Nâng cấp gói để họp lâu hơn">✨ Gói Free · 15p</button>
     <span class="pill-badge">Cloudflare SQLite</span>
   </div>
 </header>
@@ -39,6 +43,10 @@
     </div>
 
     <div class="room-tools">
+      <span class="timer-pill" id="meetingTimerBadge" title="Thời gian còn lại của phiên họp theo gói hiện tại">
+        ⏱ <b id="meetingTimerValue">15:00</b>
+      </span>
+      <button type="button" class="plan-pill" id="upgradeInRoomBtn" title="Nâng cấp gói để gia hạn thời gian họp ngay">✨ Nâng cấp</button>
       <span class="latency" id="latencyBadge" title="Độ trễ đo từ lúc ngừng phát âm đến lúc hiện phụ đề. Mục tiêu bản tạm < 2 giây, bản ổn định < 4 giây.">
         Độ trễ <b id="latencyValue">—</b>
       </span>
@@ -100,6 +108,7 @@
       </div>
       <figcaption>
         <span class="tag" id="selfNameTag">Bạn</span>
+        <span class="host-badge hidden" id="selfHostBadge">👑 Chủ phòng</span>
         <span id="selfLangLabel">Tiếng Việt</span>
         <span class="seat-state" id="micStateLabel">Micro đang tắt</span>
       </figcaption>
@@ -118,6 +127,7 @@
       </div>
       <figcaption>
         <span class="tag tag-jp" id="partnerNameTag">相手</span>
+        <span class="host-badge hidden" id="partnerHostBadge">👑 Chủ phòng</span>
         <span id="partnerLangLabel" class="jp">日本語</span>
         <span class="seat-state">Tự nhận ngôn ngữ</span>
       </figcaption>
@@ -152,9 +162,21 @@
       <span id="dailyBtnText">Gọi video Daily</span>
     </button>
 
-    <button type="button" class="dock-btn" id="langSwitchBtn" title="Đổi ngôn ngữ micro đang nghe">
-      <span id="langSwitchText">Nghe: Tiếng Việt</span>
-    </button>
+    <select class="dock-btn" id="selfLangSelect" title="Ngôn ngữ bạn nói qua micro">
+      <option value="vi">Nghe: Tiếng Việt</option>
+      <option value="ja">Nghe: 日本語</option>
+      <option value="en">Nghe: English</option>
+      <option value="ko">Nghe: 한국어</option>
+      <option value="zh">Nghe: 中文</option>
+    </select>
+
+    <select class="dock-btn" id="targetLangSelect" title="Dịch phụ đề sang ngôn ngữ">
+      <option value="ja">Dịch sang: 日本語</option>
+      <option value="vi">Dịch sang: Tiếng Việt</option>
+      <option value="en">Dịch sang: English</option>
+      <option value="ko">Dịch sang: 한국어</option>
+      <option value="zh">Dịch sang: 中文</option>
+    </select>
 
     <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói tiếng Việt / tiếng Nhật (F05)">
       <span id="ttsBtnText">Đọc dịch (TTS): Tắt</span>
@@ -220,6 +242,78 @@
     </form>
   </section>
 </main>
-<script src="/js/room.js?v=3"></script>
+
+<!-- Modal thông báo hết thời lượng phòng họp -->
+<div class="modal-backdrop hidden" id="timeLimitModal" role="alertdialog" aria-modal="true" aria-labelledby="timeLimitTitle">
+  <div class="panel modal-card">
+    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">⏰ Hết thời lượng phiên họp</p>
+    <h2 class="panel-title" id="timeLimitTitle">Phòng đã đạt giới hạn thời gian</h2>
+    <p class="hint" id="timeLimitDesc">Gói hiện tại giới hạn thời lượng mỗi phòng họp. Bạn có thể nâng cấp gói để gia hạn thêm thời gian ngay lập tức mà không cần rời phòng.</p>
+    <div class="row-actions" style="margin-top:8px">
+      <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">✨ Nâng cấp để gia hạn ngay</button>
+      <a class="btn btn-line" id="timeLimitExportBtn" href="#">Xuất bản ghi .txt</a>
+      <button type="button" class="btn btn-danger-ghost" id="timeLimitLeaveBtn">Rời phòng</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal nâng cấp gói ngay trong phòng họp -->
+<div class="modal-backdrop hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+  <div class="panel modal-card modal-card-wide">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title" id="planModalTitle">✨ Nâng cấp gói để họp lâu hơn</h2>
+        <p class="hint" style="margin-top:4px">Gia hạn thời gian phiên họp ngay lập tức — không ngắt cuộc gọi của cả 2 người.</p>
+      </div>
+      <button type="button" class="btn btn-quiet" id="closePlanModalBtn">Đóng</button>
+    </div>
+    <div class="plan-grid">
+      <div class="plan-card" data-plan="free">
+        <div class="plan-name"><span>Free</span><span class="room-card-badge">Mặc định</span></div>
+        <div class="plan-price">0đ <small>/ tháng</small></div>
+        <ul class="plan-features">
+          <li>Tối đa <strong>15 phút</strong> / phòng</li>
+          <li>Phiên dịch 5 ngôn ngữ</li>
+        </ul>
+        <button type="button" class="btn btn-line choose-plan-btn" data-plan="free">Gói Free</button>
+      </div>
+      <div class="plan-card featured" data-plan="pro">
+        <div class="plan-name"><span>Pro</span><span class="room-card-badge" style="color:#93c5fd;border-color:rgba(96,165,250,.45)">Phổ biến</span></div>
+        <div class="plan-price">199k <small>/ tháng</small></div>
+        <ul class="plan-features">
+          <li>Tối đa <strong>60 phút</strong> / phòng</li>
+          <li>Gia hạn trực tiếp phiên đang họp</li>
+        </ul>
+        <button type="button" class="btn btn-solid choose-plan-btn" data-plan="pro">Nâng cấp lên Pro</button>
+      </div>
+      <div class="plan-card" data-plan="business">
+        <div class="plan-name"><span>Business</span><span class="room-card-badge" style="color:#6ee7b7;border-color:rgba(52,211,153,.45)">Doanh nghiệp</span></div>
+        <div class="plan-price">499k <small>/ tháng</small></div>
+        <ul class="plan-features">
+          <li>Tối đa <strong>240 phút (4 giờ)</strong> / phòng</li>
+          <li>Dịch tài liệu lớn &amp; Glossary</li>
+        </ul>
+        <button type="button" class="btn btn-solid choose-plan-btn" data-plan="business">Nâng cấp Business</button>
+      </div>
+    </div>
+    <p class="hint" id="planModalNote" style="margin-top:4px">Chọn gói để nâng cấp và tự động cộng thêm thời gian cho phòng họp ngay lập tức.</p>
+  </div>
+</div>
+
+<nav class="mobile-nav" aria-label="Điều hướng di động">
+  <a class="mobile-nav-item active" href="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    <span>Phòng họp</span>
+  </a>
+  <a class="mobile-nav-item" href="/ai-chat.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+    <span>Nói với AI</span>
+  </a>
+  <a class="mobile-nav-item" href="/documents.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+    <span>Dịch tài liệu</span>
+  </a>
+</nav>
+<script src="/js/room.js?v=4"></script>
 </body>
 </html>

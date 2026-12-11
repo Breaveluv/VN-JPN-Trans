@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1116">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.json">
   <title>Dịch văn bản &amp; Tài liệu · JP-VN</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,11 +39,23 @@
   <section class="panel" style="margin-bottom:20px" aria-label="Dịch đoạn văn bản">
     <div class="panel-head">
       <h2 class="panel-title">Dịch đoạn văn bản nhanh</h2>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <select id="textDirection" class="control" style="width:auto;padding:8px 12px;font-size:13px">
-          <option value="auto|auto">Tự nhận diện (JA ↔ VI)</option>
-          <option value="vi|ja">Tiếng Việt → Tiếng Nhật</option>
-          <option value="ja|vi">Tiếng Nhật → Tiếng Việt</option>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <select id="textSrcLang" class="control" style="width:auto;padding:8px 10px;font-size:13px">
+          <option value="auto">Tự nhận diện</option>
+          <option value="vi">Tiếng Việt</option>
+          <option value="ja">日本語</option>
+          <option value="en">English</option>
+          <option value="ko">한국어</option>
+          <option value="zh">中文</option>
+        </select>
+        <span style="color:var(--paper-3)">→</span>
+        <select id="textDstLang" class="control" style="width:auto;padding:8px 10px;font-size:13px">
+          <option value="auto">Tự động (JA↔VI)</option>
+          <option value="vi">Tiếng Việt</option>
+          <option value="ja">日本語</option>
+          <option value="en">English</option>
+          <option value="ko">한국어</option>
+          <option value="zh">中文</option>
         </select>
         <span class="check-status" id="textLatencyBadge">Dán vào sẽ tự dịch</span>
       </div>
@@ -84,11 +100,24 @@
       </label>
 
       <label class="field">
-        <span>Chiều dịch file</span>
-        <select id="docDirection" class="control">
-          <option value="vi|ja">Tiếng Việt → Tiếng Nhật (VI → JA)</option>
-          <option value="ja|vi">Tiếng Nhật → Tiếng Việt (JA → VI)</option>
-        </select>
+        <span>Chiều dịch file (5 ngôn ngữ: Việt · Nhật · Anh · Hàn · Trung)</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <select id="docSrcLang" class="control">
+            <option value="vi">Tiếng Việt</option>
+            <option value="ja">日本語</option>
+            <option value="en">English</option>
+            <option value="ko">한국어</option>
+            <option value="zh">中文</option>
+          </select>
+          <span style="color:var(--paper-3)">→</span>
+          <select id="docDstLang" class="control">
+            <option value="ja">日本語</option>
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+            <option value="ko">한국어</option>
+            <option value="zh">中文</option>
+          </select>
+        </div>
       </label>
     </div>
 
@@ -127,11 +156,16 @@
     var alertEl = document.getElementById('docAlert');
     var glossaryInput = document.getElementById('docGlossary');
 
+    var LANG_NAMES = { vi: 'Tiếng Việt', ja: '日本語', en: 'English', ko: '한국어', zh: '中文' };
+    var LANG_SPEECH = { vi: 'vi-VN', ja: 'ja-JP', en: 'en-US', ko: 'ko-KR', zh: 'zh-CN' };
+    var LANG_OCR = { vi: 'vie+eng', ja: 'jpn+eng', en: 'eng', ko: 'kor+eng', zh: 'chi_sim+eng' };
+
     // --- Dịch đoạn văn bản nhanh ---
     var sourceInput = document.getElementById('sourceTextInput');
     var targetOutput = document.getElementById('targetTextOutput');
     var targetLabel = document.getElementById('targetTextLabel');
-    var textDir = document.getElementById('textDirection');
+    var textSrcLang = document.getElementById('textSrcLang');
+    var textDstLang = document.getElementById('textDstLang');
     var textLatency = document.getElementById('textLatencyBadge');
     var translateBtn = document.getElementById('translateTextBtn');
     var copyTextBtn = document.getElementById('copyTextBtn');
@@ -146,7 +180,8 @@
       clearErr();
       var text = (sourceInput.value || '').trim();
       if (!text) { targetOutput.value = ''; return; }
-      var pair = (textDir.value || 'auto|auto').split('|');
+      var src = textSrcLang ? textSrcLang.value : 'auto';
+      var dst = textDstLang ? textDstLang.value : 'auto';
       translateBtn.disabled = true;
       translateBtn.textContent = 'Đang dịch…';
       textLatency.textContent = 'Đang xử lý…';
@@ -156,8 +191,8 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           text: text,
-          sourceLang: pair[0],
-          targetLang: pair[1],
+          sourceLang: src,
+          targetLang: dst,
           glossary: glossaryInput.value || ''
         })
       })
@@ -166,7 +201,7 @@
           if (!res.ok) { showErr(res.data.error || 'Dịch thất bại.'); return; }
           targetOutput.value = res.data.translatedText || '';
           lastTargetLang = res.data.targetLang || 'ja';
-          targetLabel.textContent = 'Bản dịch (' + (lastTargetLang === 'ja' ? '日本語' : 'Tiếng Việt') + ')';
+          targetLabel.textContent = 'Bản dịch (' + (LANG_NAMES[lastTargetLang] || lastTargetLang) + ')';
           textLatency.textContent = (res.data.latencyMs / 1000).toFixed(1).replace('.', ',') + ' s'
             + (res.data.provider ? ' · ' + res.data.provider : '') + ' ✓';
           textLatency.classList.add('ok');
@@ -179,18 +214,12 @@
     }
 
     translateBtn.addEventListener('click', runTextTranslate);
-    sourceInput.addEventListener('paste', function () {
-      setTimeout(runTextTranslate, 60);
-    });
+    sourceInput.addEventListener('paste', function () { setTimeout(runTextTranslate, 60); });
     sourceInput.addEventListener('keydown', function (e) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        runTextTranslate();
-      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runTextTranslate(); }
     });
-    textDir.addEventListener('change', function () {
-      if (sourceInput.value.trim()) runTextTranslate();
-    });
+    if (textSrcLang) textSrcLang.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
+    if (textDstLang) textDstLang.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
 
     copyTextBtn.addEventListener('click', function () {
       var v = targetOutput.value;
@@ -208,7 +237,7 @@
       if (!v || !window.speechSynthesis) return;
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(v);
-      u.lang = lastTargetLang === 'ja' ? 'ja-JP' : 'vi-VN';
+      u.lang = LANG_SPEECH[lastTargetLang] || 'ja-JP';
       window.speechSynthesis.speak(u);
     });
 
@@ -237,7 +266,7 @@
     function runOcrOnImage(source, langCode) {
       return loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js', function () { return !!window.Tesseract; })
         .then(function () {
-          var tessLang = langCode === 'ja' ? 'jpn+eng' : (langCode === 'vi' ? 'vie+eng' : 'vie+jpn+eng');
+          var tessLang = LANG_OCR[langCode] || 'vie+jpn+eng';
           if (ocrProgressText) ocrProgressText.textContent = 'Đang nạp bộ nhận dạng chữ OCR (' + tessLang + ')…';
           return window.Tesseract.recognize(source, tessLang, {
             logger: function (m) {
@@ -300,7 +329,8 @@
     // --- Dịch file tài liệu / PDF / Ảnh ---
     var form = document.getElementById('docForm');
     var fileInput = document.getElementById('docFile');
-    var dirSelect = document.getElementById('docDirection');
+    var docSrcLang = document.getElementById('docSrcLang');
+    var docDstLang = document.getElementById('docDstLang');
     var submitBtn = document.getElementById('docSubmitBtn');
     var resultEl = document.getElementById('docResult');
     var downloadBtn = document.getElementById('docDownloadBtn');
@@ -312,7 +342,7 @@
       if (!fileInput.files || !fileInput.files[0]) { showErr('Vui lòng chọn file.'); return; }
       var file = fileInput.files[0];
       var lower = (file.name || '').toLowerCase();
-      var pair = (dirSelect.value || 'vi|ja').split('|');
+      var pair = [docSrcLang ? docSrcLang.value : 'vi', docDstLang ? docDstLang.value : 'ja'];
       var isImage = /\.(png|jpe?g|webp|bmp|gif)$/.test(lower) || (file.type && file.type.indexOf('image/') === 0);
       var isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
 
@@ -328,7 +358,8 @@
               throw new Error('Không nhận dạng được chữ nào trong file. Hãy thử ảnh rõ nét hơn.');
             }
             sourceInput.value = extracted;
-            textDir.value = pair[0] + '|' + pair[1];
+            if (textSrcLang) textSrcLang.value = pair[0];
+            if (textDstLang) textDstLang.value = pair[1];
             if (ocrProgressText) ocrProgressText.textContent = 'Đã trích xuất chữ thành công, đang dịch…';
             return fetch('/api/translate/text', {
               method: 'POST',
@@ -398,5 +429,19 @@
     });
   })();
 </script>
+<nav class="mobile-nav" aria-label="Điều hướng di động">
+  <a class="mobile-nav-item" href="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    <span>Phòng họp</span>
+  </a>
+  <a class="mobile-nav-item" href="/ai-chat.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+    <span>Nói với AI</span>
+  </a>
+  <a class="mobile-nav-item active" href="/documents.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+    <span>Dịch tài liệu</span>
+  </a>
+</nav>
 </body>
 </html>

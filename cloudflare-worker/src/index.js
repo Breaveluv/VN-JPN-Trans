@@ -37,31 +37,50 @@ function randomRoomCode() {
   return out;
 }
 
+const LANG_LABELS = {
+  vi: 'Tiếng Việt',
+  ja: '日本語',
+  en: 'English',
+  ko: '한국어',
+  zh: '中文',
+};
+
+const VI_DIACRITICS = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+
 function normalizeLang(lang) {
   const l = (lang || '').trim().toLowerCase();
-  if (l.startsWith('ja') || l.includes('jp') || l.includes('日本')) return 'ja';
+  if (l.startsWith('ja') || l.includes('jp') || l.includes('日本') || l.includes('nhật')) return 'ja';
+  if (l.startsWith('en') || l.includes('english') || l.includes('anh')) return 'en';
+  if (l.startsWith('ko') || l.includes('kr') || l.includes('한국') || l.includes('hàn')) return 'ko';
+  if (l.startsWith('zh') || l.includes('cn') || l.includes('中文') || l.includes('trung')) return 'zh';
   return 'vi';
 }
 
 function detectLang(text, fallback) {
   if (!text || !text.trim()) return normalizeLang(fallback);
-  let jp = 0;
+  let kana = 0;
+  let hangul = 0;
+  let cjk = 0;
+  let viDia = 0;
   let latin = 0;
   for (const ch of text) {
     const code = ch.charCodeAt(0);
-    if ((code >= 0x3040 && code <= 0x309f) || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff)) {
-      jp++;
-    } else if (/[A-Za-zÀ-ỹ]/.test(ch)) {
-      latin++;
-    }
+    if ((code >= 0x3040 && code <= 0x309f) || (code >= 0x30a0 && code <= 0x30ff)) kana++;
+    else if ((code >= 0xac00 && code <= 0xd7af) || (code >= 0x1100 && code <= 0x11ff) || (code >= 0x3130 && code <= 0x318f)) hangul++;
+    else if (code >= 0x4e00 && code <= 0x9fff) cjk++;
+    else if (VI_DIACRITICS.test(ch)) { viDia++; latin++; }
+    else if (/[A-Za-z]/.test(ch)) latin++;
   }
-  if (jp > 0 && jp >= latin / 3) return 'ja';
-  if (latin > 0) return 'vi';
+  if (kana > 0) return 'ja';
+  if (hangul > 0) return 'ko';
+  if (cjk > 0 && cjk >= latin / 3) return normalizeLang(fallback) === 'ja' ? 'ja' : 'zh';
+  if (viDia > 0) return 'vi';
+  if (latin > 0) return normalizeLang(fallback) === 'vi' ? 'vi' : 'en';
   return normalizeLang(fallback);
 }
 
 function oppositeLang(lang) {
-  return normalizeLang(lang) === 'ja' ? 'vi' : 'ja';
+  return normalizeLang(lang) === 'vi' ? 'ja' : 'vi';
 }
 
 function nowTimeStr() {
@@ -140,7 +159,16 @@ async function translateText(text, sourceLang, targetLang, env) {
 4. 出力形式:
 - 完成した日本語訳のみを出力し、前置き・解説・余分な引用符は一切含めないこと。`;
 
-  const systemPrompt = dst === 'vi' ? JA_TO_VI_PROMPT : VI_TO_JA_PROMPT;
+  const GENERIC_PROMPT = `You are a professional multilingual translator specializing in IT, business, and workplace communication.
+Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LABELS[dst] || dst}.
+1. Preserve 100% of the original meaning, tense, dates, and technical/business terms without hallucinating or omitting details.
+2. Adapt honorifics and workplace tone naturally for the target language (${LANG_LABELS[dst] || dst}).
+3. Keep common IT terms (API, Server, Database, Deploy, Bug), proper brand/person names (romanize Asian names if translating into Vietnamese/English), line breaks, and any __GLOSS_0__, __GLOSS_1__ tokens intact.
+4. Return ONLY the final translated text with no greetings, explanations, or extra quotes.`;
+
+  const systemPrompt = (src === 'ja' && dst === 'vi')
+    ? JA_TO_VI_PROMPT
+    : (dst === 'ja' ? VI_TO_JA_PROMPT : GENERIC_PROMPT);
 
   // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
   if (env.OPENAI_API_KEY) {
@@ -581,15 +609,39 @@ export class RoomHub {
       return new Response(null, { status: 101, webSocket: client });
     }
 
+const PLAN_LIMITS = {
+  free: 15,
+  pro: 60,
+  business: 240,
+};
+
+function normalizePlan(p) {
+  const k = String(p || 'free').trim().toLowerCase();
+  return PLAN_LIMITS[k] ? k : 'free';
+}
+
+function resolveDurationMinutes(plan, requested) {
+  const maxMin = PLAN_LIMITS[normalizePlan(plan)] || 15;
+  const req = Number(requested);
+  if (Number.isFinite(req) && req >= 5) {
+    return Math.min(maxMin, Math.round(req));
+  }
+  return maxMin;
+}
+
     if (url.pathname.endsWith('/init') && request.method === 'POST') {
       const body = await request.json();
       const pwd = (body.password || '').trim();
+      const plan = normalizePlan(body.plan);
+      const durationLimitMinutes = resolveDurationMinutes(plan, body.durationLimitMinutes);
       const roomInfo = {
         code: normalizeCode(body.code),
         language: body.language || 'Tiếng Việt',
         hostName: (body.hostName || '').trim() || 'Chủ phòng',
         password: pwd,
         hasPassword: Boolean(pwd),
+        plan,
+        durationLimitMinutes,
         createdAt: Date.now(),
         active: true,
       };
@@ -599,8 +651,22 @@ export class RoomHub {
         language: roomInfo.language,
         hostName: roomInfo.hostName,
         hasPassword: roomInfo.hasPassword,
+        plan: roomInfo.plan,
+        durationLimitMinutes: roomInfo.durationLimitMinutes,
         createdAt: roomInfo.createdAt,
       });
+    }
+
+    if (url.pathname.endsWith('/upgrade') && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (!info) return jsonResponse({ ok: false, error: 'Phòng không tồn tại.' }, 404);
+      const body = await request.json().catch(() => ({}));
+      const plan = normalizePlan(body.plan);
+      const durationLimitMinutes = resolveDurationMinutes(plan, body.durationLimitMinutes);
+      const updated = { ...info, plan, durationLimitMinutes };
+      await this.state.storage.put('roomInfo', updated);
+      this.broadcast({ type: 'plan-upgraded', plan, durationLimitMinutes });
+      return jsonResponse({ ok: true, plan, durationLimitMinutes });
     }
 
     if (url.pathname.endsWith('/verify') && request.method === 'POST') {
@@ -648,11 +714,24 @@ export class RoomHub {
         hostName: item.hostName || 'Chủ phòng',
         language: item.language || 'Tiếng Việt',
         hasPassword: Boolean(item.hasPassword),
+        plan: item.plan || 'free',
+        durationLimitMinutes: item.durationLimitMinutes || 15,
         participants: 0,
         maxParticipants: MAX_PARTICIPANTS,
         createdAt: item.createdAt || Date.now(),
       };
       await this.state.storage.put('lobbyRooms', map);
+      return jsonResponse({ ok: true });
+    }
+
+    if (url.pathname.endsWith('/lobby-upgrade') && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const map = (await this.state.storage.get('lobbyRooms')) || {};
+      if (body.code && map[body.code]) {
+        map[body.code].plan = body.plan || map[body.code].plan;
+        map[body.code].durationLimitMinutes = body.durationLimitMinutes || map[body.code].durationLimitMinutes;
+        await this.state.storage.put('lobbyRooms', map);
+      }
       return jsonResponse({ ok: true });
     }
 
@@ -687,6 +766,8 @@ export class RoomHub {
         language: info?.language || 'Tiếng Việt',
         hostName: info?.hostName || '',
         hasPassword: Boolean(info?.hasPassword),
+        plan: info?.plan || 'free',
+        durationLimitMinutes: info?.durationLimitMinutes || 15,
         participants: count,
         maxParticipants: MAX_PARTICIPANTS,
         isFull: count >= MAX_PARTICIPANTS,
@@ -832,10 +913,12 @@ export default {
       const language = body.language || 'Tiếng Việt';
       const hostName = (body.hostName || '').trim() || 'Chủ phòng';
       const password = (body.password || '').trim();
+      const plan = body.plan || 'free';
+      const durationLimitMinutes = body.durationLimitMinutes;
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
       const initRes = await stub.fetch('https://room/init', {
         method: 'POST',
-        body: JSON.stringify({ code, language, hostName, password }),
+        body: JSON.stringify({ code, language, hostName, password, plan, durationLimitMinutes }),
       });
       const info = await initRes.json();
       const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
@@ -983,6 +1066,18 @@ export default {
       if (action === 'verify' && request.method === 'POST') {
         return stub.fetch('https://room/verify', { method: 'POST', body: await request.text() });
       }
+      if (action === 'upgrade' && request.method === 'POST') {
+        const upRes = await stub.fetch('https://room/upgrade', { method: 'POST', body: await request.text() });
+        const upData = await upRes.clone().json().catch(() => ({}));
+        if (upData.ok) {
+          const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
+          await lobby.fetch('https://room/lobby-upgrade', {
+            method: 'POST',
+            body: JSON.stringify({ code, plan: upData.plan, durationLimitMinutes: upData.durationLimitMinutes }),
+          });
+        }
+        return upRes;
+      }
       if (action === 'metrics' && request.method === 'GET') return stub.fetch('https://room/metrics');
       if (action === 'transcript' && request.method === 'GET') return stub.fetch('https://room/transcript');
       if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch('https://room/transcript.txt');
@@ -1008,7 +1103,8 @@ export default {
         if (!text) return jsonResponse({ error: 'Nội dung trống' }, 400);
 
         const src = detectLang(text, req.langHint);
-        const dst = oppositeLang(src);
+        const requestedDst = req.targetLang ? normalizeLang(req.targetLang) : '';
+        const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src);
         const tr = await translateText(text, src, dst, env);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),

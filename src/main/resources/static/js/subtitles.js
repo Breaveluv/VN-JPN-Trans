@@ -12,6 +12,112 @@
   var nameGateInput = document.getElementById('nameGateInput');
   var selfNameTag = document.getElementById('selfNameTag');
   var selfAvatar = document.getElementById('selfAvatar');
+  var selfHostBadge = document.getElementById('selfHostBadge');
+  var partnerNameTag = document.getElementById('partnerNameTag');
+  var partnerHostBadge = document.getElementById('partnerHostBadge');
+
+  var urlParams = new URLSearchParams(window.location.search);
+  var isHost = urlParams.get('host') === '1' || sessionStorage.getItem('jpvn.host.' + roomCode) === '1';
+  if (isHost) {
+    sessionStorage.setItem('jpvn.host.' + roomCode, '1');
+    if (selfHostBadge) selfHostBadge.classList.remove('hidden');
+  } else {
+    var hostNameAttr = roomRoot.getAttribute('data-host-name') || '';
+    if (hostNameAttr && partnerNameTag) partnerNameTag.textContent = hostNameAttr;
+    if (partnerHostBadge) partnerHostBadge.classList.remove('hidden');
+  }
+
+  var PLANS = {
+    free: { name: 'Free', maxMinutes: 15 },
+    pro: { name: 'Pro', maxMinutes: 60 },
+    business: { name: 'Business', maxMinutes: 240 }
+  };
+  var roomPlan = (roomRoot.getAttribute('data-plan') || 'free').toLowerCase();
+  if (!PLANS[roomPlan]) roomPlan = 'free';
+  var roomCreatedAt = Number(roomRoot.getAttribute('data-created-at')) || Date.now();
+  var roomDurationMinutes = Number(roomRoot.getAttribute('data-duration-limit')) || PLANS[roomPlan].maxMinutes;
+  var meetingTimerBadge = document.getElementById('meetingTimerBadge');
+  var meetingTimerValue = document.getElementById('meetingTimerValue');
+  var upgradeInRoomBtn = document.getElementById('upgradeInRoomBtn');
+  var timeLimitModal = document.getElementById('timeLimitModal');
+  var timeLimitUpgradeBtn = document.getElementById('timeLimitUpgradeBtn');
+  var planModal = document.getElementById('planModal');
+  var closePlanModalBtn = document.getElementById('closePlanModalBtn');
+  var planModalNote = document.getElementById('planModalNote');
+  var meetingExpired = false;
+
+  function formatCountdown(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var r = s % 60;
+    var mm = (m < 10 ? '0' : '') + m;
+    var ss = (r < 10 ? '0' : '') + r;
+    return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+  }
+  function renderPlanModalCards() {
+    document.querySelectorAll('#planModal .plan-card').forEach(function (card) {
+      var p = card.getAttribute('data-plan');
+      var isCur = p === roomPlan;
+      card.classList.toggle('active', isCur);
+      var btn = card.querySelector('.choose-plan-btn');
+      if (btn) {
+        btn.disabled = isCur;
+        btn.textContent = isCur ? '✓ Đang áp dụng' : ('Nâng cấp ' + PLANS[p].name);
+      }
+    });
+  }
+  function tickTimer() {
+    var rem = Math.max(0, Math.ceil((roomCreatedAt + roomDurationMinutes * 60 * 1000 - Date.now()) / 1000));
+    if (meetingTimerValue) meetingTimerValue.textContent = formatCountdown(rem);
+    if (meetingTimerBadge) {
+      meetingTimerBadge.classList.toggle('warn', rem > 0 && rem <= 120);
+      meetingTimerBadge.classList.toggle('expired', rem === 0);
+    }
+    if (rem === 0 && !meetingExpired) {
+      meetingExpired = true;
+      if (timeLimitModal) timeLimitModal.classList.remove('hidden');
+    } else if (rem > 0 && meetingExpired) {
+      meetingExpired = false;
+      if (timeLimitModal) timeLimitModal.classList.add('hidden');
+    }
+  }
+  renderPlanModalCards();
+  tickTimer();
+  setInterval(tickTimer, 1000);
+
+  function openPlanModal() { renderPlanModalCards(); if (planModal) planModal.classList.remove('hidden'); }
+  if (upgradeInRoomBtn) upgradeInRoomBtn.addEventListener('click', openPlanModal);
+  if (timeLimitUpgradeBtn) timeLimitUpgradeBtn.addEventListener('click', function () {
+    if (timeLimitModal) timeLimitModal.classList.add('hidden');
+    openPlanModal();
+  });
+  if (closePlanModalBtn) closePlanModalBtn.addEventListener('click', function () {
+    if (planModal) planModal.classList.add('hidden');
+    if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
+  });
+  document.querySelectorAll('#planModal .choose-plan-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var chosen = btn.getAttribute('data-plan') || 'pro';
+      var info = PLANS[chosen] || PLANS.pro;
+      localStorage.setItem('jpvn.userPlan', chosen);
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          roomPlan = (d && d.plan) || chosen;
+          roomDurationMinutes = (d && d.durationLimitMinutes) || info.maxMinutes;
+          meetingExpired = false;
+          renderPlanModalCards();
+          tickTimer();
+          if (planModalNote) planModalNote.textContent = '✓ Đã nâng cấp lên gói ' + PLANS[roomPlan].name + ' (' + roomDurationMinutes + ' phút)!';
+          setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 600);
+        });
+    });
+  });
 
   function applySelfName() {
     var shown = displayName || 'Bạn';

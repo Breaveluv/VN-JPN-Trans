@@ -32,27 +32,79 @@ public class RoomService {
         this.roomRepository = roomRepository;
     }
 
+    public static int maxMinutesForPlan(String plan) {
+        if (plan == null) return 15;
+        return switch (plan.trim().toLowerCase()) {
+            case "pro" -> 60;
+            case "business" -> 240;
+            default -> 15;
+        };
+    }
+
+    public static String normalizePlan(String plan) {
+        if (plan == null) return "free";
+        String p = plan.trim().toLowerCase();
+        return ("pro".equals(p) || "business".equals(p)) ? p : "free";
+    }
+
     public Room create(String language) {
-        return create(language, "Chủ phòng", "");
+        return create(language, "Chủ phòng", "", "free", 15);
     }
 
     public Room create(String language, String hostName, String password) {
+        return create(language, hostName, password, "free", 15);
+    }
+
+    public Room create(String language, String hostName, String password, String plan, int requestedMinutes) {
         String code;
         do {
             code = randomCode();
         } while (rooms.containsKey(code));
         String safeHost = (hostName == null || hostName.isBlank()) ? "Chủ phòng" : hostName.trim();
         String safePwd = password == null ? "" : password.trim();
-        Room room = new Room(code, language, Instant.now(), safeHost, safePwd);
+        String safePlan = normalizePlan(plan);
+        int maxMin = maxMinutesForPlan(safePlan);
+        int safeDuration = (requestedMinutes >= 5) ? Math.min(maxMin, requestedMinutes) : maxMin;
+        Room room = new Room(code, language, Instant.now(), safeHost, safePwd, safePlan, safeDuration);
         rooms.put(code, room);
         if (roomRepository != null) {
             try {
-                roomRepository.save(new RoomDocument(room.code(), room.language(), safeHost, safePwd, room.createdAt(), true));
+                roomRepository.save(new RoomDocument(room.code(), room.language(), safeHost, safePwd, safePlan, safeDuration, room.createdAt(), true));
             } catch (Exception e) {
                 log.debug("MongoDB unavailable while saving room {}, kept in memory: {}", code, e.getMessage());
             }
         }
         return room;
+    }
+
+    public Optional<Room> upgradePlan(String code, String newPlan, int requestedMinutes) {
+        String normalized = normalize(code);
+        return find(normalized).map(existing -> {
+            String safePlan = normalizePlan(newPlan);
+            int maxMin = maxMinutesForPlan(safePlan);
+            int safeDuration = (requestedMinutes >= 5) ? Math.min(maxMin, requestedMinutes) : maxMin;
+            Room updated = new Room(
+                    existing.code(),
+                    existing.language(),
+                    existing.createdAt(),
+                    existing.hostName(),
+                    existing.password(),
+                    safePlan,
+                    safeDuration);
+            rooms.put(normalized, updated);
+            if (roomRepository != null) {
+                try {
+                    roomRepository.findById(normalized).ifPresent(doc -> {
+                        doc.setPlan(safePlan);
+                        doc.setDurationLimitMinutes(safeDuration);
+                        roomRepository.save(doc);
+                    });
+                } catch (Exception e) {
+                    log.debug("MongoDB unavailable while upgrading room {}: {}", normalized, e.getMessage());
+                }
+            }
+            return updated;
+        });
     }
 
     public List<Room> listActive() {

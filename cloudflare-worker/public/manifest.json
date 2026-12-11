@@ -1,0 +1,10 @@
+{
+  "name": "JP-VN Translate · Phiên dịch hội thoại 5 ngôn ngữ",
+  "short_name": "JP-VN AI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E1116",
+  "theme_color": "#0E1116",
+  "orientation": "portrait-primary",
+  "description": "Phiên dịch hội thoại video thời gian thực 5 ngôn ngữ (Việt, Nhật, Anh, Hàn, Trung), luyện nói AI và dịch tài liệu."
+}

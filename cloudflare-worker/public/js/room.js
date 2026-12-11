@@ -28,9 +28,161 @@
   var gateError = document.getElementById('gateError');
   var selfNameTag = document.getElementById('selfNameTag');
   var selfAvatar = document.getElementById('selfAvatar');
+  var selfHostBadge = document.getElementById('selfHostBadge');
   var partnerNameTag = document.getElementById('partnerNameTag');
   var partnerAvatar = document.getElementById('partnerAvatar');
+  var partnerHostBadge = document.getElementById('partnerHostBadge');
   var roomRequiresPassword = false;
+
+  var isHost = params.get('host') === '1' || sessionStorage.getItem('jpvn.host.' + roomCode) === '1';
+  if (isHost) {
+    sessionStorage.setItem('jpvn.host.' + roomCode, '1');
+    if (selfHostBadge) selfHostBadge.classList.remove('hidden');
+  }
+
+  var headerPlanBtn = document.getElementById('headerPlanBtn');
+  var upgradeInRoomBtn = document.getElementById('upgradeInRoomBtn');
+  var meetingTimerBadge = document.getElementById('meetingTimerBadge');
+  var meetingTimerValue = document.getElementById('meetingTimerValue');
+  var timeLimitModal = document.getElementById('timeLimitModal');
+  var timeLimitDesc = document.getElementById('timeLimitDesc');
+  var timeLimitUpgradeBtn = document.getElementById('timeLimitUpgradeBtn');
+  var timeLimitExportBtn = document.getElementById('timeLimitExportBtn');
+  var timeLimitLeaveBtn = document.getElementById('timeLimitLeaveBtn');
+  var planModal = document.getElementById('planModal');
+  var closePlanModalBtn = document.getElementById('closePlanModalBtn');
+  var planModalNote = document.getElementById('planModalNote');
+
+  var PLANS = {
+    free: { name: 'Free', maxMinutes: 15, badge: '✨ Gói Free · 15p', cls: '' },
+    pro: { name: 'Pro', maxMinutes: 60, badge: '⚡ Gói Pro · 60p', cls: 'pro' },
+    business: { name: 'Business', maxMinutes: 240, badge: '💎 Business · 4 giờ', cls: 'business' }
+  };
+  var roomPlan = (localStorage.getItem('jpvn.userPlan') || 'free').toLowerCase();
+  if (!PLANS[roomPlan]) roomPlan = 'free';
+  var roomCreatedAt = Date.now();
+  var roomDurationMinutes = PLANS[roomPlan].maxMinutes;
+  var meetingTimerId = null;
+  var meetingExpired = false;
+  var twoMinWarnShown = false;
+
+  if (timeLimitExportBtn) {
+    timeLimitExportBtn.href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt';
+  }
+
+  function renderPlanBadges() {
+    var info = PLANS[roomPlan] || PLANS.free;
+    if (headerPlanBtn) {
+      headerPlanBtn.textContent = info.badge;
+      headerPlanBtn.className = 'plan-pill' + (info.cls ? (' ' + info.cls) : '');
+    }
+    document.querySelectorAll('#planModal .plan-card').forEach(function (card) {
+      var p = card.getAttribute('data-plan');
+      var isCur = p === roomPlan;
+      card.classList.toggle('active', isCur);
+      var btn = card.querySelector('.choose-plan-btn');
+      if (btn) {
+        btn.disabled = isCur;
+        btn.textContent = isCur ? '✓ Đang áp dụng' : ('Nâng cấp ' + PLANS[p].name);
+      }
+    });
+  }
+
+  function formatCountdown(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var r = s % 60;
+    var mm = (m < 10 ? '0' : '') + m;
+    var ss = (r < 10 ? '0' : '') + r;
+    return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+  }
+
+  function tickMeetingTimer() {
+    var endAt = roomCreatedAt + roomDurationMinutes * 60 * 1000;
+    var remSec = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    if (meetingTimerValue) meetingTimerValue.textContent = formatCountdown(remSec);
+    if (meetingTimerBadge) {
+      meetingTimerBadge.classList.toggle('warn', remSec > 0 && remSec <= 120);
+      meetingTimerBadge.classList.toggle('expired', remSec === 0);
+    }
+    if (remSec > 0 && remSec <= 120 && !twoMinWarnShown) {
+      twoMinWarnShown = true;
+      showAlert('⏰ Phiên họp còn dưới 2 phút (giới hạn ' + roomDurationMinutes + ' phút). Bấm "✨ Nâng cấp" để gia hạn ngay!');
+    }
+    if (remSec === 0 && !meetingExpired) {
+      meetingExpired = true;
+      stopMic();
+      if (timeLimitDesc) {
+        timeLimitDesc.textContent = 'Phòng ' + roomCode + ' đã hết giới hạn ' + roomDurationMinutes + ' phút của gói ' + (PLANS[roomPlan] ? PLANS[roomPlan].name : 'Free') + '. Nâng cấp gói để gia hạn thêm thời gian ngay lập tức!';
+      }
+      if (timeLimitModal) timeLimitModal.classList.remove('hidden');
+    } else if (remSec > 0 && meetingExpired) {
+      meetingExpired = false;
+      if (timeLimitModal) timeLimitModal.classList.add('hidden');
+    }
+  }
+
+  function startMeetingTimer() {
+    renderPlanBadges();
+    tickMeetingTimer();
+    if (meetingTimerId) clearInterval(meetingTimerId);
+    meetingTimerId = setInterval(tickMeetingTimer, 1000);
+  }
+
+  function openPlanModal() {
+    renderPlanBadges();
+    if (planModal) planModal.classList.remove('hidden');
+  }
+  if (headerPlanBtn) headerPlanBtn.addEventListener('click', openPlanModal);
+  if (upgradeInRoomBtn) upgradeInRoomBtn.addEventListener('click', openPlanModal);
+  if (timeLimitUpgradeBtn) timeLimitUpgradeBtn.addEventListener('click', function () {
+    if (timeLimitModal) timeLimitModal.classList.add('hidden');
+    openPlanModal();
+  });
+  if (timeLimitLeaveBtn) timeLimitLeaveBtn.addEventListener('click', function () {
+    if (leaveRoomBtn) leaveRoomBtn.click();
+  });
+  if (closePlanModalBtn) closePlanModalBtn.addEventListener('click', function () {
+    if (planModal) planModal.classList.add('hidden');
+    if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
+  });
+  if (planModal) {
+    planModal.addEventListener('click', function (e) {
+      if (e.target === planModal) {
+        planModal.classList.add('hidden');
+        if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
+      }
+    });
+  }
+  document.querySelectorAll('#planModal .choose-plan-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var chosen = btn.getAttribute('data-plan') || 'pro';
+      var info = PLANS[chosen] || PLANS.pro;
+      localStorage.setItem('jpvn.userPlan', chosen);
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          roomPlan = (d && d.plan) || chosen;
+          roomDurationMinutes = (d && d.durationLimitMinutes) || info.maxMinutes;
+          meetingExpired = false;
+          twoMinWarnShown = false;
+          renderPlanBadges();
+          tickMeetingTimer();
+          clearAlert();
+          if (planModalNote) {
+            planModalNote.textContent = '✓ Đã nâng cấp phòng lên gói ' + PLANS[roomPlan].name + ' (' + roomDurationMinutes + ' phút)!';
+          }
+          setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 650);
+        })
+        .catch(function () { showAlert('Không thể cập nhật gói lúc này.'); });
+    });
+  });
+  startMeetingTimer();
 
   function applySelfName() {
     var shown = displayName || 'Bạn';
@@ -38,11 +190,15 @@
     if (selfAvatar) selfAvatar.textContent = shown.slice(0, 1).toUpperCase();
   }
 
-  function applyPartnerName(name) {
-    if (!name) return;
-    partnerDisplayName = name;
-    if (partnerNameTag) partnerNameTag.textContent = name;
-    if (partnerAvatar) partnerAvatar.textContent = name.slice(0, 1).toUpperCase();
+  function applyPartnerName(name, partnerIsHost) {
+    if (name) {
+      partnerDisplayName = name;
+      if (partnerNameTag) partnerNameTag.textContent = name;
+      if (partnerAvatar) partnerAvatar.textContent = name.slice(0, 1).toUpperCase();
+    }
+    if (partnerHostBadge && typeof partnerIsHost === 'boolean') {
+      partnerHostBadge.classList.toggle('hidden', !partnerIsHost);
+    }
   }
 
   function openJoinGate(needPassword) {
@@ -89,7 +245,7 @@
             localStorage.setItem('jpvn.displayName', val);
             applySelfName();
             if (nameGateModal) nameGateModal.classList.add('hidden');
-            sendSignal({ type: 'peer-info', name: displayName });
+            sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
           });
         return;
       }
@@ -97,7 +253,7 @@
       localStorage.setItem('jpvn.displayName', val);
       applySelfName();
       if (nameGateModal) nameGateModal.classList.add('hidden');
-      sendSignal({ type: 'peer-info', name: displayName });
+      sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
     });
   }
 
@@ -107,9 +263,32 @@
     sessionStorage.setItem('jpvn.clientId', clientId);
   }
 
+  var LANG_INFO = {
+    vi: { label: 'Tiếng Việt', speech: 'vi-VN', cjk: false },
+    ja: { label: '日本語', speech: 'ja-JP', cjk: true },
+    en: { label: 'English', speech: 'en-US', cjk: false },
+    ko: { label: '한국어', speech: 'ko-KR', cjk: true },
+    zh: { label: '中文', speech: 'zh-CN', cjk: true }
+  };
+
+  function toLangCode(val) {
+    var l = (val || '').trim().toLowerCase();
+    if (l === 'ja' || l.indexOf('日本') !== -1 || l.indexOf('nhật') !== -1) return 'ja';
+    if (l === 'en' || l.indexOf('english') !== -1 || l.indexOf('anh') !== -1) return 'en';
+    if (l === 'ko' || l.indexOf('한국') !== -1 || l.indexOf('hàn') !== -1) return 'ko';
+    if (l === 'zh' || l.indexOf('中文') !== -1 || l.indexOf('trung') !== -1) return 'zh';
+    return 'vi';
+  }
+
   var initialLang = params.get('lang') || 'Tiếng Việt';
-  var selfIsJp = initialLang === '日本語';
-  var selfLangCode = selfIsJp ? 'ja' : 'vi';
+  var selfLangCode = toLangCode(initialLang);
+  var targetLangCode = selfLangCode === 'vi' ? 'ja' : 'vi';
+  var selfIsJp = selfLangCode === 'ja';
+
+  var selfLangSelect = document.getElementById('selfLangSelect');
+  var targetLangSelect = document.getElementById('targetLangSelect');
+  if (selfLangSelect) selfLangSelect.value = selfLangCode;
+  if (targetLangSelect) targetLangSelect.value = targetLangCode;
 
   document.title = 'Phòng ' + roomCode + ' · JP-VN';
   document.getElementById('roomCodeText').textContent = roomCode;
@@ -118,15 +297,15 @@
   if (exportTxtLink) exportTxtLink.href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt';
 
   function syncLangLabels() {
-    var selfText = selfIsJp ? '日本語' : 'Tiếng Việt';
-    var partnerText = selfIsJp ? 'Tiếng Việt' : '日本語';
-    document.getElementById('selfLangLabel').textContent = selfText;
-    document.getElementById('selfLangLabel').className = selfIsJp ? 'jp' : '';
-    document.getElementById('partnerLangLabel').textContent = partnerText;
-    document.getElementById('partnerLangLabel').className = selfIsJp ? '' : 'jp';
-    document.getElementById('langSwitchText').textContent = 'Nghe: ' + selfText;
-    document.getElementById('origColTitle').textContent = 'Bản gốc · ' + selfText;
-    document.getElementById('transColTitle').textContent = 'Bản dịch · ' + partnerText;
+    selfIsJp = selfLangCode === 'ja';
+    var sInfo = LANG_INFO[selfLangCode] || LANG_INFO.vi;
+    var tInfo = LANG_INFO[targetLangCode] || LANG_INFO.ja;
+    document.getElementById('selfLangLabel').textContent = sInfo.label;
+    document.getElementById('selfLangLabel').className = sInfo.cjk ? 'jp' : '';
+    document.getElementById('partnerLangLabel').textContent = tInfo.label;
+    document.getElementById('partnerLangLabel').className = tInfo.cjk ? 'jp' : '';
+    document.getElementById('origColTitle').textContent = 'Bản gốc · ' + sInfo.label;
+    document.getElementById('transColTitle').textContent = 'Bản dịch · ' + tInfo.label;
   }
   syncLangLabels();
 
@@ -458,6 +637,13 @@
     .then(function (data) {
       if (!data) return;
       cloudAsrEnabled = !!data.cloudAsrEnabled;
+      if (data.createdAt) roomCreatedAt = data.createdAt;
+      if (data.plan && PLANS[data.plan]) roomPlan = data.plan;
+      if (data.durationLimitMinutes) roomDurationMinutes = Number(data.durationLimitMinutes);
+      if (!isHost && data.hostName && !partnerDisplayName) {
+        applyPartnerName(data.hostName, true);
+      }
+      startMeetingTimer();
       if (!data.exists) {
         showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
       } else if (data.isFull) {
@@ -493,13 +679,14 @@
     })
     .catch(function () {});
 
-  // F05: Đọc bản dịch bằng giọng nói (TTS)
+  // F05: Đọc bản dịch bằng giọng nói (TTS) hỗ trợ 5 ngôn ngữ VI / JA / EN / KO / ZH
   function speakTranslation(text, targetLang) {
     if (!ttsEnabled || !text || !window.speechSynthesis) return;
     try {
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(text);
-      u.lang = targetLang === 'ja' ? 'ja-JP' : 'vi-VN';
+      var info = LANG_INFO[targetLang] || LANG_INFO.ja;
+      u.lang = info.speech;
       u.rate = 1.02;
       window.speechSynthesis.speak(u);
     } catch (e) {}
@@ -593,7 +780,7 @@
     ws.onopen = function () {
       wsStatus.textContent = 'WS: Đã kết nối';
       wsStatus.classList.add('ok');
-      if (displayName) sendSignal({ type: 'peer-info', name: displayName });
+      if (displayName) sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
       sendSignal({ type: 'rtc-ready' });
       if (wsPingTimer) clearInterval(wsPingTimer);
       wsPingTimer = setInterval(function () {
@@ -607,16 +794,27 @@
         var payload = JSON.parse(ev.data);
         if (payload.type === 'pong') return;
         if (payload.type === 'peer-info' && payload.senderId !== clientId && payload.name) {
-          applyPartnerName(payload.name);
+          applyPartnerName(payload.name, Boolean(payload.isHost));
           if (!payload.reply && displayName) {
-            sendSignal({ type: 'peer-info', name: displayName, reply: true });
+            sendSignal({ type: 'peer-info', name: displayName, isHost: isHost, reply: true });
           }
+          return;
+        }
+        if (payload.type === 'plan-upgraded') {
+          if (payload.plan && PLANS[payload.plan]) roomPlan = payload.plan;
+          if (payload.durationLimitMinutes) roomDurationMinutes = Number(payload.durationLimitMinutes);
+          meetingExpired = false;
+          twoMinWarnShown = false;
+          renderPlanBadges();
+          tickMeetingTimer();
+          clearAlert();
+          if (timeLimitModal) timeLimitModal.classList.add('hidden');
           return;
         }
         if (payload.type === 'presence') {
           updatePresence(payload.participants);
           if (payload.participants < 2) closeRtc();
-          else if (displayName) sendSignal({ type: 'peer-info', name: displayName });
+          else if (displayName) sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
           return;
         }
         if (payload.type && payload.type.indexOf('rtc-') === 0) {
@@ -756,6 +954,7 @@
         speaker: displayName || 'Bạn',
         senderId: clientId,
         langHint: selfLangCode,
+        targetLang: targetLangCode,
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
       })
@@ -777,17 +976,28 @@
     });
   });
 
-  langSwitchBtn.addEventListener('click', function () {
-    selfIsJp = !selfIsJp;
-    selfLangCode = selfIsJp ? 'ja' : 'vi';
-    syncLangLabels();
-    if (recognition) {
-      var old = recognition;
-      recognition = null;
-      try { old.stop(); } catch (e) {}
-      setTimeout(function () { if (audioStream) startBrowserSpeechRecognition(); }, 250);
-    }
-  });
+  if (selfLangSelect) {
+    selfLangSelect.addEventListener('change', function () {
+      selfLangCode = selfLangSelect.value || 'vi';
+      if (targetLangCode === selfLangCode) {
+        targetLangCode = selfLangCode === 'vi' ? 'ja' : 'vi';
+        if (targetLangSelect) targetLangSelect.value = targetLangCode;
+      }
+      syncLangLabels();
+      if (recognition) {
+        var old = recognition;
+        recognition = null;
+        try { old.stop(); } catch (e) {}
+        setTimeout(function () { if (audioStream) startBrowserSpeechRecognition(); }, 250);
+      }
+    });
+  }
+  if (targetLangSelect) {
+    targetLangSelect.addEventListener('change', function () {
+      targetLangCode = targetLangSelect.value || 'ja';
+      syncLangLabels();
+    });
+  }
 
   function stepDemo() {
     if (!demoEnabled) return;
@@ -876,7 +1086,7 @@
       recognition = new SpeechRec();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = selfIsJp ? 'ja-JP' : 'vi-VN';
+      recognition.lang = (LANG_INFO[selfLangCode] || LANG_INFO.vi).speech;
       recognition.onstart = function () { micStateLabel.textContent = 'Đang nghe (' + recognition.lang + ')'; };
       recognition.onresult = function (event) {
         var interim = '';

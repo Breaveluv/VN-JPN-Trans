@@ -16,6 +16,7 @@
   </a>
   <nav class="nav-links" aria-label="Điều hướng chính">
     <a class="nav-link" th:classappend="${active == 'join' || active == 'room'} ? ' active' : ''" th:href="@{/join}">Phòng hội thoại</a>
+    <a class="nav-link" th:classappend="${active == 'ai-chat'} ? ' active' : ''" th:href="@{/ai-chat}">Nói chuyện với AI</a>
     <a class="nav-link" th:classappend="${active == 'documents'} ? ' active' : ''" th:href="@{/documents}">Dịch tài liệu (F09)</a>
   </nav>
   <div class="masthead-right">

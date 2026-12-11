@@ -34,6 +34,18 @@
 
   <div class="alert hidden" id="mediaAlert" role="alert"></div>
 
+  <div class="modal-backdrop hidden" id="nameGateModal" role="dialog" aria-modal="true" aria-labelledby="nameGateTitle">
+    <form class="panel modal-card" id="nameGateForm">
+      <h2 class="panel-title" id="nameGateTitle">Nhập tên để tham gia phòng</h2>
+      <p class="hint">Tên của bạn sẽ hiển thị trên khung video và trong phụ đề song ngữ.</p>
+      <label class="field">
+        <span>Tên hiển thị <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="nameGateInput" type="text" placeholder="VD: Nguyễn Nam / 田中" maxlength="40" autocomplete="name" required>
+      </label>
+      <button type="submit" class="btn btn-solid">Tham gia phòng</button>
+    </form>
+  </div>
+
   <div class="daily-stage hidden" id="dailyStage"></div>
 
   <div class="stage" id="localStage">
@@ -41,7 +53,7 @@
       <div class="frame">
         <video id="localVideo" class="video-feed hidden" autoplay playsinline muted></video>
         <div class="frame-placeholder" id="selfPlaceholder">
-          <div class="avatar">B</div>
+          <div class="avatar" id="selfAvatar">B</div>
           <span class="cam-off">Camera đang tắt</span>
         </div>
         <div class="wave-meter" id="selfWave" aria-hidden="true">
@@ -49,7 +61,7 @@
         </div>
       </div>
       <figcaption>
-        <span class="tag">Bạn</span>
+        <span class="tag" id="selfNameTag">Bạn</span>
         <span th:class="${selfIsJp} ? 'jp' : ''" th:text="${selfLang}">Tiếng Việt</span>
         <span class="seat-state" id="micStateLabel">Micro đang tắt</span>
       </figcaption>

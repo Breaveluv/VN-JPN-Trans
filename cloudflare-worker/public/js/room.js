@@ -12,6 +12,51 @@
     return;
   }
 
+  var displayName = (params.get('name') || localStorage.getItem('jpvn.displayName') || '').trim();
+  if (displayName) {
+    localStorage.setItem('jpvn.displayName', displayName);
+  }
+  var partnerDisplayName = '';
+
+  var nameGateModal = document.getElementById('nameGateModal');
+  var nameGateForm = document.getElementById('nameGateForm');
+  var nameGateInput = document.getElementById('nameGateInput');
+  var selfNameTag = document.getElementById('selfNameTag');
+  var selfAvatar = document.getElementById('selfAvatar');
+  var partnerNameTag = document.getElementById('partnerNameTag');
+  var partnerAvatar = document.getElementById('partnerAvatar');
+
+  function applySelfName() {
+    var shown = displayName || 'Bạn';
+    if (selfNameTag) selfNameTag.textContent = shown;
+    if (selfAvatar) selfAvatar.textContent = shown.slice(0, 1).toUpperCase();
+  }
+
+  function applyPartnerName(name) {
+    if (!name) return;
+    partnerDisplayName = name;
+    if (partnerNameTag) partnerNameTag.textContent = name;
+    if (partnerAvatar) partnerAvatar.textContent = name.slice(0, 1).toUpperCase();
+  }
+
+  applySelfName();
+  if (!displayName && nameGateModal) {
+    nameGateModal.classList.remove('hidden');
+    if (nameGateInput) setTimeout(function () { nameGateInput.focus(); }, 100);
+  }
+  if (nameGateForm && nameGateInput) {
+    nameGateForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var val = (nameGateInput.value || '').trim();
+      if (!val) return;
+      displayName = val;
+      localStorage.setItem('jpvn.displayName', val);
+      applySelfName();
+      if (nameGateModal) nameGateModal.classList.add('hidden');
+      sendSignal({ type: 'peer-info', name: displayName });
+    });
+  }
+
   var clientId = sessionStorage.getItem('jpvn.clientId');
   if (!clientId) {
     clientId = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : ('c-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8));
@@ -484,6 +529,7 @@
     ws.onopen = function () {
       wsStatus.textContent = 'WS: Đã kết nối';
       wsStatus.classList.add('ok');
+      if (displayName) sendSignal({ type: 'peer-info', name: displayName });
       sendSignal({ type: 'rtc-ready' });
       if (wsPingTimer) clearInterval(wsPingTimer);
       wsPingTimer = setInterval(function () {
@@ -496,9 +542,17 @@
       try {
         var payload = JSON.parse(ev.data);
         if (payload.type === 'pong') return;
+        if (payload.type === 'peer-info' && payload.senderId !== clientId && payload.name) {
+          applyPartnerName(payload.name);
+          if (!payload.reply && displayName) {
+            sendSignal({ type: 'peer-info', name: displayName, reply: true });
+          }
+          return;
+        }
         if (payload.type === 'presence') {
           updatePresence(payload.participants);
           if (payload.participants < 2) closeRtc();
+          else if (displayName) sendSignal({ type: 'peer-info', name: displayName });
           return;
         }
         if (payload.type && payload.type.indexOf('rtc-') === 0) {
@@ -595,7 +649,7 @@
     if (latSec !== null) updateLatency(latSec);
 
     var speakerLabel = ev.senderId
-      ? (ev.senderId === clientId ? 'Bạn' : 'Đối phương')
+      ? (ev.senderId === clientId ? (displayName || 'Bạn') : (ev.speaker || partnerDisplayName || 'Đối phương'))
       : (ev.speaker || 'Bạn');
 
     var origCell = document.createElement('div');
@@ -634,7 +688,7 @@
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         text: text.trim(),
-        speaker: 'Bạn',
+        speaker: displayName || 'Bạn',
         senderId: clientId,
         langHint: selfLangCode,
         provisional: !!provisional,
@@ -725,7 +779,7 @@
         if (blob.size < 1024) return;
         var form = new FormData();
         form.append('audio', blob, 'chunk-' + Date.now() + '.webm');
-        form.append('speaker', 'Bạn');
+        form.append('speaker', displayName || 'Bạn');
         form.append('senderId', clientId);
         form.append('langHint', selfLangCode);
         form.append('utteranceId', genId());

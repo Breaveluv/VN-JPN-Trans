@@ -16,6 +16,7 @@
   </a>
   <nav class="nav-links" aria-label="Điều hướng chính">
     <a class="nav-link active" href="/">Phòng hội thoại</a>
+    <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
     <a class="nav-link" href="/documents.html">Dịch tài liệu (F09)</a>
   </nav>
   <div class="masthead-right">
@@ -36,6 +37,11 @@
         <span class="panel-step">01</span>
       </div>
       <label class="field">
+        <span>Tên của bạn <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="createNameInput" type="text" name="name"
+               placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name" required>
+      </label>
+      <label class="field">
         <span>Ngôn ngữ bạn sẽ nói</span>
         <select id="languageSelect" name="language" class="control">
           <option value="Tiếng Việt">Tiếng Việt</option>
@@ -51,6 +57,11 @@
         <h2 class="panel-title">Vào bằng mã</h2>
         <span class="panel-step">02</span>
       </div>
+      <label class="field">
+        <span>Tên của bạn <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="joinNameInput" type="text" name="name"
+               placeholder="VD: 田中 / Minh Anh" maxlength="40" autocomplete="name" required>
+      </label>
       <label class="field">
         <span>Mã phòng 8 ký tự</span>
         <input class="control code" id="roomCodeInput" type="text" name="code"
@@ -145,6 +156,27 @@
     var input = document.getElementById('roomCodeInput');
     var joinError = document.getElementById('joinError');
     var joinBtn = document.getElementById('joinRoomBtn');
+    var createNameInput = document.getElementById('createNameInput');
+    var joinNameInput = document.getElementById('joinNameInput');
+
+    // Khôi phục và đồng bộ tên người tham gia giữa 2 ô
+    var savedName = localStorage.getItem('jpvn.displayName') || '';
+    if (savedName) {
+      if (createNameInput) createNameInput.value = savedName;
+      if (joinNameInput) joinNameInput.value = savedName;
+    }
+    function syncName(val) {
+      var trimmed = (val || '').trim();
+      if (trimmed) localStorage.setItem('jpvn.displayName', trimmed);
+    }
+    if (createNameInput) createNameInput.addEventListener('input', function () {
+      if (joinNameInput) joinNameInput.value = createNameInput.value;
+      syncName(createNameInput.value);
+    });
+    if (joinNameInput) joinNameInput.addEventListener('input', function () {
+      if (createNameInput) createNameInput.value = joinNameInput.value;
+      syncName(joinNameInput.value);
+    });
 
     if (input) {
       input.addEventListener('input', function () {
@@ -165,17 +197,22 @@
 
     createForm.addEventListener('submit', function (e) {
       e.preventDefault();
+      var name = (createNameInput.value || '').trim();
+      if (!name) { createNameInput.focus(); return; }
+      localStorage.setItem('jpvn.displayName', name);
       var lang = langSelect.value || 'Tiếng Việt';
       createBtn.disabled = true;
       createBtn.textContent = 'Đang tạo phòng…';
       fetch('/api/rooms', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ language: lang })
+        body: JSON.stringify({ language: lang, hostName: name })
       })
         .then(function (r) { return r.json(); })
         .then(function (data) {
-          window.location.href = '/room.html?code=' + encodeURIComponent(data.code) + '&lang=' + encodeURIComponent(lang);
+          window.location.href = '/room.html?code=' + encodeURIComponent(data.code)
+            + '&lang=' + encodeURIComponent(lang)
+            + '&name=' + encodeURIComponent(name);
         })
         .catch(function () {
           createBtn.disabled = false;
@@ -185,6 +222,14 @@
 
     document.getElementById('joinRoomForm').addEventListener('submit', function (e) {
       e.preventDefault();
+      var name = (joinNameInput.value || '').trim();
+      if (!name) {
+        joinError.textContent = 'Vui lòng nhập tên của bạn trước khi vào phòng.';
+        joinError.classList.remove('hidden');
+        joinNameInput.focus();
+        return;
+      }
+      localStorage.setItem('jpvn.displayName', name);
       var code = extractNormalizedCode(input.value);
       if (code.length !== 9) {
         joinError.textContent = 'Mã phòng cần đủ 8 ký tự (VD: K7Q2-MXJ8).';
@@ -206,7 +251,9 @@
           }
           // Tự động chọn ngôn ngữ đối diện với người tạo phòng
           var partnerLang = status.language === '日本語' ? 'Tiếng Việt' : '日本語';
-          window.location.href = '/room.html?code=' + encodeURIComponent(code) + '&lang=' + encodeURIComponent(partnerLang);
+          window.location.href = '/room.html?code=' + encodeURIComponent(code)
+            + '&lang=' + encodeURIComponent(partnerLang)
+            + '&name=' + encodeURIComponent(name);
         })
         .catch(function () {
           joinError.textContent = 'Không thể kết nối máy chủ để kiểm tra phòng.';

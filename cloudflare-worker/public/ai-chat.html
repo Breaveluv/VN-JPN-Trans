@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Nói chuyện với AI · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <nav class="nav-links" aria-label="Điều hướng chính">
+    <a class="nav-link" href="/">Phòng hội thoại</a>
+    <a class="nav-link active" href="/ai-chat.html">Nói chuyện với AI</a>
+    <a class="nav-link" href="/documents.html">Dịch tài liệu (F09)</a>
+  </nav>
+  <div class="masthead-right">
+    <span class="masthead-note">Luyện hội thoại Nhật · Việt cùng AI</span>
+    <span class="pill-badge">AI Partner</span>
+  </div>
+</header>
+
+<main class="hero" style="padding-top:36px">
+  <p class="eyebrow">Luyện hội thoại trực tiếp bằng giọng nói &amp; văn bản</p>
+  <h1 class="display small">Nói chuyện với AI tiếng Nhật.</h1>
+  <p class="lede">Nói tiếng Việt hoặc tiếng Nhật qua micro — AI sẽ phản hồi song ngữ (日本語 + Tiếng Việt), tự đọc giọng Nhật và gợi ý cách diễn đạt tự nhiên.</p>
+
+  <section class="panel" style="margin-bottom:18px">
+    <div class="entry" style="grid-template-columns:1fr 1fr 1fr">
+      <label class="field">
+        <span>Tên của bạn</span>
+        <input class="control" id="aiUserName" type="text" placeholder="VD: Nguyễn Nam" maxlength="40">
+      </label>
+      <label class="field">
+        <span>Vai trò AI</span>
+        <select id="aiScenario" class="control">
+          <option value="colleague">Đồng nghiệp Nhật (Công sở · Desu/Masu)</option>
+          <option value="interview">Nhà tuyển dụng IT Nhật (Phỏng vấn)</option>
+          <option value="client">Đối tác Nhật Bản (Keigo trang trọng)</option>
+          <option value="casual">Bạn bè Nhật (Đời thường thân mật)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Ngôn ngữ bạn nói qua micro</span>
+        <select id="aiMicLang" class="control">
+          <option value="vi-VN">Tiếng Việt (vi-VN)</option>
+          <option value="ja-JP">日本語 (ja-JP)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="control-dock" style="margin-top:4px">
+      <button type="button" class="dock-btn" id="aiMicBtn">
+        <span id="aiMicText">🎤 Bấm để nói với AI</span>
+      </button>
+      <button type="button" class="dock-btn active" id="aiTtsBtn">
+        <span id="aiTtsText">🔊 Tự đọc giọng Nhật: Bật</span>
+      </button>
+      <button type="button" class="dock-btn" id="aiResetBtn">Làm mới cuộc trò chuyện</button>
+      <span class="dock-meta" id="aiStatus">Sẵn sàng</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="chat-log" id="aiChatLog" style="max-height:420px;min-height:240px">
+      <div class="chat-msg bot">
+        <div><strong>AI (田中):</strong> Xin chào! Bấm <strong>🎤 Bấm để nói với AI</strong> hoặc gõ bên dưới để bắt đầu luyện hội thoại Nhật ↔ Việt nhé.</div>
+        <div class="jp-reply">こんにちは！マイクボタンを押して話すか、下に入力して日本語会話を始めましょう。</div>
+      </div>
+    </div>
+
+    <form class="quick-send" id="aiSendForm" style="border-top:none;padding:0;background:transparent">
+      <input class="control" id="aiTextInput" type="text" placeholder="Nói qua micro hoặc gõ tiếng Việt / 日本語…" autocomplete="off">
+      <button type="submit" class="btn btn-solid" id="aiSendBtn">Gửi</button>
+    </form>
+  </section>
+</main>
+
+<script>
+  (function () {
+    var nameInput = document.getElementById('aiUserName');
+    var scenarioSelect = document.getElementById('aiScenario');
+    var micLangSelect = document.getElementById('aiMicLang');
+    var micBtn = document.getElementById('aiMicBtn');
+    var micText = document.getElementById('aiMicText');
+    var ttsBtn = document.getElementById('aiTtsBtn');
+    var ttsText = document.getElementById('aiTtsText');
+    var resetBtn = document.getElementById('aiResetBtn');
+    var statusEl = document.getElementById('aiStatus');
+    var logEl = document.getElementById('aiChatLog');
+    var form = document.getElementById('aiSendForm');
+    var textInput = document.getElementById('aiTextInput');
+    var sendBtn = document.getElementById('aiSendBtn');
+
+    var savedName = localStorage.getItem('jpvn.displayName') || '';
+    if (savedName) nameInput.value = savedName;
+    nameInput.addEventListener('input', function () {
+      if (nameInput.value.trim()) localStorage.setItem('jpvn.displayName', nameInput.value.trim());
+    });
+
+    var autoTts = true;
+    var history = [];
+    var recognition = null;
+    var listening = false;
+
+    ttsBtn.addEventListener('click', function () {
+      autoTts = !autoTts;
+      ttsBtn.classList.toggle('active', autoTts);
+      ttsText.textContent = autoTts ? '🔊 Tự đọc giọng Nhật: Bật' : '🔇 Tự đọc giọng Nhật: Tắt';
+      if (!autoTts && window.speechSynthesis) window.speechSynthesis.cancel();
+    });
+
+    function speakJa(text) {
+      if (!autoTts || !text || !window.speechSynthesis) return;
+      try {
+        window.speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ja-JP';
+        u.rate = 0.98;
+        window.speechSynthesis.speak(u);
+      } catch (e) {}
+    }
+
+    function appendUserMsg(text) {
+      var div = document.createElement('div');
+      div.className = 'chat-msg user';
+      var who = (nameInput.value || '').trim() || 'Bạn';
+      div.textContent = who + ': ' + text;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function appendAiMsg(res) {
+      var div = document.createElement('div');
+      div.className = 'chat-msg bot';
+      var ja = document.createElement('div');
+      ja.className = 'jp';
+      ja.style.fontSize = '17px';
+      ja.textContent = res.replyJa || '';
+      var vi = document.createElement('div');
+      vi.className = 'jp-reply';
+      vi.style.fontFamily = 'var(--sans)';
+      vi.textContent = '🇻🇳 ' + (res.replyVi || '');
+      div.appendChild(ja);
+      div.appendChild(vi);
+      if (res.tipVi) {
+        var tip = document.createElement('div');
+        tip.style.marginTop = '6px';
+        tip.style.fontSize = '12px';
+        tip.style.color = 'var(--amber-2)';
+        tip.textContent = '💡 ' + res.tipVi;
+        div.appendChild(tip);
+      }
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function sendMessage(text) {
+      var clean = (text || '').trim();
+      if (!clean) return;
+      appendUserMsg(clean);
+      sendBtn.disabled = true;
+      statusEl.textContent = 'AI đang trả lời…';
+
+      fetch('/api/ai/converse', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          message: clean,
+          scenario: scenarioSelect.value,
+          userName: (nameInput.value || '').trim() || 'Bạn',
+          history: history
+        })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (res.error) {
+            statusEl.textContent = res.error;
+            return;
+          }
+          history.push({ role: 'user', content: clean });
+          history.push({ role: 'assistant', content: res.replyJa || '' });
+          if (history.length > 16) history = history.slice(-16);
+          appendAiMsg(res);
+          speakJa(res.replyJa);
+          statusEl.textContent = 'Sẵn sàng';
+        })
+        .catch(function () { statusEl.textContent = 'Lỗi kết nối AI'; })
+        .finally(function () { sendBtn.disabled = false; });
+    }
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var val = textInput.value.trim();
+      if (!val) return;
+      textInput.value = '';
+      sendMessage(val);
+    });
+
+    resetBtn.addEventListener('click', function () {
+      history = [];
+      logEl.innerHTML = '<div class="cap-empty" style="padding:20px">Đã làm mới cuộc trò chuyện. Hãy nói hoặc nhập câu chào để bắt đầu!</div>';
+      statusEl.textContent = 'Đã làm mới';
+    });
+
+    micBtn.addEventListener('click', function () {
+      var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        statusEl.textContent = 'Trình duyệt không hỗ trợ Web Speech API (dùng Chrome/Edge)';
+        return;
+      }
+      if (listening && recognition) {
+        recognition.stop();
+        return;
+      }
+      recognition = new SpeechRec();
+      recognition.lang = micLangSelect.value || 'vi-VN';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+
+      recognition.onstart = function () {
+        listening = true;
+        micBtn.classList.add('live-on');
+        micText.textContent = '⏹ Đang nghe… (nói xong tự gửi)';
+        statusEl.textContent = 'Đang nghe (' + recognition.lang + ')';
+      };
+      recognition.onresult = function (ev) {
+        var transcript = '';
+        var isFinal = false;
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          transcript += ev.results[i][0].transcript;
+          if (ev.results[i].isFinal) isFinal = true;
+        }
+        textInput.value = transcript;
+        if (isFinal && transcript.trim()) {
+          textInput.value = '';
+          sendMessage(transcript.trim());
+        }
+      };
+      recognition.onerror = function () { statusEl.textContent = 'Không nghe rõ, thử lại nhé'; };
+      recognition.onend = function () {
+        listening = false;
+        micBtn.classList.remove('live-on');
+        micText.textContent = '🎤 Bấm để nói với AI';
+      };
+      recognition.start();
+    });
+  })();
+</script>
+</body>
+</html>

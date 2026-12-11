@@ -9,11 +9,16 @@
   <p class="lede">Hai người vào cùng một phòng trên trình duyệt. Hệ thống nhận dạng lời nói, dịch hai chiều và hiển thị phụ đề song ngữ dưới 2 giây.</p>
 
   <div class="entry">
-    <form th:action="@{/rooms}" method="post" class="panel">
+    <form th:action="@{/rooms}" method="post" class="panel" id="createRoomForm">
       <div class="panel-head">
         <h2 class="panel-title">Tạo phòng mới</h2>
         <span class="panel-step">01</span>
       </div>
+      <label class="field">
+        <span>Tên của bạn <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="createNameInput" type="text" name="name"
+               placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name" required>
+      </label>
       <label class="field">
         <span>Ngôn ngữ bạn sẽ nói</span>
         <select name="language" class="control">
@@ -24,11 +29,16 @@
       <button type="submit" class="btn btn-solid">Tạo phòng ngay</button>
     </form>
 
-    <form th:action="@{/rooms/join}" method="post" class="panel">
+    <form th:action="@{/rooms/join}" method="post" class="panel" id="joinRoomForm">
       <div class="panel-head">
         <h2 class="panel-title">Vào bằng mã</h2>
         <span class="panel-step">02</span>
       </div>
+      <label class="field">
+        <span>Tên của bạn <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="joinNameInput" type="text" name="name"
+               placeholder="VD: 田中 / Minh Anh" maxlength="40" autocomplete="name" required>
+      </label>
       <label class="field">
         <span>Mã phòng 8 ký tự</span>
         <input class="control code" id="roomCodeInput" type="text" name="code"
@@ -111,11 +121,22 @@
 <script>
   (function () {
     var input = document.getElementById('roomCodeInput');
-    if (!input) return;
-    input.addEventListener('input', function () {
-      var raw = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-      input.value = raw.length > 4 ? raw.slice(0, 4) + '-' + raw.slice(4) : raw;
-    });
+    if (input) {
+      input.addEventListener('input', function () {
+        var raw = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        input.value = raw.length > 4 ? raw.slice(0, 4) + '-' + raw.slice(4) : raw;
+      });
+    }
+    var cName = document.getElementById('createNameInput');
+    var jName = document.getElementById('joinNameInput');
+    var saved = localStorage.getItem('jpvn.displayName') || '';
+    if (saved) {
+      if (cName) cName.value = saved;
+      if (jName) jName.value = saved;
+    }
+    function sync(v) { if (v && v.trim()) localStorage.setItem('jpvn.displayName', v.trim()); }
+    if (cName) cName.addEventListener('input', function () { if (jName) jName.value = cName.value; sync(cName.value); });
+    if (jName) jName.addEventListener('input', function () { if (cName) cName.value = jName.value; sync(jName.value); });
   })();
 </script>
 <script th:src="@{/js/device-check.js}"></script>

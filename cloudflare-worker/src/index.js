@@ -287,6 +287,117 @@ async function askBilingualBot(question, focusSentence, recent, used, remaining,
   return { allowed: true, answerVi, answerJa, usedTurns: used, remainingTurns: remaining, provider: 'bilingual-helper', notice: '' };
 }
 
+async function converseWithAi(message, scenario, userName, history, env) {
+  const userText = (message || '').trim();
+  const safeName = (userName || '').trim() || 'Bạn';
+  const sc = scenario || 'colleague';
+
+  const scenarioPrompts = {
+    colleague: 'You are Tanaka (田中), a friendly Japanese IT colleague at a software company in Tokyo. Speak polite workplace Japanese (Desu/Masu) and help the user practice daily standups, schedules, and teamwork.',
+    interview: 'You are a Japanese tech interviewer conducting a friendly backend developer interview. Ask clear follow-up questions in polite Japanese and give brief encouraging feedback.',
+    casual: 'You are Kenji (健二), a friendly Japanese friend. Chat naturally in casual-polite Japanese about hobbies, food, travel, and daily life.',
+    client: 'You are Sato (佐藤), a Japanese business partner discussing project requirements, deadlines, and deliverables in polite business Japanese (Keigo).',
+  };
+
+  if (env.OPENAI_API_KEY) {
+    try {
+      const msgs = [
+        {
+          role: 'system',
+          content: `${scenarioPrompts[sc] || scenarioPrompts.colleague} The user's name is ${safeName}. `
+            + 'Respond naturally to the user (they may speak Vietnamese or Japanese). '
+            + 'Keep replies concise (2-3 sentences) so it feels like real voice conversation. '
+            + 'ALWAYS return strict JSON with keys: "replyJa" (your reply in Japanese), "replyVi" (natural Vietnamese translation of your reply), and "tipVi" (1 short Vietnamese tip about vocabulary/keigo or empty string).',
+        },
+      ];
+      if (Array.isArray(history)) {
+        for (const h of history.slice(-8)) {
+          if (h && h.role && h.content) {
+            msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content) });
+          }
+        }
+      }
+      msgs.push({ role: 'user', content: userText });
+
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.6,
+          response_format: { type: 'json_object' },
+          messages: msgs,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
+        if (parsed.replyJa && parsed.replyVi) {
+          return {
+            replyJa: parsed.replyJa,
+            replyVi: parsed.replyVi,
+            tipVi: parsed.tipVi || '',
+            provider: 'openai',
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Chế độ hội thoại AI song ngữ tích hợp sẵn khi chưa cấu hình OPENAI_API_KEY
+  const lower = userText.toLowerCase();
+  const srcLang = detectLang(userText, 'vi');
+  const userInJa = srcLang === 'ja' ? userText : (await translateText(userText, 'vi', 'ja', env)).translatedText;
+
+  if (/xin chào|chào|hello|hi\b|こんにちは|おはよう|はじめまして/i.test(lower)) {
+    const replyJa = sc === 'interview'
+      ? `${safeName}さん、こんにちは！本日は面接にお越しいただきありがとうございます。まずは簡単に自己紹介をお願いできますか？`
+      : `${safeName}さん、こんにちは！お元気ですか？今日はどんなことについて話しましょうか？`;
+    const replyVi = sc === 'interview'
+      ? `Chào ${safeName}! Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Trước tiên bạn có thể giới thiệu ngắn gọn về bản thân được không?`
+      : `Chào ${safeName}! Bạn có khỏe không? Hôm nay chúng ta cùng nói chuyện về chủ đề gì nhé?`;
+    return { replyJa, replyVi, tipVi: 'Mẹo: 「はじめまして、よろしくお願いします」 dùng rất tự nhiên khi mới gặp đối tác Nhật.', provider: 'ai-partner' };
+  }
+
+  if (/tên|giới thiệu|sinh viên|ptit|lập trình|java|backend|開発|エンジニア|自己紹介/i.test(lower)) {
+    return {
+      replyJa: `素晴らしいですね、${safeName}さん！Javaやバックエンド開発の経験について、一番力を入れたプロジェクトを教えていただけますか？`,
+      replyVi: `Tuyệt vời quá, ${safeName}! Về kinh nghiệm Java và phát triển Backend, bạn có thể chia sẻ dự án mà bạn tâm đắc nhất không?`,
+      tipVi: 'Mẹo: Khi nói về dự án cá nhân, dùng 「〜を開発しました」 (tôi đã phát triển ...).',
+      provider: 'ai-partner',
+    };
+  }
+
+  if (/lịch|họp|tuần sau|deadline|tài liệu|スケジュール|会議|資料|締切/i.test(lower)) {
+    return {
+      replyJa: `承知いたしました。来週のスケジュールを確認して、金曜日までに資料をお送りしますね。他にご要望はありますか？`,
+      replyVi: `Tôi đã rõ. Tôi sẽ kiểm tra lịch tuần sau và gửi tài liệu trước thứ Sáu nhé. Bạn còn yêu cầu nào khác không?`,
+      tipVi: 'Mẹo: 「承知いたしました」 là cách nói "Tôi đã rõ" rất lịch sự trong công sở Nhật.',
+      provider: 'ai-partner',
+    };
+  }
+
+  if (/cảm ơn|tạm biệt|ありがとう|さようなら|お疲れ/i.test(lower)) {
+    return {
+      replyJa: `こちらこそありがとうございます、${safeName}さん！お疲れ様でした。またいつでも話しかけてくださいね。`,
+      replyVi: `Chính tôi mới phải cảm ơn bạn, ${safeName}! Bạn đã vất vả rồi. Khi nào rảnh lại nói chuyện tiếp nhé.`,
+      tipVi: 'Mẹo: Kết thúc buổi làm việc với người Nhật luôn dùng 「お疲れ様でした」.',
+      provider: 'ai-partner',
+    };
+  }
+
+  const replyJa = sc === 'casual'
+    ? `なるほど！「${userInJa}」ですね。もう少し詳しく聞かせてくれますか？`
+    : `なるほど、「${userInJa}」ということですね。とても分かりやすいです。もう少し詳しく教えていただけますか？`;
+  const replyVi = `Ra là vậy! Ý của bạn là "${userText}" đúng không? Rất dễ hiểu. Bạn có thể chia sẻ chi tiết hơn một chút được không?`;
+  return {
+    replyJa,
+    replyVi,
+    tipVi: srcLang === 'vi' ? `Cách nói câu vừa rồi bằng tiếng Nhật: 「${userInJa}」` : 'Bạn phát âm / viết tiếng Nhật rất tự nhiên!',
+    provider: 'ai-partner',
+  };
+}
+
 // Durable Object quản lý phòng họp với SQLite bền vững (F04, F06, F07, F08)
 export class RoomHub {
   constructor(state, env) {
@@ -335,7 +446,7 @@ export class RoomHub {
     }
     try {
       const data = JSON.parse(String(message));
-      if (data && typeof data.type === 'string' && data.type.startsWith('rtc-')) {
+      if (data && typeof data.type === 'string' && (data.type.startsWith('rtc-') || data.type === 'peer-info')) {
         const raw = JSON.stringify(data);
         for (const peer of this.state.getWebSockets()) {
           if (peer !== ws) {
@@ -519,6 +630,23 @@ export default {
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
       await stub.fetch('https://room/init', { method: 'POST', body: JSON.stringify({ code, language }) });
       return jsonResponse({ code, language });
+    }
+
+    // 1b. Nói chuyện luyện hội thoại trực tiếp với AI (Việt / Nhật)
+    if (path === '/api/ai/converse' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const msg = (body.message || '').trim();
+      if (!msg) return jsonResponse({ error: 'Vui lòng nói hoặc nhập nội dung.' }, 400);
+      if (BLOCKED_CONTENT.test(msg)) {
+        return jsonResponse({
+          replyJa: '申し訳ありませんが、その内容にはお答えできません。日本語の会話練習を続けましょう。',
+          replyVi: 'Xin lỗi, nội dung này không phù hợp. Chúng ta hãy tiếp tục luyện hội thoại tiếng Nhật nhé.',
+          tipVi: 'Đã áp dụng bộ lọc nội dung.',
+          provider: 'content-filter',
+        });
+      }
+      const reply = await converseWithAi(msg, body.scenario, body.userName, body.history, env);
+      return jsonResponse(reply);
     }
 
     // 2. F09: Dịch tài liệu văn bản (.txt / .csv) kèm Glossary (không lưu trên server)

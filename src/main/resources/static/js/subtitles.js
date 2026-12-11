@@ -6,6 +6,34 @@
   var roomCode = roomRoot.getAttribute('data-room-code') || '';
   var selfIsJp = roomRoot.getAttribute('data-self-jp') === 'true';
   var selfLangCode = selfIsJp ? 'ja' : 'vi';
+  var displayName = (localStorage.getItem('jpvn.displayName') || '').trim();
+  var nameGateModal = document.getElementById('nameGateModal');
+  var nameGateForm = document.getElementById('nameGateForm');
+  var nameGateInput = document.getElementById('nameGateInput');
+  var selfNameTag = document.getElementById('selfNameTag');
+  var selfAvatar = document.getElementById('selfAvatar');
+
+  function applySelfName() {
+    var shown = displayName || 'Bạn';
+    if (selfNameTag) selfNameTag.textContent = shown;
+    if (selfAvatar) selfAvatar.textContent = shown.slice(0, 1).toUpperCase();
+  }
+  applySelfName();
+  if (!displayName && nameGateModal) {
+    nameGateModal.classList.remove('hidden');
+    if (nameGateInput) setTimeout(function () { nameGateInput.focus(); }, 100);
+  }
+  if (nameGateForm && nameGateInput) {
+    nameGateForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = (nameGateInput.value || '').trim();
+      if (!v) return;
+      displayName = v;
+      localStorage.setItem('jpvn.displayName', v);
+      applySelfName();
+      if (nameGateModal) nameGateModal.classList.add('hidden');
+    });
+  }
 
   var DEMO_PAIRS = [
     { vi: 'Hôm nay mình muốn bàn về lịch làm việc tuần sau.', jp: '今日は来週のスケジュールについて話したいです。', speaker: 'Bạn', latency: 1.3 },
@@ -559,7 +587,7 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text: text.trim(),
-        speaker: 'Bạn',
+        speaker: displayName || 'Bạn',
         langHint: selfLangCode,
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
@@ -702,7 +730,7 @@
   function uploadAudioChunk(blob) {
     var form = new FormData();
     form.append('audio', blob, 'chunk-' + Date.now() + '.webm');
-    form.append('speaker', 'Bạn');
+    form.append('speaker', displayName || 'Bạn');
     form.append('langHint', selfLangCode);
     form.append('utteranceId', genId());
 

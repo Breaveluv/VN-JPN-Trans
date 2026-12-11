@@ -31,7 +31,7 @@
   <p class="lede">Hai người vào cùng một phòng trên trình duyệt. Hệ thống nhận dạng lời nói, dịch hai chiều và hiển thị phụ đề song ngữ dưới 2 giây.</p>
 
   <div class="entry">
-    <form id="createRoomForm" class="panel">
+    <form id="createRoomForm" class="panel" novalidate>
       <div class="panel-head">
         <h2 class="panel-title">Tạo phòng mới</h2>
         <span class="panel-step">01</span>
@@ -39,7 +39,8 @@
       <label class="field">
         <span>Tên của bạn <strong style="color:var(--amber)">*</strong></span>
         <input class="control" id="createNameInput" type="text" name="name"
-               placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name" required>
+               placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name">
+        <span class="field-error hidden" id="createNameError"></span>
       </label>
       <label class="field">
         <span>Ngôn ngữ bạn sẽ nói</span>
@@ -52,7 +53,7 @@
       <button type="submit" class="btn btn-solid" id="createRoomBtn">Tạo phòng ngay</button>
     </form>
 
-    <form id="joinRoomForm" class="panel">
+    <form id="joinRoomForm" class="panel" novalidate>
       <div class="panel-head">
         <h2 class="panel-title">Vào bằng mã</h2>
         <span class="panel-step">02</span>
@@ -60,12 +61,13 @@
       <label class="field">
         <span>Tên của bạn <strong style="color:var(--amber)">*</strong></span>
         <input class="control" id="joinNameInput" type="text" name="name"
-               placeholder="VD: 田中 / Minh Anh" maxlength="40" autocomplete="name" required>
+               placeholder="VD: 田中 / Minh Anh" maxlength="40" autocomplete="name">
+        <span class="field-error hidden" id="joinNameError"></span>
       </label>
       <label class="field">
         <span>Mã phòng 8 ký tự</span>
         <input class="control code" id="roomCodeInput" type="text" name="code"
-               placeholder="K7Q2-MXJ8" autocomplete="off" spellcheck="false" required>
+               placeholder="K7Q2-MXJ8" autocomplete="off" spellcheck="false">
       </label>
       <div class="alert hidden" id="joinError" role="alert" style="margin:0"></div>
       <p class="hint">Nhập mã 8 ký tự (có hoặc không có dấu gạch ngang), hoặc dán link phòng.</p>
@@ -158,6 +160,16 @@
     var joinBtn = document.getElementById('joinRoomBtn');
     var createNameInput = document.getElementById('createNameInput');
     var joinNameInput = document.getElementById('joinNameInput');
+    var createNameError = document.getElementById('createNameError');
+    var joinNameError = document.getElementById('joinNameError');
+
+    function setFieldErr(el, errEl, msg) {
+      if (el) el.classList.toggle('is-invalid', !!msg);
+      if (errEl) {
+        errEl.textContent = msg || '';
+        errEl.classList.toggle('hidden', !msg);
+      }
+    }
 
     // Khôi phục và đồng bộ tên người tham gia giữa 2 ô
     var savedName = localStorage.getItem('jpvn.displayName') || '';
@@ -170,10 +182,14 @@
       if (trimmed) localStorage.setItem('jpvn.displayName', trimmed);
     }
     if (createNameInput) createNameInput.addEventListener('input', function () {
+      setFieldErr(createNameInput, createNameError, '');
+      setFieldErr(joinNameInput, joinNameError, '');
       if (joinNameInput) joinNameInput.value = createNameInput.value;
       syncName(createNameInput.value);
     });
     if (joinNameInput) joinNameInput.addEventListener('input', function () {
+      setFieldErr(joinNameInput, joinNameError, '');
+      setFieldErr(createNameInput, createNameError, '');
       if (createNameInput) createNameInput.value = joinNameInput.value;
       syncName(joinNameInput.value);
     });
@@ -198,7 +214,12 @@
     createForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var name = (createNameInput.value || '').trim();
-      if (!name) { createNameInput.focus(); return; }
+      if (!name) {
+        setFieldErr(createNameInput, createNameError, 'Vui lòng nhập tên của bạn trước khi tạo phòng.');
+        createNameInput.focus();
+        return;
+      }
+      setFieldErr(createNameInput, createNameError, '');
       localStorage.setItem('jpvn.displayName', name);
       var lang = langSelect.value || 'Tiếng Việt';
       createBtn.disabled = true;
@@ -224,11 +245,11 @@
       e.preventDefault();
       var name = (joinNameInput.value || '').trim();
       if (!name) {
-        joinError.textContent = 'Vui lòng nhập tên của bạn trước khi vào phòng.';
-        joinError.classList.remove('hidden');
+        setFieldErr(joinNameInput, joinNameError, 'Vui lòng nhập tên của bạn trước khi vào phòng.');
         joinNameInput.focus();
         return;
       }
+      setFieldErr(joinNameInput, joinNameError, '');
       localStorage.setItem('jpvn.displayName', name);
       var code = extractNormalizedCode(input.value);
       if (code.length !== 9) {

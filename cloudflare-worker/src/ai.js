@@ -4,12 +4,50 @@ import {
   normalizeLang, detectLang, oppositeLang, escapeRegExp,
 } from './utils.js';
 
+const TRANSLATE_CACHE = new Map();
+const MAX_CACHE_SIZE = 200;
+
+function cleanTranslationOutput(raw) {
+  let s = String(raw || '').trim();
+  // Gỡ bỏ lời dẫn thừa của LLM nếu có
+  s = s.replace(/^(Bản dịch|Translation|Translated text|Kết quả|日本語訳)\s*[:：]\s*/i, '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('「') && s.endsWith('」'))) {
+    const inner = s.slice(1, -1).trim();
+    if (inner.length > 0 && !inner.includes('"')) s = inner;
+  }
+  return s;
+}
+
+function isValidTranslation(original, candidate, src, dst) {
+  if (!candidate) return false;
+  if (src === dst) return true;
+  // Nếu đầu ra trùng hệt bản gốc cho câu dài (> 12 ký tự) khi dịch khác ngôn ngữ -> nghi LLM không dịch
+  if (original.length > 12 && candidate.toLowerCase() === original.toLowerCase()) return false;
+  return true;
+}
+
+function saveCache(key, value) {
+  if (TRANSLATE_CACHE.size >= MAX_CACHE_SIZE) {
+    const firstKey = TRANSLATE_CACHE.keys().next().value;
+    if (firstKey !== undefined) TRANSLATE_CACHE.delete(firstKey);
+  }
+  TRANSLATE_CACHE.set(key, value);
+}
+
 export async function translateText(text, sourceLang, targetLang, env) {
   const start = Date.now();
   const src = normalizeLang(sourceLang);
   const dst = targetLang ? normalizeLang(targetLang) : oppositeLang(src);
-  if (!text || !text.trim()) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) {
     return { translatedText: '', sourceLang: src, targetLang: dst, provider: 'empty', latencyMs: 0 };
+  }
+  if (src === dst) {
+    return { translatedText: trimmed, sourceLang: src, targetLang: dst, provider: 'same-lang', latencyMs: 0 };
+  }
+  const cacheKey = `${src}|${dst}|${trimmed}`;
+  if (TRANSLATE_CACHE.has(cacheKey)) {
+    return { translatedText: TRANSLATE_CACHE.get(cacheKey), sourceLang: src, targetLang: dst, provider: 'cache', latencyMs: 0 };
   }
 
   const JA_TO_VI_PROMPT = `Bạn là một chuyên gia biên dịch song ngữ Nhật - Việt chuyên nghiệp với nhiều năm kinh nghiệm trong lĩnh vực Công nghệ thông tin (IT), kinh doanh và giao tiếp công sở. Hãy dịch chính xác, tự nhiên từ tiếng Nhật sang tiếng Việt theo các quy tắc sau:
@@ -76,8 +114,9 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
       });
       if (res.ok) {
         const data = await res.json();
-        const out = data?.choices?.[0]?.message?.content?.trim();
-        if (out) {
+        const out = cleanTranslationOutput(data?.choices?.[0]?.message?.content);
+        if (isValidTranslation(trimmed, out, src, dst)) {
+          saveCache(cacheKey, out);
           return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'openai', latencyMs: Date.now() - start };
         }
       }
@@ -101,8 +140,9 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
           temperature: 0.1,
           max_tokens: 1024,
         });
-        const out = (llmRes?.response || llmRes?.choices?.[0]?.message?.content || '').trim();
-        if (out) {
+        const out = cleanTranslationOutput(llmRes?.response || llmRes?.choices?.[0]?.message?.content || '');
+        if (isValidTranslation(trimmed, out, src, dst)) {
+          saveCache(cacheKey, out);
           return { translatedText: out, sourceLang: src, targetLang: dst, provider: label, latencyMs: Date.now() - start };
         }
       } catch (_) {}
@@ -115,8 +155,9 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
         source_lang: src,
         target_lang: dst,
       });
-      const out = (aiRes?.translated_text || '').trim();
-      if (out) {
+      const out = cleanTranslationOutput(aiRes?.translated_text || '');
+      if (isValidTranslation(trimmed, out, src, dst)) {
+        saveCache(cacheKey, out);
         return { translatedText: out, sourceLang: src, targetLang: dst, provider: 'cloudflare-m2m100', latencyMs: Date.now() - start };
       }
     } catch (_) {}
@@ -371,4 +412,139 @@ export async function converseWithAi(message, scenario, userName, history, env) 
     tipVi: srcLang === 'vi' ? `Cách nói câu vừa rồi bằng tiếng Nhật: 「${userInJa}」` : 'Bạn phát âm / viết tiếng Nhật rất tự nhiên!',
     provider: 'ai-partner',
   };
+}
+
+
+export async function generateMeetingSummary(roomCode, entries, env) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) {
+    return {
+      title: `Biên bản phòng ${roomCode}`,
+      summaryVi: 'Chưa có câu hội thoại nào được chốt trong phòng này để tóm tắt.',
+      decisions: [],
+      actionItems: [],
+      markdown: `# Biên bản cuộc họp · Phòng ${roomCode}\n\n_(Chưa có nội dung hội thoại nào được ghi nhận.)_\n`,
+      provider: 'empty',
+    };
+  }
+
+  const transcriptText = list
+    .slice(-80)
+    .map((e) => `[${e.time || ''}] ${e.speaker || 'Người tham gia'} (${(e.sourceLang || 'vi').toUpperCase()}→${(e.targetLang || 'ja').toUpperCase()}): ${e.originalText} | Dịch: ${e.translatedText}`)
+    .join('\n');
+
+  const systemPrompt = `Bạn là thư ký cuộc họp song ngữ chuyên nghiệp (IT & doanh nghiệp).
+Hãy phân tích bản ghi hội thoại dưới đây và trả về DUY NHẤT một đối tượng JSON hợp lệ (không bọc markdown code block) theo đúng cấu trúc:
+{
+  "title": "Tiêu đề ngắn gọn của cuộc họp bằng tiếng Việt",
+  "summaryVi": "Tóm tắt súc tích 3-5 gạch đầu dòng bằng tiếng Việt",
+  "decisions": ["Quyết định 1", "Quyết định 2"],
+  "actionItems": [{"task": "Việc cần làm", "owner": "Người phụ trách hoặc Chưa rõ", "deadline": "Hạn hoặc Chưa nêu"}]
+}`;
+
+  const tryParse = (raw) => {
+    if (!raw) return null;
+    const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start === -1 || end <= start) return null;
+    try {
+      const obj = JSON.parse(cleaned.slice(start, end + 1));
+      if (obj && (obj.summaryVi || obj.title)) return obj;
+    } catch (_) {}
+    return null;
+  };
+
+  let parsed = null;
+  let provider = 'extractive-fallback';
+
+  if (env.OPENAI_API_KEY) {
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          temperature: 0.2,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: transcriptText },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        parsed = tryParse(data?.choices?.[0]?.message?.content);
+        if (parsed) provider = 'openai';
+      }
+    } catch (_) {}
+  }
+
+  if (!parsed && env.AI && typeof env.AI.run === 'function') {
+    for (const [modelId, label] of [
+      ['@cf/google/gemma-3-12b-it', 'cloudflare-gemma3'],
+      ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'cloudflare-llama3.3-70b'],
+    ]) {
+      try {
+        const llmRes = await env.AI.run(modelId, {
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: transcriptText },
+          ],
+          temperature: 0.2,
+          max_tokens: 1024,
+        });
+        parsed = tryParse(llmRes?.response || llmRes?.choices?.[0]?.message?.content || '');
+        if (parsed) {
+          provider = label;
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (!parsed) {
+    const speakers = Array.from(new Set(list.map((e) => e.speaker || 'Người tham gia')));
+    const highlights = list.slice(0, 5).map((e) => `- ${e.speaker}: ${e.originalText} (${e.translatedText})`).join('\n');
+    parsed = {
+      title: `Biên bản cuộc họp phòng ${roomCode}`,
+      summaryVi: `Cuộc họp gồm ${speakers.join(', ')} với ${list.length} câu hội thoại đã ghi nhận:\n${highlights}`,
+      decisions: ['Hai bên đã trao đổi và đồng bộ nội dung hội thoại song ngữ.'],
+      actionItems: [],
+    };
+  }
+
+  const title = String(parsed.title || `Biên bản phòng ${roomCode}`).trim();
+  const summaryVi = String(parsed.summaryVi || '').trim();
+  const decisions = Array.isArray(parsed.decisions) ? parsed.decisions.map((d) => String(d)).filter(Boolean) : [];
+  const actionItems = Array.isArray(parsed.actionItems)
+    ? parsed.actionItems.map((a) => ({
+      task: String(a?.task || '').trim(),
+      owner: String(a?.owner || 'Chưa rõ').trim(),
+      deadline: String(a?.deadline || 'Chưa nêu').trim(),
+    })).filter((a) => a.task)
+    : [];
+
+  const mdLines = [
+    `# ${title}`,
+    `- **Mã phòng:** ${roomCode}`,
+    `- **Ngày lập:** ${new Date().toLocaleString('vi-VN')}`,
+    `- **Tổng số câu ghi nhận:** ${list.length}`,
+    '',
+    '## 1. Tóm tắt nội dung',
+    summaryVi || '(Không có)',
+    '',
+    '## 2. Các quyết định đã thống nhất',
+    ...(decisions.length ? decisions.map((d) => `- ${d}`) : ['- (Chưa ghi nhận quyết định cụ thể)']),
+    '',
+    '## 3. Việc cần làm (Action Items)',
+    ...(actionItems.length
+      ? ['| Công việc | Người phụ trách | Thời hạn |', '| --- | --- | --- |',
+        ...actionItems.map((a) => `| ${a.task} | ${a.owner} | ${a.deadline} |`)]
+      : ['- (Chưa có đầu việc cụ thể)']),
+    '',
+  ];
+
+  return { title, summaryVi, decisions, actionItems, markdown: mdLines.join('\n'), provider, generatedAt: Date.now() };
 }

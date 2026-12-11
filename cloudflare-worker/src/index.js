@@ -36,6 +36,27 @@ async function checkRate(request, env, bucket) {
   return null;
 }
 
+async function checkDailyQuota(request, env, action, guestLimit, userLimit) {
+  const user = await getSessionUser(request, env);
+  const quotaId = user ? `user:${user.email}` : `ip:${clientIp(request)}`;
+  const limit = user ? userLimit : guestLimit;
+  try {
+    const qStub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(`__QUOTA__${quotaId}`));
+    const qRes = await qStub.fetch('https://room/daily-quota', {
+      method: 'POST',
+      body: JSON.stringify({ action, limit }),
+    });
+    const qData = await qRes.json();
+    if (!qData.allowed) {
+      return jsonResponse(
+        { error: `Bạn đã đạt hạn mức ${limit} lượt/ngày cho tính năng này (theo ${user ? 'tài khoản' : 'IP'}). Hãy đăng nhập hoặc quay lại vào ngày mai.` },
+        429,
+      );
+    }
+  } catch (_) {}
+  return null;
+}
+
 function readRoomToken(request, url) {
   return request.headers.get('x-room-token') || url.searchParams.get('token') || '';
 }
@@ -45,7 +66,34 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // 0. Tài khoản & phiên đăng nhập (/api/auth/*)
+    // 0. Tài khoản & phiên đăng nhập (/api/auth/*) và Không gian cá nhân (/api/me/*)
+    if (path === '/api/me/history' && request.method === 'GET') {
+      const token = readCookie(request, SESSION_COOKIE);
+      if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập để xem lịch sử.' }, 401);
+      const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
+      return users.fetch('https://room/acct-history-list', {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+      });
+    }
+
+    if (path === '/api/me/glossaries') {
+      const token = readCookie(request, SESSION_COOKIE);
+      if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập để quản lý Glossary.' }, 401);
+      const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
+      if (request.method === 'GET') {
+        return users.fetch('https://room/acct-glossary-list', { method: 'POST', body: JSON.stringify({ token }) });
+      }
+      if (request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        return users.fetch('https://room/acct-glossary-save', { method: 'POST', body: JSON.stringify({ ...body, token }) });
+      }
+      if (request.method === 'DELETE') {
+        const body = await request.json().catch(() => ({}));
+        return users.fetch('https://room/acct-glossary-delete', { method: 'POST', body: JSON.stringify({ id: body.id || url.searchParams.get('id'), token }) });
+      }
+    }
+
     if (path.startsWith('/api/auth/')) {
       if (request.method === 'POST') {
         const limited = await checkRate(request, env, 'auth');
@@ -95,6 +143,8 @@ export default {
     if (path === '/api/ai/converse' && request.method === 'POST') {
       const limited = await checkRate(request, env, 'converse');
       if (limited) return limited;
+      const dailyBlocked = await checkDailyQuota(request, env, 'converse', 60, 200);
+      if (dailyBlocked) return dailyBlocked;
       const body = await request.json().catch(() => ({}));
       const msg = (body.message || '').trim();
       if (!msg) return jsonResponse({ error: 'Vui lòng nói hoặc nhập nội dung.' }, 400);
@@ -114,6 +164,8 @@ export default {
     if (path === '/api/translate/text' && request.method === 'POST') {
       const limited = await checkRate(request, env, 'translate');
       if (limited) return limited;
+      const dailyBlocked = await checkDailyQuota(request, env, 'translate', 120, 500);
+      if (dailyBlocked) return dailyBlocked;
       const body = await request.json().catch(() => ({}));
       const rawText = String(body.text || '');
       if (!rawText.trim()) return jsonResponse({ error: 'Vui lòng dán hoặc nhập đoạn văn bản cần dịch.' }, 400);
@@ -156,6 +208,8 @@ export default {
     if (path === '/api/documents/translate' && request.method === 'POST') {
       const limited = await checkRate(request, env, 'document');
       if (limited) return limited;
+      const dailyBlocked = await checkDailyQuota(request, env, 'document', 15, 60);
+      if (dailyBlocked) return dailyBlocked;
       const form = await request.formData();
       const file = form.get('file');
       const src = normalizeLang(form.get('sourceLang') || 'vi');
@@ -175,6 +229,9 @@ export default {
 
       const rawText = await file.text();
       const lines = rawText.split(/\r?\n/);
+      if (lines.length > 150) {
+        return jsonResponse({ error: 'File quá dài cho bản miễn phí (tối đa 150 dòng/lần để chống spam quota AI). Hãy chia nhỏ file hoặc dùng bản Spring Boot.' }, 400);
+      }
       const outLines = [];
       let translatedSegments = 0;
       let glossaryHits = 0;
@@ -270,10 +327,61 @@ export default {
       if (action === 'transcript' && request.method === 'GET') return stub.fetch(`https://room/transcript${tokenQs}`);
       if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch(`https://room/transcript.txt${tokenQs}`);
       if (action === 'daily' && request.method === 'GET') return jsonResponse(await createDailySession(code, env));
+      if (action === 'summary' && request.method === 'POST') {
+        const limited = await checkRate(request, env, 'converse');
+        if (limited) return limited;
+        const dailyBlocked = await checkDailyQuota(request, env, 'summary', 5, 30);
+        if (dailyBlocked) return dailyBlocked;
+        const sumRes = await stub.fetch(`https://room/summary${tokenQs}`, { method: 'POST' });
+        if (sumRes.ok) {
+          const sessionTok = readCookie(request, SESSION_COOKIE);
+          if (sessionTok) {
+            const sumData = await sumRes.clone().json().catch(() => null);
+            const st = await (await stub.fetch('https://room/status')).json().catch(() => ({}));
+            if (sumData) {
+              const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
+              await users.fetch('https://room/acct-history-add', {
+                method: 'POST',
+                body: JSON.stringify({
+                  token: sessionTok,
+                  item: {
+                    code,
+                    title: sumData.title,
+                    language: st.language || 'Tiếng Việt',
+                    durationSeconds: st.createdAt ? Math.max(1, Math.floor((Date.now() - st.createdAt) / 1000)) : 0,
+                    transcriptCount: st.transcriptCount || 0,
+                    summaryVi: sumData.summaryVi || '',
+                    markdown: sumData.markdown || '',
+                  },
+                }),
+              }).catch(() => {});
+            }
+          }
+        }
+        return sumRes;
+      }
       if (action === 'leave' && request.method === 'POST') {
         const leaveRes = await stub.fetch('https://room/leave', { method: 'POST' });
+        const leaveData = await leaveRes.clone().json().catch(() => ({}));
         const statusRes = await stub.fetch('https://room/status');
         const st = await statusRes.json().catch(() => ({}));
+        const sessionTok = readCookie(request, SESSION_COOKIE);
+        if (sessionTok && (leaveData.transcriptCount > 0 || leaveData.durationSeconds > 5)) {
+          const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
+          await users.fetch('https://room/acct-history-add', {
+            method: 'POST',
+            body: JSON.stringify({
+              token: sessionTok,
+              item: {
+                code,
+                title: `Phòng họp ${code}`,
+                language: st.language || 'Tiếng Việt',
+                durationSeconds: leaveData.durationSeconds || 0,
+                transcriptCount: leaveData.transcriptCount || 0,
+              },
+            }),
+          }).catch(() => {});
+        }
         if (!st.exists) {
           const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
           await lobby.fetch('https://room/lobby-remove', { method: 'POST', body: JSON.stringify({ code }) });

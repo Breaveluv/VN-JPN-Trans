@@ -8,7 +8,7 @@ import {
   normalizeCode, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes,
   hashRoomPassword, safeEqual, randomToken,
 } from './utils.js';
-import { askBilingualBot } from './ai.js';
+import { askBilingualBot, generateMeetingSummary } from './ai.js';
 import { handleLobby } from './lobby.js';
 import { handleAccountStore } from './accounts.js';
 
@@ -428,6 +428,16 @@ export class RoomHub {
       const transcript = await this.getTranscript();
       const reply = await askBilingualBot(q, focus, transcript.slice(-8), nextUsed, Math.max(0, MAX_CHAT_TURNS - nextUsed), this.env);
       return jsonResponse(reply);
+    }
+
+    if (path === '/summary' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
+      const entries = await this.getTranscript();
+      const summary = await generateMeetingSummary(info.code, entries, this.env);
+      await this.state.storage.put('lastSummary', summary);
+      return jsonResponse(summary);
     }
 
     if (path === '/leave' && request.method === 'POST') {

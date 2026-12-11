@@ -617,6 +617,85 @@
       }
     });
   }
+
+  // F16: Biên bản cuộc họp AI (Tóm tắt + Quyết định + Action Items)
+  var summaryAiBtn = document.getElementById('summaryAiBtn');
+  var summaryModal = document.getElementById('summaryModal');
+  var summaryModalTitle = document.getElementById('summaryModalTitle');
+  var summaryModalMeta = document.getElementById('summaryModalMeta');
+  var summaryContent = document.getElementById('summaryContent');
+  var closeSummaryModalBtn = document.getElementById('closeSummaryModalBtn');
+  var downloadSummaryMdBtn = document.getElementById('downloadSummaryMdBtn');
+  var copySummaryBtn = document.getElementById('copySummaryBtn');
+  var regenSummaryBtn = document.getElementById('regenSummaryBtn');
+  var lastSummaryMd = '';
+
+  function renderSummaryData(d) {
+    lastSummaryMd = (d && d.markdown) || '';
+    if (summaryModalTitle) summaryModalTitle.textContent = '✨ ' + ((d && d.title) || ('Biên bản phòng ' + roomCode));
+    if (summaryModalMeta) summaryModalMeta.textContent = 'Nguồn AI: ' + ((d && d.provider) || 'ai') + ' · Đã lưu vào lịch sử tài khoản nếu bạn đã đăng nhập.';
+    if (!summaryContent) return;
+    var html = '<div style="padding:12px;border-radius:10px;background:var(--ink);border:1px solid var(--line);white-space:pre-line;font-size:14px">' +
+      '<strong style="color:var(--amber);display:block;margin-bottom:6px">1. Tóm tắt nội dung</strong>' +
+      escapeHtml((d && d.summaryVi) || 'Chưa có nội dung.') + '</div>';
+    if (d && Array.isArray(d.decisions) && d.decisions.length) {
+      html += '<div style="padding:12px;border-radius:10px;background:var(--ink);border:1px solid var(--line);font-size:14px">' +
+        '<strong style="color:var(--ok);display:block;margin-bottom:6px">2. Quyết định đã thống nhất</strong><ul style="margin:0;padding-left:18px">' +
+        d.decisions.map(function (x) { return '<li>' + escapeHtml(x) + '</li>'; }).join('') + '</ul></div>';
+    }
+    if (d && Array.isArray(d.actionItems) && d.actionItems.length) {
+      html += '<div style="padding:12px;border-radius:10px;background:var(--ink);border:1px solid var(--line);font-size:14px">' +
+        '<strong style="color:#93c5fd;display:block;margin-bottom:6px">3. Việc cần làm (Action Items)</strong>' +
+        d.actionItems.map(function (a) {
+          return '<div style="padding:6px 0;border-bottom:1px dashed var(--line)">• <strong>' + escapeHtml(a.task) + '</strong> — <span>' + escapeHtml(a.owner || 'Chưa rõ') + '</span> <small style="color:var(--paper-3)">(' + escapeHtml(a.deadline || 'Chưa nêu') + ')</small></div>';
+        }).join('') + '</div>';
+    }
+    summaryContent.innerHTML = html;
+  }
+
+  function requestMeetingSummary() {
+    if (summaryModal) summaryModal.classList.remove('hidden');
+    if (summaryContent) summaryContent.innerHTML = '<div class="cap-empty" style="padding:24px">⏳ AI đang đọc bản ghi hội thoại và lập biên bản…</div>';
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/summary', {
+      method: 'POST',
+      headers: roomHeaders({ 'content-type': 'application/json' })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          if (summaryContent) summaryContent.innerHTML = '<div class="alert">' + escapeHtml((res.data && res.data.error) || 'Không thể tạo biên bản lúc này.') + '</div>';
+          return;
+        }
+        renderSummaryData(res.data);
+      })
+      .catch(function () {
+        if (summaryContent) summaryContent.innerHTML = '<div class="alert">Lỗi kết nối máy chủ khi tạo biên bản AI.</div>';
+      });
+  }
+
+  if (summaryAiBtn) summaryAiBtn.addEventListener('click', requestMeetingSummary);
+  if (regenSummaryBtn) regenSummaryBtn.addEventListener('click', requestMeetingSummary);
+  if (closeSummaryModalBtn) closeSummaryModalBtn.addEventListener('click', function () { if (summaryModal) summaryModal.classList.add('hidden'); });
+  if (summaryModal) summaryModal.addEventListener('click', function (e) { if (e.target === summaryModal) summaryModal.classList.add('hidden'); });
+  if (downloadSummaryMdBtn) {
+    downloadSummaryMdBtn.addEventListener('click', function () {
+      if (!lastSummaryMd) return;
+      var blob = new Blob([lastSummaryMd], { type: 'text/markdown;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'bien-ban-' + roomCode + '.md';
+      a.click();
+    });
+  }
+  if (copySummaryBtn) {
+    copySummaryBtn.addEventListener('click', function () {
+      if (!lastSummaryMd || !navigator.clipboard) return;
+      navigator.clipboard.writeText(lastSummaryMd).then(function () {
+        copySummaryBtn.textContent = 'Đã sao chép ✓';
+        setTimeout(function () { copySummaryBtn.textContent = 'Sao chép biên bản'; }, 1800);
+      });
+    });
+  }
   function flashLinkCopied() {
     if (!copyLinkLabel) return;
     copyLinkLabel.textContent = 'Đã chép link ✓';

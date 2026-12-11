@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1116">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json">
+  <title>Lịch sử họp &amp; Tài khoản · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <nav class="nav-links" aria-label="Điều hướng chính">
+    <a class="nav-link" href="/">Phòng hội thoại</a>
+    <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
+    <a class="nav-link" href="/documents.html">Dịch văn bản &amp; Tài liệu</a>
+    <a class="nav-link active" href="/dashboard.html">Lịch sử họp</a>
+  </nav>
+  <div class="masthead-right">
+    <span class="pill-badge" id="dashPlanBadge">Tài khoản</span>
+  </div>
+</header>
+
+<main class="hero">
+  <p class="eyebrow">Không gian cá nhân · Lịch sử &amp; Biên bản AI</p>
+  <h1 class="display small" id="dashGreeting">Lịch sử cuộc họp của bạn.</h1>
+  <p class="lede" id="dashSubtitle">Xem lại các phòng họp đã tham gia và tải về biên bản cuộc họp AI đã lưu theo tài khoản.</p>
+
+  <section class="panel hidden" id="dashGuestCard">
+    <h2 class="panel-title">Bạn chưa đăng nhập</h2>
+    <p class="hint">Hãy đăng nhập hoặc đăng ký tài khoản ở trang chủ để hệ thống tự động lưu lịch sử phòng họp, biên bản AI và gói người dùng (Free / Pro / Business).</p>
+    <div class="row-actions">
+      <a class="btn btn-solid" href="/">Về trang chủ để đăng nhập</a>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="dashContent">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Các cuộc họp gần đây</h2>
+        <p class="hint" id="dashUserMeta" style="margin-top:4px"></p>
+      </div>
+      <div class="row-actions" style="margin-top:0">
+        <a class="btn btn-solid" href="/" style="padding:9px 14px;font-size:13px">👑 Tạo phòng mới</a>
+      </div>
+    </div>
+    <div class="rooms-list" id="historyList">
+      <div class="cap-empty" style="grid-column:1/-1">Đang tải lịch sử cuộc họp…</div>
+    </div>
+  </section>
+
+  <!-- F17b: Thư viện Glossary theo dự án -->
+  <section class="panel hidden" id="dashGlossaryPanel" style="margin-top:20px">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">📚 Thư viện Glossary theo dự án</h2>
+        <p class="hint" style="margin-top:4px">Lưu sẵn bảng thuật ngữ chuyên ngành để nạp 1 chạm vào Dịch tài liệu &amp; Thông dịch 1 máy.</p>
+      </div>
+    </div>
+    <form id="glossarySaveForm" style="display:flex;flex-direction:column;gap:10px">
+      <input class="control" id="glossNameInput" type="text" placeholder="Tên bộ từ điển (VD: Dự án eKYC ABC Bank)" maxlength="60" required>
+      <textarea class="control" id="glossContentInput" rows="3" placeholder="Mỗi dòng 1 cặp: gốc = bản dịch&#10;出張 = đi công tác&#10;検収 = nghiệm thu" required></textarea>
+      <div class="row-actions" style="margin-top:0">
+        <button type="submit" class="btn btn-solid" id="glossSaveBtn">Lưu bộ Glossary</button>
+        <span class="hint" id="glossStatusMsg" style="align-self:center"></span>
+      </div>
+    </form>
+    <div class="rooms-list" id="glossaryList"></div>
+  </section>
+</main>
+
+<div class="modal-backdrop hidden" id="historyModal" role="dialog" aria-modal="true">
+  <div class="panel modal-card modal-card-wide">
+    <div class="panel-head">
+      <h2 class="panel-title" id="historyModalTitle">Biên bản cuộc họp</h2>
+      <button type="button" class="btn btn-quiet" id="closeHistoryModalBtn">Đóng</button>
+    </div>
+    <pre id="historyModalBody" style="margin:0;white-space:pre-wrap;max-height:55vh;overflow-y:auto;font:400 14px/1.6 var(--sans);color:var(--paper-2);background:var(--ink);padding:14px;border-radius:10px;border:1px solid var(--line)"></pre>
+    <div class="row-actions">
+      <button type="button" class="btn btn-solid" id="historyModalDownloadBtn">⬇ Tải biên bản (.md)</button>
+    </div>
+  </div>
+</div>
+
+<nav class="mobile-nav" aria-label="Điều hướng di động">
+  <a class="mobile-nav-item" href="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    <span>Phòng họp</span>
+  </a>
+  <a class="mobile-nav-item" href="/ai-chat.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+    <span>Nói với AI</span>
+  </a>
+  <a class="mobile-nav-item active" href="/dashboard.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    <span>Lịch sử</span>
+  </a>
+</nav>
+
+<script>
+  (function () {
+    var guestCard = document.getElementById('dashGuestCard');
+    var contentCard = document.getElementById('dashContent');
+    var historyList = document.getElementById('historyList');
+    var dashGreeting = document.getElementById('dashGreeting');
+    var dashUserMeta = document.getElementById('dashUserMeta');
+    var dashPlanBadge = document.getElementById('dashPlanBadge');
+    var modal = document.getElementById('historyModal');
+    var modalTitle = document.getElementById('historyModalTitle');
+    var modalBody = document.getElementById('historyModalBody');
+    var modalDl = document.getElementById('historyModalDownloadBtn');
+    var closeBtn = document.getElementById('closeHistoryModalBtn');
+    var activeItem = null;
+
+    if (closeBtn) closeBtn.addEventListener('click', function () { modal.classList.add('hidden'); });
+    if (modal) modal.addEventListener('click', function (e) { if (e.target === modal) modal.classList.add('hidden'); });
+    if (modalDl) {
+      modalDl.addEventListener('click', function () {
+        if (!activeItem || !activeItem.markdown) return;
+        var blob = new Blob([activeItem.markdown], { type: 'text/markdown;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'bien-ban-' + activeItem.code + '.md';
+        a.click();
+      });
+    }
+
+    fetch('/api/me/history')
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.data || !res.data.user) {
+          guestCard.classList.remove('hidden');
+          return;
+        }
+        var u = res.data.user;
+        var list = Array.isArray(res.data.history) ? res.data.history : [];
+        dashGreeting.textContent = 'Xin chào, ' + u.name + '.';
+        dashUserMeta.textContent = u.email + ' · Gói ' + (u.plan || 'free').toUpperCase() + ' (tối đa ' + (u.maxMinutes || 15) + ' phút/phòng)';
+        if (dashPlanBadge) dashPlanBadge.textContent = 'Gói ' + (u.plan || 'free').toUpperCase();
+        contentCard.classList.remove('hidden');
+        var glossPanel = document.getElementById('dashGlossaryPanel');
+        if (glossPanel) glossPanel.classList.remove('hidden');
+        loadGlossaries();
+
+        if (!list.length) {
+          historyList.innerHTML = '<div class="cap-empty" style="grid-column:1/-1">Chưa có cuộc họp nào được lưu. Hãy tạo phòng và bấm "✨ Biên bản AI" trong hoặc sau buổi họp!</div>';
+          return;
+        }
+        historyList.innerHTML = '';
+        list.forEach(function (item) {
+          var card = document.createElement('div');
+          card.className = 'room-card';
+          var dt = item.savedAt ? new Date(item.savedAt).toLocaleString('vi-VN') : '';
+          var dur = item.durationSeconds ? (Math.ceil(item.durationSeconds / 60) + ' phút') : '—';
+          card.innerHTML =
+            '<div class="room-card-top">' +
+              '<span class="room-card-code"></span>' +
+              '<span class="room-card-badge">' + (item.transcriptCount || 0) + ' câu</span>' +
+            '</div>' +
+            '<strong style="font-size:15px;color:var(--paper)"></strong>' +
+            '<div class="room-card-meta"><span></span><span></span></div>' +
+            '<button type="button" class="btn btn-line" style="padding:8px 12px;font-size:13px"></button>';
+          card.querySelector('.room-card-code').textContent = item.code;
+          card.querySelector('strong').textContent = item.title || ('Phòng ' + item.code);
+          var spans = card.querySelectorAll('.room-card-meta span');
+          spans[0].textContent = dt;
+          spans[1].textContent = '⏱ ' + dur;
+          var btn = card.querySelector('button');
+          btn.textContent = item.markdown ? '✨ Xem biên bản AI' : 'Chưa có biên bản AI';
+          btn.disabled = !item.markdown;
+          btn.addEventListener('click', function () {
+            activeItem = item;
+            modalTitle.textContent = '✨ ' + (item.title || ('Phòng ' + item.code));
+            modalBody.textContent = item.markdown || item.summaryVi || '';
+            modal.classList.remove('hidden');
+          });
+          historyList.appendChild(card);
+        });
+      })
+      .catch(function () { guestCard.classList.remove('hidden'); });
+
+    var glossaryListEl = document.getElementById('glossaryList');
+    var glossForm = document.getElementById('glossarySaveForm');
+    var glossNameInput = document.getElementById('glossNameInput');
+    var glossContentInput = document.getElementById('glossContentInput');
+    var glossStatusMsg = document.getElementById('glossStatusMsg');
+
+    function renderGlossaries(list) {
+      if (!glossaryListEl) return;
+      if (!list || !list.length) {
+        glossaryListEl.innerHTML = '<div class="cap-empty" style="grid-column:1/-1;padding:14px">Chưa có bộ Glossary nào. Hãy thêm bộ thuật ngữ đầu tiên ở trên!</div>';
+        return;
+      }
+      glossaryListEl.innerHTML = '';
+      list.forEach(function (g) {
+        var card = document.createElement('div');
+        card.className = 'room-card';
+        var lines = (g.content || '').split(/\r?\n/).filter(Boolean).length;
+        card.innerHTML =
+          '<div class="room-card-top"><strong style="color:var(--paper)"></strong><span class="room-card-badge">' + lines + ' mục</span></div>' +
+          '<pre style="margin:0;font-size:12px;color:var(--paper-3);white-space:pre-wrap;max-height:70px;overflow:hidden"></pre>' +
+          '<div class="row-actions" style="margin-top:0"><button type="button" class="btn btn-danger-ghost" style="padding:6px 10px;font-size:12px">Xóa</button></div>';
+        card.querySelector('strong').textContent = g.name;
+        card.querySelector('pre').textContent = g.content;
+        card.querySelector('button').addEventListener('click', function () {
+          fetch('/api/me/glossaries?id=' + encodeURIComponent(g.id), { method: 'DELETE' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) { renderGlossaries(d.glossaries || []); });
+        });
+        glossaryListEl.appendChild(card);
+      });
+    }
+
+    function loadGlossaries() {
+      fetch('/api/me/glossaries')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) { if (d) renderGlossaries(d.glossaries || []); })
+        .catch(function () {});
+    }
+
+    if (glossForm) {
+      glossForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/api/me/glossaries', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: glossNameInput.value.trim(), content: glossContentInput.value.trim() })
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            if (!res.ok) {
+              if (glossStatusMsg) glossStatusMsg.textContent = (res.data && res.data.error) || 'Không lưu được.';
+              return;
+            }
+            glossNameInput.value = '';
+            glossContentInput.value = '';
+            if (glossStatusMsg) glossStatusMsg.textContent = '✓ Đã lưu bộ Glossary!';
+            renderGlossaries(res.data.glossaries || []);
+          });
+      });
+    }
+  })();
+</script>
+</body>
+</html>

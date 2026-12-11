@@ -138,3 +138,76 @@ test('RoomHub áp dụng giới hạn chatbot theo ngày (daily-quota) và tài 
   }));
   assert.equal(badLogin.status, 401);
 });
+
+
+test('RoomHub tạo biên bản cuộc họp AI (/summary) và lưu lịch sử họp theo tài khoản', async () => {
+  const { hub } = createMockHub();
+  const init = await (await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'SUMM-0001', language: 'Tiếng Việt', hostName: 'Nam', password: '', plan: 'free', durationLimitMinutes: 15 }),
+  }))).json();
+
+  await hub.fetch(new Request('https://room/broadcast', {
+    method: 'POST',
+    body: JSON.stringify({
+      utteranceId: 'u1', speaker: 'Nam', sourceLang: 'vi', targetLang: 'ja',
+      originalText: 'Thứ Sáu tuần này chúng ta sẽ deploy bản mới.', translatedText: '今週の金曜日に新バージョンをデプロイします。',
+      provisional: false, latencyMs: 500, time: '10:00:00',
+    }),
+  }));
+
+  // Thiếu token -> 401
+  const noTok = await hub.fetch(new Request('https://room/summary', { method: 'POST' }));
+  assert.equal(noTok.status, 401);
+
+  // Có token -> tạo biên bản markdown thành công
+  const sumRes = await hub.fetch(new Request(`https://room/summary?token=${init.hostToken}`, { method: 'POST' }));
+  assert.equal(sumRes.status, 200);
+  const sum = await sumRes.json();
+  assert.ok(sum.title);
+  assert.ok(sum.markdown.includes('SUMM-0001'));
+
+  // Lưu và đọc lịch sử họp theo tài khoản
+  const reg = await (await hub.fetch(new Request('https://room/acct-register', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'hist@example.com', name: 'Nam', password: 'password123' }),
+  }))).json();
+
+  const addRes = await hub.fetch(new Request('https://room/acct-history-add', {
+    method: 'POST',
+    body: JSON.stringify({ token: reg.token, item: { code: 'SUMM-0001', title: sum.title, transcriptCount: 1, markdown: sum.markdown } }),
+  }));
+  assert.equal(addRes.status, 200);
+
+  const listRes = await hub.fetch(new Request('https://room/acct-history-list', {
+    method: 'POST',
+    body: JSON.stringify({ token: reg.token }),
+  }));
+  const listData = await listRes.json();
+  assert.equal(listData.history.length, 1);
+  assert.equal(listData.history[0].code, 'SUMM-0001');
+});
+
+
+test('Thư viện Glossary theo tài khoản hỗ trợ lưu, liệt kê và xóa an toàn', async () => {
+  const { hub } = createMockHub();
+  const reg = await (await hub.fetch(new Request('https://room/acct-register', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'gloss@example.com', name: 'Nam', password: 'password123' }),
+  }))).json();
+
+  const saveRes = await hub.fetch(new Request('https://room/acct-glossary-save', {
+    method: 'POST',
+    body: JSON.stringify({ token: reg.token, name: 'Dự án eKYC', content: '出張 = đi công tác\n検収 = nghiệm thu' }),
+  }));
+  assert.equal(saveRes.status, 200);
+  const saved = await saveRes.json();
+  assert.equal(saved.glossaries.length, 1);
+
+  const delRes = await hub.fetch(new Request('https://room/acct-glossary-delete', {
+    method: 'POST',
+    body: JSON.stringify({ token: reg.token, id: saved.glossaries[0].id }),
+  }));
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).glossaries.length, 0);
+});

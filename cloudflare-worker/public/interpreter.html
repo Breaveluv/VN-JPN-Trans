@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E1116">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json">
+  <title>Thông dịch 1 máy (Đối diện 180°) · JP-VN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/app.css">
+  <style>
+    .f2f-shell {
+      max-width: 760px; margin: 0 auto; padding: 12px 14px 24px;
+      display: flex; flex-direction: column; gap: 10px;
+      min-height: calc(100dvh - 68px);
+    }
+    .f2f-half {
+      flex: 1; display: flex; flex-direction: column; gap: 12px;
+      padding: 16px; border-radius: 16px;
+      background: var(--ink-2); border: 1px solid var(--line);
+      transition: transform .25s ease, border-color .2s;
+    }
+    .f2f-half.flipped { transform: rotate(180deg); }
+    .f2f-half.listening { border-color: var(--amber); box-shadow: 0 0 0 2px rgba(233,162,59,.24); }
+    .f2f-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .f2f-output {
+      flex: 1; min-height: 110px; display: flex; flex-direction: column; justify-content: center; gap: 8px;
+      padding: 14px; border-radius: 12px; background: var(--ink); border: 1px solid var(--line);
+    }
+    .f2f-main-text { font-size: clamp(20px, 4.2vw, 28px); line-height: 1.4; font-weight: 500; color: var(--paper); }
+    .f2f-sub-text { font-size: 13px; color: var(--paper-3); }
+    .f2f-controls { display: flex; align-items: center; gap: 8px; }
+    .f2f-mic-btn {
+      flex: 1; min-height: 50px; border-radius: 12px; font-size: 15px; font-weight: 600;
+    }
+    .f2f-midbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 6px 10px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line);
+    }
+    .f2f-input-row { display: flex; gap: 8px; }
+    .f2f-input-row .control { padding: 9px 12px; font-size: 14px; min-height: 40px; }
+  </style>
+</head>
+<body class="theme">
+<header class="masthead">
+  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
+    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  </a>
+  <nav class="nav-links" aria-label="Điều hướng chính">
+    <a class="nav-link" href="/">Phòng hội thoại</a>
+    <a class="nav-link active" href="/interpreter.html">Thông dịch 1 máy</a>
+    <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
+    <a class="nav-link" href="/documents.html">Dịch tài liệu</a>
+    <a class="nav-link" href="/dashboard.html">Lịch sử họp</a>
+  </nav>
+  <div class="masthead-right">
+    <span class="pill-badge">Face-to-Face 180°</span>
+  </div>
+</header>
+
+<main class="f2f-shell">
+  <!-- Nửa trên: Đối phương (xoay ngược 180 độ khi đặt giữa bàn) -->
+  <section class="f2f-half flipped" id="topHalf" aria-label="Phía đối phương">
+    <div class="f2f-head">
+      <span class="tag tag-jp">Đối phương</span>
+      <select class="dock-btn" id="topLang" style="padding:6px 10px">
+        <option value="ja" selected>日本語 (Tiếng Nhật)</option>
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English (Tiếng Anh)</option>
+        <option value="ko">한국어 (Tiếng Hàn)</option>
+        <option value="zh">中文 (Tiếng Trung)</option>
+      </select>
+      <button type="button" class="btn btn-quiet" id="topSpeakBtn" title="Đọc lại bản dịch">🔊</button>
+    </div>
+    <div class="f2f-output">
+      <div class="f2f-main-text" id="topMain">相手が話すか、下のボタンを押してください…</div>
+      <div class="f2f-sub-text" id="topSub">Bản dịch cho phía đối phương sẽ hiện lớn ở đây.</div>
+    </div>
+    <div class="f2f-controls">
+      <button type="button" class="btn btn-solid f2f-mic-btn" id="topMicBtn">🎙 Bấm để nói (Đối phương)</button>
+    </div>
+    <form class="f2f-input-row" id="topForm">
+      <input class="control" id="topInput" type="text" placeholder="Hoặc nhập nhanh câu của đối phương…">
+      <button type="submit" class="btn btn-line" style="padding:8px 14px">Dịch</button>
+    </form>
+  </section>
+
+  <!-- Thanh điều khiển giữa -->
+  <div class="f2f-midbar">
+    <button type="button" class="dock-btn active" id="flipToggleBtn">🔄 Xoay 180°: Bật</button>
+    <button type="button" class="dock-btn active" id="autoTtsBtn">🔊 Tự đọc loa: Bật</button>
+    <select class="dock-btn" id="f2fGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu">
+      <option value="">Glossary: Không dùng</option>
+    </select>
+  </div>
+
+  <!-- Nửa dưới: Bạn -->
+  <section class="f2f-half" id="botHalf" aria-label="Phía bạn">
+    <div class="f2f-head">
+      <span class="tag">Bạn</span>
+      <select class="dock-btn" id="botLang" style="padding:6px 10px">
+        <option value="vi" selected>Tiếng Việt</option>
+        <option value="ja">日本語 (Tiếng Nhật)</option>
+        <option value="en">English (Tiếng Anh)</option>
+        <option value="ko">한국어 (Tiếng Hàn)</option>
+        <option value="zh">中文 (Tiếng Trung)</option>
+      </select>
+      <button type="button" class="btn btn-quiet" id="botSpeakBtn" title="Đọc lại bản dịch">🔊</button>
+    </div>
+    <div class="f2f-output">
+      <div class="f2f-main-text" id="botMain">Bấm micro bên dưới và nói bằng tiếng của bạn…</div>
+      <div class="f2f-sub-text" id="botSub">Đặt điện thoại giữa bàn — hai người nói luân phiên và đọc trực tiếp.</div>
+    </div>
+    <div class="f2f-controls">
+      <button type="button" class="btn btn-solid f2f-mic-btn" id="botMicBtn">🎙 Bấm để nói (Bạn)</button>
+    </div>
+    <form class="f2f-input-row" id="botForm">
+      <input class="control" id="botInput" type="text" placeholder="Hoặc nhập nhanh câu của bạn…">
+      <button type="submit" class="btn btn-line" style="padding:8px 14px">Dịch</button>
+    </form>
+  </section>
+</main>
+
+<nav class="mobile-nav" aria-label="Điều hướng di động">
+  <a class="mobile-nav-item" href="/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    <span>Phòng họp</span>
+  </a>
+  <a class="mobile-nav-item active" href="/interpreter.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+    <span>Thông dịch</span>
+  </a>
+  <a class="mobile-nav-item" href="/dashboard.html">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    <span>Lịch sử</span>
+  </a>
+</nav>
+
+<script>
+  (function () {
+    var SPEECH = { vi: 'vi-VN', ja: 'ja-JP', en: 'en-US', ko: 'ko-KR', zh: 'zh-CN' };
+    var topHalf = document.getElementById('topHalf');
+    var botHalf = document.getElementById('botHalf');
+    var topLang = document.getElementById('topLang');
+    var botLang = document.getElementById('botLang');
+    var topMain = document.getElementById('topMain');
+    var topSub = document.getElementById('topSub');
+    var botMain = document.getElementById('botMain');
+    var botSub = document.getElementById('botSub');
+    var topMicBtn = document.getElementById('topMicBtn');
+    var botMicBtn = document.getElementById('botMicBtn');
+    var topSpeakBtn = document.getElementById('topSpeakBtn');
+    var botSpeakBtn = document.getElementById('botSpeakBtn');
+    var flipToggleBtn = document.getElementById('flipToggleBtn');
+    var autoTtsBtn = document.getElementById('autoTtsBtn');
+    var glossarySelect = document.getElementById('f2fGlossarySelect');
+
+    var flipped = true;
+    var autoTts = true;
+    var activeRec = null;
+    var activeSide = '';
+    var savedGlossaries = {};
+
+    // Nạp danh sách Glossary đã lưu nếu đã đăng nhập
+    fetch('/api/me/glossaries')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !Array.isArray(d.glossaries)) return;
+        d.glossaries.forEach(function (g) {
+          savedGlossaries[g.id] = g.content;
+          var opt = document.createElement('option');
+          opt.value = g.id;
+          opt.textContent = 'Glossary: ' + g.name;
+          glossarySelect.appendChild(opt);
+        });
+      })
+      .catch(function () {});
+
+    flipToggleBtn.addEventListener('click', function () {
+      flipped = !flipped;
+      topHalf.classList.toggle('flipped', flipped);
+      flipToggleBtn.classList.toggle('active', flipped);
+      flipToggleBtn.textContent = flipped ? '🔄 Xoay 180°: Bật' : '🔄 Xoay 180°: Tắt';
+    });
+
+    autoTtsBtn.addEventListener('click', function () {
+      autoTts = !autoTts;
+      autoTtsBtn.classList.toggle('active', autoTts);
+      autoTtsBtn.textContent = autoTts ? '🔊 Tự đọc loa: Bật' : '🔊 Tự đọc loa: Tắt';
+    });
+
+    function speak(text, lang) {
+      if (!text || !window.speechSynthesis) return;
+      try {
+        window.speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(text);
+        u.lang = SPEECH[lang] || 'vi-VN';
+        u.rate = 1.02;
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    }
+
+    topSpeakBtn.addEventListener('click', function () { speak(topMain.textContent, topLang.value); });
+    botSpeakBtn.addEventListener('click', function () { speak(botMain.textContent, botLang.value); });
+
+    function translateSide(side, text) {
+      var clean = (text || '').trim();
+      if (!clean) return;
+      var src = side === 'top' ? topLang.value : botLang.value;
+      var dst = side === 'top' ? botLang.value : topLang.value;
+      if (side === 'top') {
+        topSub.textContent = clean;
+        botMain.textContent = '⏳ Đang dịch…';
+      } else {
+        botSub.textContent = clean;
+        topMain.textContent = '⏳ Đang dịch…';
+      }
+      var gloss = glossarySelect && glossarySelect.value ? (savedGlossaries[glossarySelect.value] || '') : '';
+      fetch('/api/translate/text', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: clean, sourceLang: src, targetLang: dst, glossary: gloss })
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var out = (d && d.translatedText) || (d && d.error) || 'Không dịch được.';
+          if (side === 'top') {
+            botMain.textContent = out;
+            botSub.textContent = 'Gốc (' + src.toUpperCase() + '): ' + clean;
+          } else {
+            topMain.textContent = out;
+            topSub.textContent = 'Gốc (' + src.toUpperCase() + '): ' + clean;
+          }
+          if (autoTts && d && d.translatedText) speak(out, dst);
+        })
+        .catch(function () {
+          if (side === 'top') botMain.textContent = 'Lỗi kết nối dịch vụ dịch.';
+          else topMain.textContent = 'Lỗi kết nối dịch vụ dịch.';
+        });
+    }
+
+    function stopListening() {
+      if (activeRec) { try { activeRec.stop(); } catch (_) {} activeRec = null; }
+      activeSide = '';
+      topHalf.classList.remove('listening');
+      botHalf.classList.remove('listening');
+      topMicBtn.textContent = '🎙 Bấm để nói (Đối phương)';
+      botMicBtn.textContent = '🎙 Bấm để nói (Bạn)';
+    }
+
+    function toggleMic(side) {
+      if (activeSide === side) { stopListening(); return; }
+      stopListening();
+      var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        alert('Trình duyệt này chưa hỗ trợ Web Speech API. Bạn hãy dùng ô nhập nhanh bên dưới hoặc mở bằng Chrome/Edge.');
+        return;
+      }
+      var lang = side === 'top' ? topLang.value : botLang.value;
+      var rec = new SpeechRec();
+      rec.lang = SPEECH[lang] || 'vi-VN';
+      rec.interimResults = true;
+      rec.continuous = false;
+      activeRec = rec;
+      activeSide = side;
+      if (side === 'top') {
+        topHalf.classList.add('listening');
+        topMicBtn.textContent = '⏹ Đang nghe (' + rec.lang + ')…';
+      } else {
+        botHalf.classList.add('listening');
+        botMicBtn.textContent = '⏹ Đang nghe (' + rec.lang + ')…';
+      }
+      var finalStr = '';
+      rec.onresult = function (ev) {
+        var interim = '';
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) finalStr += ev.results[i][0].transcript;
+          else interim += ev.results[i][0].transcript;
+        }
+        var shown = (finalStr || interim).trim();
+        if (shown) {
+          if (side === 'top') topSub.textContent = 'Đang nói: ' + shown;
+          else botSub.textContent = 'Đang nói: ' + shown;
+        }
+      };
+      rec.onend = function () {
+        var spoken = finalStr.trim();
+        var s = activeSide;
+        stopListening();
+        if (spoken && s) translateSide(s, spoken);
+      };
+      rec.onerror = function () { stopListening(); };
+      rec.start();
+    }
+
+    topMicBtn.addEventListener('click', function () { toggleMic('top'); });
+    botMicBtn.addEventListener('click', function () { toggleMic('bot'); });
+    document.getElementById('topForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = document.getElementById('topInput').value;
+      document.getElementById('topInput').value = '';
+      translateSide('top', v);
+    });
+    document.getElementById('botForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = document.getElementById('botInput').value;
+      document.getElementById('botInput').value = '';
+      translateSide('bot', v);
+    });
+  })();
+</script>
+</body>
+</html>

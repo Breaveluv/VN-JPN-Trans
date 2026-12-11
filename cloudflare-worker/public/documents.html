@@ -22,6 +22,7 @@
     <a class="nav-link" href="/">Phòng hội thoại</a>
     <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
     <a class="nav-link active" href="/documents.html">Dịch văn bản &amp; Tài liệu</a>
+    <a class="nav-link" href="/dashboard.html">Lịch sử họp</a>
   </nav>
   <div class="masthead-right">
     <span class="masthead-note">Hội thoại trực tiếp Nhật · Việt</span>
@@ -89,7 +90,12 @@
     </div>
 
     <label class="field">
-      <span>Glossary thuật ngữ riêng (áp dụng cho cả dịch văn bản &amp; dịch file — mỗi dòng 1 cặp: <code>gốc = bản dịch</code>)</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span>Glossary thuật ngữ riêng (áp dụng cho cả dịch văn bản &amp; dịch file — mỗi dòng 1 cặp: <code>gốc = bản dịch</code>)</span>
+        <select id="savedGlossaryPicker" class="dock-btn hidden" style="padding:5px 10px;font-size:12px">
+          <option value="">📚 Nạp từ Thư viện Glossary…</option>
+        </select>
+      </div>
       <textarea id="docGlossary" class="control" rows="3" placeholder="hợp đồng khung = 基本契約書&#10;nghiệm thu = 検収&#10;bên A = 甲"></textarea>
     </label>
 
@@ -327,6 +333,30 @@
     }
 
     // --- Dịch file tài liệu / PDF / Ảnh ---
+    var docGlossaryEl = document.getElementById('docGlossary');
+    var savedGlossaryPicker = document.getElementById('savedGlossaryPicker');
+    if (savedGlossaryPicker && docGlossaryEl) {
+      var savedGlossMap = {};
+      fetch('/api/me/glossaries')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !Array.isArray(d.glossaries) || !d.glossaries.length) return;
+          savedGlossaryPicker.classList.remove('hidden');
+          d.glossaries.forEach(function (g) {
+            savedGlossMap[g.id] = g.content;
+            var opt = document.createElement('option');
+            opt.value = g.id;
+            opt.textContent = '📚 ' + g.name;
+            savedGlossaryPicker.appendChild(opt);
+          });
+        })
+        .catch(function () {});
+      savedGlossaryPicker.addEventListener('change', function () {
+        var val = savedGlossaryPicker.value;
+        if (val && savedGlossMap[val]) docGlossaryEl.value = savedGlossMap[val];
+      });
+    }
+
     var form = document.getElementById('docForm');
     var fileInput = document.getElementById('docFile');
     var docSrcLang = document.getElementById('docSrcLang');

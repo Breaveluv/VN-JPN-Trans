@@ -310,4 +310,38 @@ public class SubtitleApiController {
                 request != null ? request.focusSentence() : "");
         return ResponseEntity.ok(reply);
     }
+
+    /** F16: Tạo biên bản cuộc họp AI từ bản ghi hội thoại (yêu cầu token phòng) */
+    @PostMapping("/summary")
+    public ResponseEntity<?> summarizeMeeting(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest req) {
+        String normalized = RoomService.normalize(code);
+        String resolved = (token != null && !token.isBlank()) ? token : req.getHeader("X-Room-Token");
+        if (!rooms.isValidJoinToken(normalized, resolved)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Cần xác thực người tham gia phòng để tạo biên bản AI."));
+        }
+        var entries = transcriptService.getEntries(normalized);
+        String title = "Biên bản cuộc họp phòng " + normalized;
+        StringBuilder summary = new StringBuilder();
+        if (entries.isEmpty()) {
+            summary.append("Chưa có câu hội thoại nào được chốt trong phòng này.");
+        } else {
+            summary.append("Tổng cộng ").append(entries.size()).append(" câu hội thoại đã được ghi nhận:\n");
+            entries.stream().limit(8).forEach(e ->
+                    summary.append("- ").append(e.speaker()).append(": ").append(e.originalText())
+                            .append(" (").append(e.translatedText()).append(")\n"));
+        }
+        String markdown = "# " + title + "\n\n## Tóm tắt nội dung\n" + summary + "\n";
+        return ResponseEntity.ok(Map.of(
+                "title", title,
+                "summaryVi", summary.toString().trim(),
+                "decisions", java.util.List.of(),
+                "actionItems", java.util.List.of(),
+                "markdown", markdown,
+                "provider", "spring-summary"
+        ));
+    }
 }

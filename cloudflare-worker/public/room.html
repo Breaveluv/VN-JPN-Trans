@@ -22,6 +22,7 @@
     <a class="nav-link active" href="/">Phòng hội thoại</a>
     <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
     <a class="nav-link" href="/documents.html">Dịch văn bản &amp; Tài liệu</a>
+    <a class="nav-link" href="/dashboard.html">Lịch sử họp</a>
   </nav>
   <div class="masthead-right">
     <button type="button" class="plan-pill" id="headerPlanBtn" title="Nâng cấp gói để họp lâu hơn">✨ Gói Free · 15p</button>
@@ -54,6 +55,7 @@
         <input type="checkbox" id="showOrig" checked>
         <span>Hiện bản gốc</span>
       </label>
+      <button type="button" class="btn btn-quiet" id="summaryAiBtn" title="Dùng AI tóm tắt cuộc họp và trích xuất việc cần làm (Action Items)">✨ Biên bản AI</button>
       <a class="btn btn-quiet" id="exportTxtLink" href="#" title="Tải bản ghi hội thoại song ngữ .txt (F07)">Xuất .txt</a>
       <a class="btn btn-quiet" id="reconnectLink" href="/reconnect.html">Mô phỏng rớt mạng</a>
       <button type="button" class="btn btn-danger-ghost" id="leaveRoomBtn">Rời phòng</button>
@@ -253,6 +255,25 @@
       <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">✨ Nâng cấp để gia hạn ngay</button>
       <a class="btn btn-line" id="timeLimitExportBtn" href="#">Xuất bản ghi .txt</a>
       <button type="button" class="btn btn-danger-ghost" id="timeLimitLeaveBtn">Rời phòng</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Biên bản cuộc họp AI (F16) -->
+<div class="modal-backdrop hidden" id="summaryModal" role="dialog" aria-modal="true" aria-labelledby="summaryModalTitle">
+  <div class="panel modal-card modal-card-wide">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title" id="summaryModalTitle">✨ Biên bản cuộc họp AI</h2>
+        <p class="hint" id="summaryModalMeta" style="margin-top:4px">Tự động tóm tắt nội dung, quyết định và việc cần làm (Action Items).</p>
+      </div>
+      <button type="button" class="btn btn-quiet" id="closeSummaryModalBtn">Đóng</button>
+    </div>
+    <div id="summaryContent" style="display:flex;flex-direction:column;gap:12px;max-height:55vh;overflow-y:auto"></div>
+    <div class="row-actions" style="margin-top:4px">
+      <button type="button" class="btn btn-solid" id="downloadSummaryMdBtn">⬇ Tải biên bản (.md)</button>
+      <button type="button" class="btn btn-line" id="copySummaryBtn">Sao chép biên bản</button>
+      <button type="button" class="btn btn-quiet" id="regenSummaryBtn">Tạo lại</button>
     </div>
   </div>
 </div>

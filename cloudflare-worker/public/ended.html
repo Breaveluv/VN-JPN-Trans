@@ -40,10 +40,19 @@
   </div>
 
   <div class="row-actions">
-    <a class="btn btn-solid" id="downloadTranscriptLink" href="#">Tải transcript (.txt)</a>
-    <a class="btn btn-line" href="/">Tạo phòng mới</a>
-    <a class="btn btn-line" href="/documents.html">Dịch tài liệu</a>
+    <button type="button" class="btn btn-solid" id="generateSummaryBtn">✨ Tạo biên bản cuộc họp AI</button>
+    <a class="btn btn-line" id="downloadTranscriptLink" href="#">Tải transcript (.txt)</a>
+    <a class="btn btn-line" href="/dashboard.html">Xem lịch sử họp</a>
+    <a class="btn btn-quiet" href="/">Tạo phòng mới</a>
   </div>
+
+  <section class="panel hidden" id="endedSummaryBox" style="margin-top:20px">
+    <div class="panel-head">
+      <h2 class="panel-title" id="endedSummaryTitle">✨ Biên bản cuộc họp AI</h2>
+      <button type="button" class="btn btn-line" id="endedDownloadMdBtn" style="padding:8px 14px;font-size:13px">⬇ Tải .md</button>
+    </div>
+    <pre id="endedSummaryText" style="margin:0;white-space:pre-wrap;font:400 14px/1.6 var(--sans);color:var(--paper-2)"></pre>
+  </section>
 </main>
 <script>
   (function () {
@@ -56,6 +65,48 @@
     var tok = sessionStorage.getItem('jpvn.token.' + code) || '';
     document.getElementById('downloadTranscriptLink').href = '/api/rooms/' + encodeURIComponent(code) + '/transcript.txt'
       + (tok ? ('?token=' + encodeURIComponent(tok)) : '');
+
+    var genBtn = document.getElementById('generateSummaryBtn');
+    var sumBox = document.getElementById('endedSummaryBox');
+    var sumTitle = document.getElementById('endedSummaryTitle');
+    var sumText = document.getElementById('endedSummaryText');
+    var dlMdBtn = document.getElementById('endedDownloadMdBtn');
+    var savedMd = '';
+
+    if (genBtn) {
+      genBtn.addEventListener('click', function () {
+        genBtn.disabled = true;
+        genBtn.textContent = '⏳ AI đang tổng hợp biên bản…';
+        var headers = { 'content-type': 'application/json' };
+        if (tok) headers['x-room-token'] = tok;
+        fetch('/api/rooms/' + encodeURIComponent(code) + '/summary', { method: 'POST', headers: headers })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (res) {
+            sumBox.classList.remove('hidden');
+            if (!res.ok) {
+              sumText.textContent = (res.data && res.data.error) || 'Không thể tạo biên bản AI.';
+              return;
+            }
+            savedMd = res.data.markdown || '';
+            sumTitle.textContent = '✨ ' + (res.data.title || ('Biên bản phòng ' + code));
+            sumText.textContent = savedMd;
+          })
+          .finally(function () {
+            genBtn.disabled = false;
+            genBtn.textContent = '✨ Tạo lại biên bản AI';
+          });
+      });
+    }
+    if (dlMdBtn) {
+      dlMdBtn.addEventListener('click', function () {
+        if (!savedMd) return;
+        var blob = new Blob([savedMd], { type: 'text/markdown;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'bien-ban-' + code + '.md';
+        a.click();
+      });
+    }
   })();
 </script>
 </body>

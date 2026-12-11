@@ -93,6 +93,67 @@ export async function handleAccountStore(hub, request, path) {
     return jsonResponse({ user: publicUser(user) });
   }
 
+  if (path === '/acct-history-add') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ ok: false }, 401);
+    const key = `history:${user.email}`;
+    const list = (await storage.get(key)) || [];
+    const item = body.item || {};
+    if (!item.code) return jsonResponse({ ok: false }, 400);
+    const filtered = list.filter((x) => x.code !== item.code);
+    filtered.unshift({
+      code: item.code,
+      title: String(item.title || `Phòng ${item.code}`),
+      language: String(item.language || 'Tiếng Việt'),
+      durationSeconds: Number(item.durationSeconds) || 0,
+      transcriptCount: Number(item.transcriptCount) || 0,
+      summaryVi: String(item.summaryVi || ''),
+      markdown: String(item.markdown || ''),
+      savedAt: Date.now(),
+    });
+    await storage.put(key, filtered.slice(0, 30));
+    return jsonResponse({ ok: true, count: Math.min(30, filtered.length) });
+  }
+
+  if (path === '/acct-history-list') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để xem lịch sử.' }, 401);
+    const list = (await storage.get(`history:${user.email}`)) || [];
+    return jsonResponse({ user: publicUser(user), history: list });
+  }
+
+  if (path === '/acct-glossary-list') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để dùng Thư viện Glossary.' }, 401);
+    const list = (await storage.get(`glossaries:${user.email}`)) || [];
+    return jsonResponse({ glossaries: list });
+  }
+
+  if (path === '/acct-glossary-save') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để lưu Glossary.' }, 401);
+    const name = String(body.name || '').trim().slice(0, 60);
+    const content = String(body.content || '').trim().slice(0, 8000);
+    if (!name || !content) return jsonResponse({ error: 'Vui lòng nhập tên bộ từ điển và danh sách thuật ngữ.' }, 400);
+    const key = `glossaries:${user.email}`;
+    const list = (await storage.get(key)) || [];
+    const id = String(body.id || '').trim() || randomToken(8);
+    const next = list.filter((g) => g.id !== id);
+    next.unshift({ id, name, content, updatedAt: Date.now() });
+    await storage.put(key, next.slice(0, 20));
+    return jsonResponse({ ok: true, glossaries: next.slice(0, 20) });
+  }
+
+  if (path === '/acct-glossary-delete') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập.' }, 401);
+    const id = String(body.id || '').trim();
+    const key = `glossaries:${user.email}`;
+    const list = ((await storage.get(key)) || []).filter((g) => g.id !== id);
+    await storage.put(key, list);
+    return jsonResponse({ ok: true, glossaries: list });
+  }
+
   return jsonResponse({ error: 'Not found' }, 404);
 }
 

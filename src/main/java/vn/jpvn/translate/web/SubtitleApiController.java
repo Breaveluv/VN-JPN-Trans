@@ -36,6 +36,7 @@ public class SubtitleApiController {
             String speaker,
             String langHint,
             String targetLang,
+            String tone,
             boolean provisional,
             String utteranceId) {}
 
@@ -236,6 +237,7 @@ public class SubtitleApiController {
                 request.speaker(),
                 request.langHint(),
                 request.targetLang(),
+                request.tone(),
                 request.provisional(),
                 request.utteranceId());
 

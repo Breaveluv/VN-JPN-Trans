@@ -6,6 +6,7 @@ import {
   hashUserPassword, safeEqual, readCookie,
 } from '../src/utils.js';
 import { RoomHub } from '../src/room-hub.js';
+import { normalizeTone, translateText } from '../src/ai.js';
 
 function createMockHub() {
   const store = new Map();
@@ -274,4 +275,16 @@ test('Thanh toán VietQR nâng cấp gói tự động và Google OAuth upsert h
     body: JSON.stringify({ token: oauth.token }),
   }))).json();
   assert.equal(sess.user.plan, 'pro');
+});
+
+test('normalizeTone chuẩn hóa 3 mức kính ngữ (casual / polite / keigo) và translateText trả về đúng tone', async () => {
+  assert.equal(normalizeTone('keigo'), 'keigo');
+  assert.equal(normalizeTone('FORMAL'), 'keigo');
+  assert.equal(normalizeTone('casual'), 'casual');
+  assert.equal(normalizeTone('unknown'), 'polite');
+  assert.equal(normalizeTone(undefined), 'polite');
+
+  const same = await translateText('こんにちは', 'ja', 'ja', {}, 'keigo');
+  assert.equal(same.translatedText, 'こんにちは');
+  assert.equal(same.provider, 'same-lang');
 });

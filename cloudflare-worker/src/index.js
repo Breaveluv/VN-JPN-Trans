@@ -209,6 +209,7 @@ export default {
         ? normalizeLang(body.targetLang)
         : oppositeLang(src);
       const glossary = parseGlossary(String(body.glossary || ''));
+      const tone = String(body.tone || 'polite');
 
       const start = Date.now();
       const paragraphs = rawText.split(/\r?\n\s*\r?\n/);
@@ -220,7 +221,7 @@ export default {
           outBlocks.push('');
           continue;
         }
-        const r = await translateSegmentWithGlossary(block.trim(), src, dst, glossary, env);
+        const r = await translateSegmentWithGlossary(block.trim(), src, dst, glossary, env, tone);
         glossaryHits += r.hits;
         lastProvider = r.provider || lastProvider;
         outBlocks.push(r.text);
@@ -246,6 +247,7 @@ export default {
       const src = normalizeLang(form.get('sourceLang') || 'vi');
       const dst = normalizeLang(form.get('targetLang') || oppositeLang(src));
       const glossary = parseGlossary(String(form.get('glossary') || ''));
+      const tone = String(form.get('tone') || 'polite');
 
       if (!file || typeof file === 'string') {
         return jsonResponse({ error: 'Vui lòng chọn file tài liệu.' }, 400);
@@ -279,7 +281,7 @@ export default {
             if (!c.trim() || /^\d+([.,]\d+)?$/.test(c.trim())) {
               translatedCells.push(c);
             } else {
-              const r = await translateSegmentWithGlossary(c.trim(), src, dst, glossary, env);
+              const r = await translateSegmentWithGlossary(c.trim(), src, dst, glossary, env, tone);
               translatedSegments++;
               glossaryHits += r.hits;
               translatedCells.push(r.text);
@@ -287,7 +289,7 @@ export default {
           }
           outLines.push(translatedCells.join(','));
         } else {
-          const r = await translateSegmentWithGlossary(line, src, dst, glossary, env);
+          const r = await translateSegmentWithGlossary(line, src, dst, glossary, env, tone);
           translatedSegments++;
           glossaryHits += r.hits;
           outLines.push(r.text);
@@ -466,9 +468,10 @@ export default {
         const requestedDst = req.targetLang ? normalizeLang(req.targetLang) : '';
         const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src);
         const glossary = parseGlossary(String(req.glossary || ''));
+        const tone = String(req.tone || 'polite');
         const tr = glossary.length
-          ? await translateSegmentWithGlossary(text, src, dst, glossary, env).then((r) => ({ translatedText: r.text, provider: r.provider }))
-          : await translateText(text, src, dst, env);
+          ? await translateSegmentWithGlossary(text, src, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
+          : await translateText(text, src, dst, env, tone);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),
           senderId: req.senderId || '',

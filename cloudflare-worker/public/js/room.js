@@ -177,6 +177,7 @@
 
   var selfLangSelect = document.getElementById('selfLangSelect');
   var targetLangSelect = document.getElementById('targetLangSelect');
+  var toneSelect = document.getElementById('toneSelect');
   if (selfLangSelect) selfLangSelect.value = selfLangCode;
   if (targetLangSelect) targetLangSelect.value = targetLangCode;
 
@@ -862,6 +863,7 @@
         senderId: clientId,
         langHint: selfLangCode,
         targetLang: targetLangCode,
+        tone: toneSelect ? toneSelect.value : 'polite',
         glossary: (roomGlossarySelect && roomGlossarySelect.value) ? (roomGlossaryMap[roomGlossarySelect.value] || '') : '',
         provisional: !!provisional,
         utteranceId: utteranceId || genId()

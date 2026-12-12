@@ -48,11 +48,16 @@ public class TranslationService {
     }
 
     public TranslationResult translate(String text, String sourceLang, String targetLang) {
+        return translate(text, sourceLang, targetLang, "polite");
+    }
+
+    public TranslationResult translate(String text, String sourceLang, String targetLang, String tone) {
         long start = System.currentTimeMillis();
         String src = LanguageDetector.normalize(sourceLang);
         String dst = (targetLang == null || targetLang.isBlank())
                 ? LanguageDetector.opposite(src)
                 : LanguageDetector.normalize(targetLang);
+        String safeTone = normalizeTone(tone);
 
         if (text == null || text.isBlank()) {
             return new TranslationResult("", src, dst, "empty", 0);
@@ -60,10 +65,10 @@ public class TranslationService {
 
         if (properties.hasOpenAiKey() && !openAiAuthFailed) {
             try {
-                String out = translateWithOpenAi(text, src, dst);
+                String out = translateWithOpenAi(text, src, dst, safeTone);
                 if (!out.isBlank()) {
                     long elapsed = System.currentTimeMillis() - start;
-                    log.info("OpenAI translate ({}->{}) in {}ms", src, dst, elapsed);
+                    log.info("OpenAI translate ({}->{}, tone={}) in {}ms", src, dst, safeTone, elapsed);
                     return new TranslationResult(out, src, dst, "openai", elapsed);
                 }
             } catch (Exception e) {
@@ -106,24 +111,58 @@ public class TranslationService {
         return new TranslationResult(fallback, src, dst, "offline-fallback", System.currentTimeMillis() - start);
     }
 
-    private String translateWithOpenAi(String text, String src, String dst) {
+    public static String normalizeTone(String tone) {
+        if (tone == null) return "polite";
+        String t = tone.trim().toLowerCase();
+        if ("casual".equals(t) || "keigo".equals(t) || "polite".equals(t)) return t;
+        return "polite";
+    }
+
+    private static String toneInstruction(String tone, String dst) {
+        String safe = normalizeTone(tone);
+        if ("ja".equals(dst)) {
+            if ("keigo".equals(safe)) {
+                return " Mức độ kính ngữ tiếng Nhật: KÍNH NGỮ CÔNG SỞ (敬語 — 尊敬語・謙譲語・丁寧語). "
+                        + "Bắt buộc dùng cách nói kinh doanh trang trọng với khách hàng/sếp Nhật (ví dụ: お越しいただく, ご確認いただけますでしょうか, 承知いたしました, 申し上げます).";
+            }
+            if ("casual".equals(safe)) {
+                return " Mức độ tiếng Nhật: THÂN MẬT (タメ口 / 普通形) dùng với bạn bè hoặc đồng nghiệp thân thiết (ví dụ: 行くよ, ありがとう, わかった).";
+            }
+            return " Mức độ tiếng Nhật: LỊCH SỰ CHUẨN (丁寧語 — です・ます調), tự nhiên trong giao tiếp hàng ngày và công việc.";
+        }
+        if ("vi".equals(dst)) {
+            if ("keigo".equals(safe)) {
+                return " Sắc thái tiếng Việt: TRANG TRỌNG / CÔNG SỞ (dùng 'Quý công ty', 'anh/chị', 'xin vui lòng', 'trân trọng').";
+            }
+            if ("casual".equals(safe)) {
+                return " Sắc thái tiếng Việt: THÂN MẬT, gần gũi (dùng 'mình/bạn', tự nhiên như nói chuyện đời thường).";
+            }
+            return " Sắc thái tiếng Việt: LỊCH SỰ, tự nhiên, chuyên nghiệp.";
+        }
+        if ("keigo".equals(safe)) return " Use a formal, respectful business register.";
+        if ("casual".equals(safe)) return " Use a casual, friendly conversational register.";
+        return " Use a polite, standard register.";
+    }
+
+    private String translateWithOpenAi(String text, String src, String dst, String tone) {
         String url = properties.getOpenai().getBaseUrl() + "/chat/completions";
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setBearerAuth(properties.getOpenai().getApiKey());
 
+        String toneRule = toneInstruction(tone, dst);
         String systemPrompt;
         if ("ja".equals(src) && "vi".equals(dst)) {
             systemPrompt = "Bạn là một chuyên gia biên dịch song ngữ Nhật - Việt chuyên nghiệp với nhiều năm kinh nghiệm trong lĩnh vực Công nghệ thông tin (IT), kinh doanh và giao tiếp công sở. Hãy dịch chính xác, tự nhiên từ tiếng Nhật sang tiếng Việt theo các quy tắc:\n"
                     + "1. Văn phong tự nhiên, thuần Việt: Tránh dịch cứng từng chữ, không dịch máy móc mẫu câu nhờ vả lịch sự như '〜ていただけますと幸いです' thành 'nếu được thì tốt/hạnh phúc' mà dùng 'rất mong...', 'xin vui lòng...'; sắp xếp trật tự thời gian/địa điểm thuận tai tiếng Việt; dịch chính xác mọi từ Kanji (ví dụ 出張 = đi công tác).\n"
-                    + "2. Kính ngữ & sắc thái: Chuyển đổi kính ngữ, khiêm nhường ngữ sang sắc thái lịch sự chuyên nghiệp, chọn đại từ hợp ngữ cảnh (tôi, chúng tôi, anh/chị, quý đối tác/khách hàng); dịch đúng sắc thái mở đầu email Nhật (ví dụ 'いつも大変お世話になっております' -> 'Xin chân thành cảm ơn Quý công ty đã luôn tin tưởng và hợp tác', không dịch cộc lốc là 'Xin chào').\n"
+                    + "2. Kính ngữ & sắc thái: Chuyển đổi kính ngữ, khiêm nhường ngữ sang sắc thái lịch sự chuyên nghiệp, chọn đại từ hợp ngữ cảnh (tôi, chúng tôi, anh/chị, quý đối tác/khách hàng); dịch đúng sắc thái mở đầu email Nhật (ví dụ 'いつも大変お世話になっております' -> 'Xin chân thành cảm ơn Quý công ty đã luôn tin tưởng và hợp tác', không dịch cộc lốc là 'Xin chào')." + toneRule + "\n"
                     + "3. Thuật ngữ IT, kinh doanh & tên riêng: Dịch đúng (遅延問題 = vấn đề độ trễ/chậm, 進捗報告 = báo cáo tiến độ); giữ nguyên Database, Server, API, Deploy, Bug; phiên âm Romaji tên người Nhật (佐藤 -> Sato) và giữ nguyên tên công ty/thương hiệu tiếng Anh (テックソリューション -> Tech Solution), không tự ý dịch nghĩa tên riêng; giữ nguyên mã __GLOSS_n__ nếu có.\n"
                     + "4. Chỉ trả về duy nhất nội dung bản dịch hoàn chỉnh, không thêm lời chào, giải thích hay dấu ngoặc kép thừa.";
         } else {
             String srcLabel = LanguageDetector.displayName(src);
             String dstLabel = LanguageDetector.displayName(dst);
             systemPrompt = "You are a professional multilingual translator specializing in IT, business, and workplace communication. "
-                    + "Translate accurately and naturally from " + srcLabel + " to " + dstLabel + ". "
+                    + "Translate accurately and naturally from " + srcLabel + " to " + dstLabel + "." + toneRule + " "
                     + "Preserve meaning, tense, politeness/honorifics, proper nouns/brands, IT terms (API, Server, Database, Deploy, Bug), line breaks, and any __GLOSS_n__ tokens. "
                     + "Return ONLY the translated text with no greetings, notes, or extra quotes.";
         }

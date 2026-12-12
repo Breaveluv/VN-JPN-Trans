@@ -34,20 +34,44 @@ function saveCache(key, value) {
   TRANSLATE_CACHE.set(key, value);
 }
 
-export async function translateText(text, sourceLang, targetLang, env) {
+export function normalizeTone(tone) {
+  const t = String(tone || 'polite').trim().toLowerCase();
+  if (t === 'keigo' || t === 'formal') return 'keigo';
+  if (t === 'casual') return 'casual';
+  return 'polite';
+}
+
+function toneInstruction(tone, dst) {
+  if (tone === 'keigo') {
+    if (dst === 'ja') return '\n5. 敬語レベル（最優先）: 必ず丁寧なビジネス敬語（尊敬語・謙譲語・丁寧語、例：「〜していただけますでしょうか」「〜いたしております」「恐れ入りますが」）を使用してください。';
+    if (dst === 'vi') return '\n5. Mức độ sắc thái (Ưu tiên cao nhất): Dịch sang văn phong cực kỳ trang trọng, lịch sự công sở (xưng hô Quý đối tác/Quý khách/Anh/Chị/Chúng tôi, dùng "xin vui lòng", "rất mong", "trân trọng").';
+    return '\n5. Tone (Highest priority): Use highly formal, polite business/honorific register appropriate for executives and clients (e.g., Korean 합쇼체/극존칭, formal English/Chinese).';
+  }
+  if (tone === 'casual') {
+    if (dst === 'ja') return '\n5. 敬語レベル（最優先）: 親しい友人や同僚向けの自然なタメ口・普通体（だ・である調や会話のくだけた表現）で訳し、硬い敬語は使わないでください。';
+    if (dst === 'vi') return '\n5. Mức độ sắc thái (Ưu tiên cao nhất): Dịch sang văn phong thân mật, tự nhiên như bạn bè/đồng nghiệp gần gũi (xưng hô mình/bạn, không dùng từ quá trịnh trọng).';
+    return '\n5. Tone (Highest priority): Use relaxed, friendly, casual conversational register (e.g., Korean 반말, casual English/Chinese).';
+  }
+  if (dst === 'ja') return '\n5. 敬語レベル: 標準的な丁寧語（です・ます調）で自然かつ礼儀正しく訳してください。';
+  if (dst === 'vi') return '\n5. Mức độ sắc thái: Dịch sang tiếng Việt lịch sự chuẩn mực, tự nhiên và dễ nghe.';
+  return '\n5. Tone: Use standard polite, natural workplace register.';
+}
+
+export async function translateText(text, sourceLang, targetLang, env, tone = 'polite') {
   const start = Date.now();
   const src = normalizeLang(sourceLang);
   const dst = targetLang ? normalizeLang(targetLang) : oppositeLang(src);
+  const safeTone = normalizeTone(tone);
   const trimmed = String(text || '').trim();
   if (!trimmed) {
-    return { translatedText: '', sourceLang: src, targetLang: dst, provider: 'empty', latencyMs: 0 };
+    return { translatedText: '', sourceLang: src, targetLang: dst, tone: safeTone, provider: 'empty', latencyMs: 0 };
   }
   if (src === dst) {
-    return { translatedText: trimmed, sourceLang: src, targetLang: dst, provider: 'same-lang', latencyMs: 0 };
+    return { translatedText: trimmed, sourceLang: src, targetLang: dst, tone: safeTone, provider: 'same-lang', latencyMs: 0 };
   }
-  const cacheKey = `${src}|${dst}|${trimmed}`;
+  const cacheKey = `${src}|${dst}|${safeTone}|${trimmed}`;
   if (TRANSLATE_CACHE.has(cacheKey)) {
-    return { translatedText: TRANSLATE_CACHE.get(cacheKey), sourceLang: src, targetLang: dst, provider: 'cache', latencyMs: 0 };
+    return { translatedText: TRANSLATE_CACHE.get(cacheKey), sourceLang: src, targetLang: dst, tone: safeTone, provider: 'cache', latencyMs: 0 };
   }
 
   const JA_TO_VI_PROMPT = `Bạn là một chuyên gia biên dịch song ngữ Nhật - Việt chuyên nghiệp với nhiều năm kinh nghiệm trong lĩnh vực Công nghệ thông tin (IT), kinh doanh và giao tiếp công sở. Hãy dịch chính xác, tự nhiên từ tiếng Nhật sang tiếng Việt theo các quy tắc sau:
@@ -93,9 +117,10 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
 3. Keep common IT terms (API, Server, Database, Deploy, Bug), proper brand/person names (romanize Asian names if translating into Vietnamese/English), line breaks, and any __GLOSS_0__, __GLOSS_1__ tokens intact.
 4. Return ONLY the final translated text with no greetings, explanations, or extra quotes.`;
 
-  const systemPrompt = (src === 'ja' && dst === 'vi')
+  const basePrompt = (src === 'ja' && dst === 'vi')
     ? JA_TO_VI_PROMPT
     : (dst === 'ja' ? VI_TO_JA_PROMPT : GENERIC_PROMPT);
+  const systemPrompt = basePrompt + toneInstruction(safeTone, dst);
 
   // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
   if (env.OPENAI_API_KEY) {
@@ -200,7 +225,7 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
   return { translatedText: fb, sourceLang: src, targetLang: dst, provider: 'offline-fallback', latencyMs: Date.now() - start };
 }
 
-export async function translateSegmentWithGlossary(text, src, dst, glossary, env) {
+export async function translateSegmentWithGlossary(text, src, dst, glossary, env, tone = 'polite') {
   let working = text;
   const placeholders = [];
   let hits = 0;
@@ -213,7 +238,7 @@ export async function translateSegmentWithGlossary(text, src, dst, glossary, env
       hits++;
     }
   }
-  const tr = await translateText(working, src, dst, env);
+  const tr = await translateText(working, src, dst, env, tone);
   let out = tr.translatedText;
   for (const [token, replacement] of placeholders) {
     out = out.split(token).join(replacement);

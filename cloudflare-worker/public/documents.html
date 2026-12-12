@@ -59,6 +59,11 @@
           <option value="ko">한국어</option>
           <option value="zh">中文</option>
         </select>
+        <select id="textToneSelect" class="control" style="width:auto;padding:8px 10px;font-size:13px" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
+          <option value="polite" selected>Lịch sự (です・ます)</option>
+          <option value="keigo">Kính ngữ công sở (敬語)</option>
+          <option value="casual">Thân mật (タメ口)</option>
+        </select>
         <span class="check-status" id="textLatencyBadge">Dán vào sẽ tự dịch</span>
       </div>
     </div>
@@ -173,6 +178,7 @@
     var targetLabel = document.getElementById('targetTextLabel');
     var textSrcLang = document.getElementById('textSrcLang');
     var textDstLang = document.getElementById('textDstLang');
+    var textToneSelect = document.getElementById('textToneSelect');
     var textLatency = document.getElementById('textLatencyBadge');
     var translateBtn = document.getElementById('translateTextBtn');
     var copyTextBtn = document.getElementById('copyTextBtn');
@@ -189,6 +195,7 @@
       if (!text) { targetOutput.value = ''; return; }
       var src = textSrcLang ? textSrcLang.value : 'auto';
       var dst = textDstLang ? textDstLang.value : 'auto';
+      var tone = textToneSelect ? textToneSelect.value : 'polite';
       translateBtn.disabled = true;
       translateBtn.textContent = 'Đang dịch…';
       textLatency.textContent = 'Đang xử lý…';
@@ -200,6 +207,7 @@
           text: text,
           sourceLang: src,
           targetLang: dst,
+          tone: tone,
           glossary: glossaryInput.value || ''
         })
       })
@@ -227,6 +235,7 @@
     });
     if (textSrcLang) textSrcLang.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
     if (textDstLang) textDstLang.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
+    if (textToneSelect) textToneSelect.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
 
     copyTextBtn.addEventListener('click', function () {
       var v = targetOutput.value;
@@ -399,6 +408,7 @@
                 text: extracted,
                 sourceLang: pair[0],
                 targetLang: pair[1],
+                tone: textToneSelect ? textToneSelect.value : 'polite',
                 glossary: glossaryInput.value || ''
               })
             }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
@@ -432,6 +442,7 @@
       fd.append('file', file);
       fd.append('sourceLang', pair[0]);
       fd.append('targetLang', pair[1]);
+      fd.append('tone', textToneSelect ? textToneSelect.value : 'polite');
       fd.append('glossary', glossaryInput.value || '');
 
       fetch('/api/documents/translate', { method: 'POST', body: fd })

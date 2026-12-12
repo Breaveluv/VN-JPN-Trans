@@ -92,6 +92,11 @@
   <div class="f2f-midbar">
     <button type="button" class="dock-btn active" id="flipToggleBtn">🔄 Xoay 180°: Bật</button>
     <button type="button" class="dock-btn active" id="autoTtsBtn">🔊 Tự đọc loa: Bật</button>
+    <select class="dock-btn" id="f2fToneSelect" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
+      <option value="polite" selected>Lịch sự (です・ます)</option>
+      <option value="keigo">Kính ngữ (敬語)</option>
+      <option value="casual">Thân mật (タメ口)</option>
+    </select>
     <select class="dock-btn" id="f2fGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu">
       <option value="">Glossary: Không dùng</option>
     </select>
@@ -156,6 +161,7 @@
     var botSpeakBtn = document.getElementById('botSpeakBtn');
     var flipToggleBtn = document.getElementById('flipToggleBtn');
     var autoTtsBtn = document.getElementById('autoTtsBtn');
+    var toneSelect = document.getElementById('f2fToneSelect');
     var glossarySelect = document.getElementById('f2fGlossarySelect');
 
     var flipped = true;
@@ -219,10 +225,11 @@
         topMain.textContent = '⏳ Đang dịch…';
       }
       var gloss = glossarySelect && glossarySelect.value ? (savedGlossaries[glossarySelect.value] || '') : '';
+      var tone = toneSelect ? toneSelect.value : 'polite';
       fetch('/api/translate/text', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: clean, sourceLang: src, targetLang: dst, glossary: gloss })
+        body: JSON.stringify({ text: clean, sourceLang: src, targetLang: dst, tone: tone, glossary: gloss })
       })
         .then(function (r) { return r.json(); })
         .then(function (d) {

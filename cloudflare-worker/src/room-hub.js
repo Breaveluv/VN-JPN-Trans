@@ -493,13 +493,22 @@ export class RoomHub {
 
     if (path === '/leave' && request.method === 'POST') {
       const info = await this.getRoomInfo();
+      const body = await request.json().catch(() => ({}));
+      const token = url.searchParams.get('token') || request.headers.get('x-room-token') || '';
       const createdAt = info?.createdAt || Date.now();
       const seconds = Math.max(1, Math.floor((Date.now() - createdAt) / 1000));
       const transcript = await this.getTranscript();
-      if (info && this.state.getWebSockets().length <= 1) {
+      const isHostClose = Boolean(body?.closeRoom && info?.hostToken && safeEqual(info.hostToken, token));
+      const keepOpen = Boolean(body?.keepOpen);
+      let closed = false;
+      if (info && (isHostClose || (!keepOpen && this.state.getWebSockets().length <= 1))) {
         await this.state.storage.put('roomInfo', { ...info, active: false });
+        closed = true;
+        if (isHostClose) {
+          this.broadcast({ type: 'room-closed', message: 'Chủ phòng đã đóng phòng họp này.' });
+        }
       }
-      return jsonResponse({ durationSeconds: seconds, transcriptCount: transcript.length });
+      return jsonResponse({ durationSeconds: seconds, transcriptCount: transcript.length, closed });
     }
 
     return jsonResponse({ error: 'Not found' }, 404);

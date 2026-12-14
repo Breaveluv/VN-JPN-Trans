@@ -269,6 +269,20 @@
   </section>
 </main>
 
+<!-- Modal xác nhận rời / đóng phòng dành cho Chủ phòng -->
+<div class="modal-backdrop hidden" id="hostLeaveModal" role="dialog" aria-modal="true" aria-labelledby="hostLeaveTitle">
+  <div class="panel modal-card">
+    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">👑 Xác nhận của Chủ phòng</p>
+    <h2 class="panel-title" id="hostLeaveTitle">Bạn có muốn đóng phòng họp này không?</h2>
+    <p class="hint">Nếu bạn vừa bấm nhầm, hãy chọn <strong>Ở lại phòng</strong>. Nếu chọn <strong>Đóng phòng cho tất cả</strong>, phiên họp sẽ kết thúc và xóa khỏi danh sách phòng đang mở.</p>
+    <div class="row-actions" style="margin-top:8px">
+      <button type="button" class="btn btn-solid" id="hostStayBtn">Ở lại phòng</button>
+      <button type="button" class="btn btn-line" id="hostTempLeaveBtn">Tạm rời đi (giữ phòng mở)</button>
+      <button type="button" class="btn btn-danger-ghost" id="hostCloseRoomBtn">Đóng phòng cho tất cả</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal thông báo hết thời lượng phòng họp -->
 <div class="modal-backdrop hidden" id="timeLimitModal" role="alertdialog" aria-modal="true" aria-labelledby="timeLimitTitle">
   <div class="panel modal-card">

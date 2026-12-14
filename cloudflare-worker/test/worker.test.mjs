@@ -300,3 +300,27 @@ test('RoomHub.computeMetrics tính chính xác P50 và P95 độ trễ thực t�
   assert.equal(m.p50ProvisionalMs, 600);
   assert.equal(m.p95ProvisionalMs, 900);
 });
+
+test('Chủ phòng chọn tạm rời đi (keepOpen) giữ phòng mở, còn closeRoom sẽ đóng phòng ngay', async () => {
+  const { hub, store } = createMockHub();
+  const init = await (await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'HOST-9999', language: 'Tiếng Việt', hostName: 'Nam', password: '', plan: 'free', durationLimitMinutes: 15 }),
+  }))).json();
+
+  // Tạm rời đi -> phòng vẫn mở
+  const keepRes = await (await hub.fetch(new Request(`https://room/leave?token=${init.hostToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ keepOpen: true }),
+  }))).json();
+  assert.equal(keepRes.closed, false);
+  assert.equal(store.get('roomInfo').active, true);
+
+  // Xác nhận đóng phòng cho tất cả -> active = false
+  const closeRes = await (await hub.fetch(new Request(`https://room/leave?token=${init.hostToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ closeRoom: true }),
+  }))).json();
+  assert.equal(closeRes.closed, true);
+  assert.equal(store.get('roomInfo').active, false);
+});

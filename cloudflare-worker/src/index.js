@@ -397,7 +397,13 @@ export default {
         return sumRes;
       }
       if (action === 'leave' && request.method === 'POST') {
-        const leaveRes = await stub.fetch('https://room/leave', { method: 'POST' });
+        const leaveBody = await request.json().catch(() => ({}));
+        const token = request.headers.get('x-room-token') || url.searchParams.get('token') || '';
+        const leaveRes = await stub.fetch(`https://room/leave?token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(leaveBody || {}),
+        });
         const leaveData = await leaveRes.clone().json().catch(() => ({}));
         const statusRes = await stub.fetch('https://room/status');
         const st = await statusRes.json().catch(() => ({}));

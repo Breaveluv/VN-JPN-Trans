@@ -712,10 +712,21 @@
           return;
         }
         if (payload.type === 'host-kick' && !isHost) {
-          stopMic(); stopCam(); closeRtc();
+          allowUnload = true;
+          stopMic(); stopScreenShare(); stopCam(); closeRtc();
           if (ws) try { ws.close(); } catch (_) {}
           alert('Bạn đã được chủ phòng mời rời khỏi phòng họp.');
           window.location.href = '/';
+          return;
+        }
+        if (payload.type === 'room-closed' && !isHost) {
+          allowUnload = true;
+          stopMic(); stopScreenShare(); stopCam(); closeRtc();
+          if (ws) try { ws.close(); } catch (_) {}
+          showAlert(payload.message || 'Chủ phòng đã đóng phòng họp này.');
+          setTimeout(function () {
+            window.location.href = '/ended.html?code=' + encodeURIComponent(roomCode);
+          }, 1800);
           return;
         }
         if (payload.type === 'presence') {
@@ -855,18 +866,67 @@
     setTimeout(function () { copyLinkLabel.textContent = 'Chép link mời'; }, 1800);
   }
 
-  leaveRoomBtn.addEventListener('click', function () {
-    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/leave', { method: 'POST' })
+  var allowUnload = false;
+  var hostLeaveModal = document.getElementById('hostLeaveModal');
+  var hostStayBtn = document.getElementById('hostStayBtn');
+  var hostTempLeaveBtn = document.getElementById('hostTempLeaveBtn');
+  var hostCloseRoomBtn = document.getElementById('hostCloseRoomBtn');
+
+  function performLeave(closeRoom, keepOpen) {
+    allowUnload = true;
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/leave', {
+      method: 'POST',
+      headers: roomHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ closeRoom: !!closeRoom, keepOpen: !!keepOpen })
+    })
       .then(function (r) { return r.json(); })
       .then(function (d) {
+        if (keepOpen) {
+          window.location.href = '/';
+          return;
+        }
         var s = d.durationSeconds || 1;
         var dur = s < 60 ? (s + ' giây') : (Math.floor(s / 60) + ' phút ' + (s % 60) + ' giây');
         window.location.href = '/ended.html?code=' + encodeURIComponent(roomCode) + '&duration=' + encodeURIComponent(dur);
       })
       .catch(function () {
-        window.location.href = '/ended.html?code=' + encodeURIComponent(roomCode);
+        window.location.href = keepOpen ? '/' : ('/ended.html?code=' + encodeURIComponent(roomCode));
       });
+  }
+
+  leaveRoomBtn.addEventListener('click', function () {
+    if (isHost && hostLeaveModal && !roomBlockedFull) {
+      hostLeaveModal.classList.remove('hidden');
+      return;
+    }
+    performLeave(false, false);
   });
+
+  // Nếu chủ phòng bấm nhầm logo về trang chủ -> hỏi xác minh trước khi rời
+  var brandHomeLink = document.querySelector('header.masthead a.mark');
+  if (brandHomeLink) {
+    brandHomeLink.addEventListener('click', function (e) {
+      if (isHost && hostLeaveModal && !roomBlockedFull) {
+        e.preventDefault();
+        hostLeaveModal.classList.remove('hidden');
+      }
+    });
+  }
+
+  if (hostStayBtn) hostStayBtn.addEventListener('click', function () { if (hostLeaveModal) hostLeaveModal.classList.add('hidden'); });
+  if (hostTempLeaveBtn) hostTempLeaveBtn.addEventListener('click', function () {
+    if (hostLeaveModal) hostLeaveModal.classList.add('hidden');
+    performLeave(false, true);
+  });
+  if (hostCloseRoomBtn) hostCloseRoomBtn.addEventListener('click', function () {
+    if (hostLeaveModal) hostLeaveModal.classList.add('hidden');
+    performLeave(true, false);
+  });
+  if (hostLeaveModal) {
+    hostLeaveModal.addEventListener('click', function (e) {
+      if (e.target === hostLeaveModal) hostLeaveModal.classList.add('hidden');
+    });
+  }
 
   function applyShowOrig() {
     captionsWrap.classList.toggle('hide-orig', !showOrig.checked);
@@ -1281,7 +1341,12 @@
     });
   }
 
-  window.addEventListener('beforeunload', function () {
+  window.addEventListener('beforeunload', function (e) {
+    if (isHost && !allowUnload && !roomBlockedFull) {
+      e.preventDefault();
+      e.returnValue = 'Bạn đang là chủ phòng. Bạn có chắc muốn rời khỏi phòng họp này không?';
+      return e.returnValue;
+    }
     stopMic(); stopScreenShare(); stopCam(); rtcCtrl.stopDaily(); closeRtc(); planCtrl.stop();
     if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);

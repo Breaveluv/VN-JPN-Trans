@@ -41,12 +41,22 @@ export class RoomHub {
   computeMetrics() {
     const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : 0);
     const exceed = (arr, limit) => (arr.length ? Math.round((arr.filter((v) => v > limit).length / arr.length) * 1000) / 10 : 0);
+    const percentile = (arr, p) => {
+      if (!arr.length) return 0;
+      const sorted = arr.slice().sort((a, b) => a - b);
+      const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+      return Math.round(sorted[idx] * 10) / 10;
+    };
     return {
       provisionalCount: this.provisionalLatencies.length,
       avgProvisionalMs: avg(this.provisionalLatencies),
+      p50ProvisionalMs: percentile(this.provisionalLatencies, 50),
+      p95ProvisionalMs: percentile(this.provisionalLatencies, 95),
       provisionalExceedRatePct: exceed(this.provisionalLatencies, PROVISIONAL_TARGET_MS),
       finalCount: this.finalLatencies.length,
       avgFinalMs: avg(this.finalLatencies),
+      p50FinalMs: percentile(this.finalLatencies, 50),
+      p95FinalMs: percentile(this.finalLatencies, 95),
       finalExceedRatePct: exceed(this.finalLatencies, FINAL_TARGET_MS),
     };
   }

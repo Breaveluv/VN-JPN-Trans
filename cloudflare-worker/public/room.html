@@ -155,6 +155,15 @@
       <span id="camBtnText">Bật camera</span>
     </button>
 
+    <button type="button" class="dock-btn" id="screenShareBtn" aria-pressed="false" title="Chia sẻ màn hình qua WebRTC">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="14" rx="2"/>
+        <line x1="8" y1="21" x2="16" y2="21"/>
+        <line x1="12" y1="17" x2="12" y2="21"/>
+      </svg>
+      <span id="screenBtnText">Chia sẻ màn hình</span>
+    </button>
+
     <button type="button" class="dock-btn" id="dailyToggleBtn" aria-pressed="false" title="Kết nối phòng gọi video 2 người qua Daily SDK">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
@@ -287,6 +296,7 @@
     <div id="summaryContent" style="display:flex;flex-direction:column;gap:12px;max-height:55vh;overflow-y:auto"></div>
     <div class="row-actions" style="margin-top:4px">
       <button type="button" class="btn btn-solid" id="downloadSummaryMdBtn">⬇ Tải biên bản (.md)</button>
+      <button type="button" class="btn btn-line" id="exportSummaryPdfBtn">🖨️ Xuất PDF</button>
       <button type="button" class="btn btn-line" id="copySummaryBtn">Sao chép biên bản</button>
       <button type="button" class="btn btn-quiet" id="regenSummaryBtn">Tạo lại</button>
     </div>
@@ -350,8 +360,9 @@
     <span>Dịch tài liệu</span>
   </a>
 </nav>
+<script src="/js/pdf-export.js?v=1"></script>
 <script src="/js/room-plan.js?v=1"></script>
 <script src="/js/room-webrtc.js?v=1"></script>
-<script src="/js/room.js?v=5"></script>
+<script src="/js/room.js?v=6"></script>
 </body>
 </html>

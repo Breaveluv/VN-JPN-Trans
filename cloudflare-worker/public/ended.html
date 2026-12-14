@@ -49,7 +49,10 @@
   <section class="panel hidden" id="endedSummaryBox" style="margin-top:20px">
     <div class="panel-head">
       <h2 class="panel-title" id="endedSummaryTitle">✨ Biên bản cuộc họp AI</h2>
-      <button type="button" class="btn btn-line" id="endedDownloadMdBtn" style="padding:8px 14px;font-size:13px">⬇ Tải .md</button>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn btn-line" id="endedExportPdfBtn" style="padding:8px 14px;font-size:13px">🖨️ Xuất PDF</button>
+        <button type="button" class="btn btn-line" id="endedDownloadMdBtn" style="padding:8px 14px;font-size:13px">⬇ Tải .md</button>
+      </div>
     </div>
     <pre id="endedSummaryText" style="margin:0;white-space:pre-wrap;font:400 14px/1.6 var(--sans);color:var(--paper-2)"></pre>
   </section>
@@ -71,6 +74,7 @@
     var sumTitle = document.getElementById('endedSummaryTitle');
     var sumText = document.getElementById('endedSummaryText');
     var dlMdBtn = document.getElementById('endedDownloadMdBtn');
+    var pdfBtn = document.getElementById('endedExportPdfBtn');
     var savedMd = '';
 
     if (genBtn) {
@@ -107,7 +111,14 @@
         a.click();
       });
     }
+    if (pdfBtn) {
+      pdfBtn.addEventListener('click', function () {
+        if (!savedMd || typeof window.exportSummaryToPdf !== 'function') return;
+        window.exportSummaryToPdf(sumTitle ? sumTitle.textContent : ('Biên bản phòng ' + code), savedMd, 'Phòng ' + code);
+      });
+    }
   })();
 </script>
+<script src="/js/pdf-export.js?v=1"></script>
 </body>
 </html>

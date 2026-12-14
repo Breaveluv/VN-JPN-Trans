@@ -70,8 +70,8 @@
 
     <div class="entry">
       <label class="field">
-        <span>Văn bản gốc (dán vào đây hoặc gõ rồi bấm Dịch)</span>
-        <textarea id="sourceTextInput" class="control" rows="7" placeholder="Dán đoạn tiếng Việt hoặc 日本語 vào đây… (tự dịch ngay khi dán)"></textarea>
+        <span>Văn bản gốc (dán chữ hoặc dán ảnh chụp màn hình <code>Ctrl+V</code> để OCR &amp; dịch ngay)</span>
+        <textarea id="sourceTextInput" class="control" rows="7" placeholder="Dán đoạn tiếng Việt, 日本語, hoặc bấm Ctrl+V dán ảnh chụp màn hình vào đây…"></textarea>
       </label>
 
       <label class="field">
@@ -228,8 +228,61 @@
         });
     }
 
+    function handlePastedImage(imgFile) {
+      clearErr();
+      var srcHint = (textSrcLang && textSrcLang.value && textSrcLang.value !== 'auto') ? textSrcLang.value : 'ja';
+      translateBtn.disabled = true;
+      translateBtn.textContent = 'Đang OCR ảnh…';
+      textLatency.textContent = '📷 Đang nhận dạng ảnh dán (OCR)…';
+      textLatency.classList.remove('ok');
+      runOcrOnImage(imgFile, srcHint)
+        .then(function (extracted) {
+          if (!extracted || !extracted.trim()) {
+            showErr('Không nhận dạng được chữ nào trong ảnh vừa dán. Hãy chụp rõ nét hơn hoặc chọn đúng ngôn ngữ nguồn.');
+            textLatency.textContent = 'OCR không thấy chữ';
+            translateBtn.disabled = false;
+            translateBtn.textContent = 'Dịch ngay';
+            return;
+          }
+          sourceInput.value = extracted;
+          runTextTranslate();
+        })
+        .catch(function (err) {
+          showErr((err && err.message) ? err.message : 'Lỗi OCR ảnh dán từ clipboard.');
+          translateBtn.disabled = false;
+          translateBtn.textContent = 'Dịch ngay';
+        });
+    }
+
+    function extractClipboardImage(e) {
+      var items = e && e.clipboardData && e.clipboardData.items;
+      if (!items) return null;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          return items[i].getAsFile();
+        }
+      }
+      return null;
+    }
+
     translateBtn.addEventListener('click', runTextTranslate);
-    sourceInput.addEventListener('paste', function () { setTimeout(runTextTranslate, 60); });
+    sourceInput.addEventListener('paste', function (e) {
+      var img = extractClipboardImage(e);
+      if (img) {
+        e.preventDefault();
+        handlePastedImage(img);
+        return;
+      }
+      setTimeout(runTextTranslate, 60);
+    });
+    document.addEventListener('paste', function (e) {
+      if (e.target === sourceInput || e.target === glossaryInput) return;
+      var img = extractClipboardImage(e);
+      if (img) {
+        e.preventDefault();
+        handlePastedImage(img);
+      }
+    });
     sourceInput.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runTextTranslate(); }
     });

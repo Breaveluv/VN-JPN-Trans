@@ -288,3 +288,15 @@ test('normalizeTone chuẩn hóa 3 mức kính ngữ (casual / polite / keigo) v
   assert.equal(same.translatedText, 'こんにちは');
   assert.equal(same.provider, 'same-lang');
 });
+
+test('RoomHub.computeMetrics tính chính xác P50 và P95 độ trễ thực tế', () => {
+  const { hub } = createMockHub();
+  hub.finalLatencies = [800, 1100, 1200, 1500, 2900];
+  hub.provisionalLatencies = [400, 600, 900];
+  const m = hub.computeMetrics();
+  assert.equal(m.finalCount, 5);
+  assert.equal(m.p50FinalMs, 1200);
+  assert.equal(m.p95FinalMs, 2900);
+  assert.equal(m.p50ProvisionalMs, 600);
+  assert.equal(m.p95ProvisionalMs, 900);
+});

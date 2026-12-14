@@ -86,6 +86,7 @@
     <pre id="historyModalBody" style="margin:0;white-space:pre-wrap;max-height:55vh;overflow-y:auto;font:400 14px/1.6 var(--sans);color:var(--paper-2);background:var(--ink);padding:14px;border-radius:10px;border:1px solid var(--line)"></pre>
     <div class="row-actions">
       <button type="button" class="btn btn-solid" id="historyModalDownloadBtn">⬇ Tải biên bản (.md)</button>
+      <button type="button" class="btn btn-line" id="historyModalPdfBtn">🖨️ Xuất PDF</button>
     </div>
   </div>
 </div>
@@ -247,7 +248,17 @@
           });
       });
     }
+    var historyPdfBtn = document.getElementById('historyModalPdfBtn');
+    if (historyPdfBtn) {
+      historyPdfBtn.addEventListener('click', function () {
+        var bodyEl = document.getElementById('historyModalBody');
+        var titleEl = document.getElementById('historyModalTitle');
+        if (!bodyEl || !bodyEl.textContent || typeof window.exportSummaryToPdf !== 'function') return;
+        window.exportSummaryToPdf(titleEl ? titleEl.textContent : 'Biên bản cuộc họp', bodyEl.textContent, 'Lịch sử họp');
+      });
+    }
   })();
 </script>
+<script src="/js/pdf-export.js?v=1"></script>
 </body>
 </html>

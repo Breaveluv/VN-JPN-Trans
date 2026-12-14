@@ -231,6 +231,8 @@
 
   var camToggleBtn = document.getElementById('camToggleBtn');
   var camBtnText = document.getElementById('camBtnText');
+  var screenShareBtn = document.getElementById('screenShareBtn');
+  var screenBtnText = document.getElementById('screenBtnText');
   var localVideo = document.getElementById('localVideo');
   var selfPlaceholder = document.getElementById('selfPlaceholder');
   var dailyToggleBtn = document.getElementById('dailyToggleBtn');
@@ -279,6 +281,7 @@
   var activeUtteranceId = null;
   var lastInterimSentAt = 0;
   var videoStream = null;
+  var screenStream = null;
 
   var ws = null;
   var wsReconnectTimer = null;
@@ -295,7 +298,7 @@
     roomCode: roomCode,
     clientId: clientId,
     sendSignal: sendSignal,
-    getLocalStreams: function () { return { videoStream: videoStream, audioStream: audioStream }; },
+    getLocalStreams: function () { return { videoStream: screenStream || videoStream, audioStream: audioStream }; },
     stopCam: function () { stopCam(); },
     showAlert: function (m) { showAlert(m); },
     clearAlert: function () { clearAlert(); }
@@ -323,8 +326,30 @@
     return new Date().toTimeString().slice(0, 8);
   }
 
+  var observedLatencies = [];
+
+  function calcPercentile(arr, p) {
+    if (!arr.length) return 0;
+    var sorted = arr.slice().sort(function (a, b) { return a - b; });
+    var idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+    return sorted[idx];
+  }
+
   function updateLatency(seconds) {
-    latencyValue.textContent = seconds.toFixed(1).replace('.', ',') + ' s';
+    observedLatencies.push(seconds);
+    if (observedLatencies.length > 100) observedLatencies.shift();
+    var p50 = calcPercentile(observedLatencies, 50);
+    var p95 = calcPercentile(observedLatencies, 95);
+    var avg = observedLatencies.reduce(function (a, b) { return a + b; }, 0) / observedLatencies.length;
+    if (observedLatencies.length >= 2) {
+      latencyValue.textContent = seconds.toFixed(1).replace('.', ',') + ' s · P95 ' + p95.toFixed(1).replace('.', ',') + ' s';
+    } else {
+      latencyValue.textContent = seconds.toFixed(1).replace('.', ',') + ' s';
+    }
+    if (latencyBadge) {
+      latencyBadge.title = 'Thống kê độ trễ phiên họp (' + observedLatencies.length + ' câu): TB '
+        + avg.toFixed(2) + 's · P50 ' + p50.toFixed(2) + 's · P95 ' + p95.toFixed(2) + 's';
+    }
     latencyBadge.classList.remove('warn', 'slow');
     if (seconds >= 4.0) latencyBadge.classList.add('slow');
     else if (seconds >= 2.0) latencyBadge.classList.add('warn');
@@ -339,6 +364,7 @@
   var maxParticipants = 2;
   var roomLocked = false;
   var roomGlossaryMap = {};
+  var roomGlossaryNames = {};
   var roomGlossarySelect = document.getElementById('roomGlossarySelect');
   var hostLockBtn = document.getElementById('hostLockBtn');
   var hostMuteBtn = document.getElementById('hostMuteBtn');
@@ -352,11 +378,63 @@
         roomGlossarySelect.classList.remove('hidden');
         d.glossaries.forEach(function (g) {
           roomGlossaryMap[g.id] = g.content;
+          roomGlossaryNames[g.id] = g.name;
           var opt = document.createElement('option');
           opt.value = g.id;
           opt.textContent = '📚 ' + g.name;
           roomGlossarySelect.appendChild(opt);
         });
+      })
+      .catch(function () {});
+  }
+
+  function quickSaveToGlossary(origText, transText) {
+    var pair = prompt('Lưu cặp thuật ngữ vào Glossary (định dạng: gốc = bản dịch):', (origText || '').trim() + ' = ' + (transText || '').trim());
+    if (!pair || pair.indexOf('=') === -1) return;
+    var selectedId = roomGlossarySelect && roomGlossarySelect.value ? roomGlossarySelect.value : '';
+    var targetName = (selectedId && roomGlossaryNames[selectedId]) ? roomGlossaryNames[selectedId] : ('Phòng ' + roomCode);
+    var prevContent = (selectedId && roomGlossaryMap[selectedId]) ? roomGlossaryMap[selectedId] : '';
+    var merged = prevContent ? (prevContent.trim() + '\n' + pair.trim()) : pair.trim();
+    fetch('/api/me/glossaries', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: targetName, content: merged })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          // Chưa đăng nhập -> vẫn lưu tạm vào bộ Glossary cục bộ trong phiên họp này
+          var localId = selectedId || ('local-' + roomCode);
+          roomGlossaryMap[localId] = merged;
+          roomGlossaryNames[localId] = targetName;
+          if (roomGlossarySelect) {
+            roomGlossarySelect.classList.remove('hidden');
+            if (!roomGlossarySelect.querySelector('option[value="' + localId + '"]')) {
+              var opt = document.createElement('option');
+              opt.value = localId;
+              opt.textContent = '📚 ' + targetName + ' (phiên này)';
+              roomGlossarySelect.appendChild(opt);
+            }
+            roomGlossarySelect.value = localId;
+          }
+          showAlert('Đã thêm vào Glossary tạm của phòng này! (Đăng nhập tài khoản để lưu vĩnh viễn vào Thư viện Glossary).');
+          return;
+        }
+        if (res.data && Array.isArray(res.data.glossaries) && roomGlossarySelect) {
+          roomGlossarySelect.classList.remove('hidden');
+          var latest = res.data.glossaries[0];
+          if (latest) {
+            roomGlossaryMap[latest.id] = latest.content;
+            roomGlossaryNames[latest.id] = latest.name;
+            if (!roomGlossarySelect.querySelector('option[value="' + latest.id + '"]')) {
+              var opt2 = document.createElement('option');
+              opt2.value = latest.id;
+              opt2.textContent = '📚 ' + latest.name;
+              roomGlossarySelect.appendChild(opt2);
+            }
+            roomGlossarySelect.value = latest.id;
+          }
+        }
       })
       .catch(function () {});
   }
@@ -755,6 +833,13 @@
       a.click();
     });
   }
+  var exportSummaryPdfBtn = document.getElementById('exportSummaryPdfBtn');
+  if (exportSummaryPdfBtn) {
+    exportSummaryPdfBtn.addEventListener('click', function () {
+      if (!lastSummaryMd || typeof window.exportSummaryToPdf !== 'function') return;
+      window.exportSummaryToPdf('Biên bản phòng ' + roomCode, lastSummaryMd, 'Phòng ' + roomCode);
+    });
+  }
   if (copySummaryBtn) {
     copySummaryBtn.addEventListener('click', function () {
       if (!lastSummaryMd || !navigator.clipboard) return;
@@ -835,9 +920,18 @@
     transCell.className = 'cap-cell';
     var metaRight = ev.provisional ? 'Đang dịch…' : ('Đã chốt' + (latSec !== null ? ' · ' + latSec.toFixed(1).replace('.', ',') + ' s' : ''));
     transCell.innerHTML =
-      '<div class="cap-meta"><span>' + escapeHtml(metaRight) + '</span></div>' +
+      '<div class="cap-meta" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>' + escapeHtml(metaRight) + '</span>' +
+      (!ev.provisional ? '<button type="button" class="cap-gloss-btn" style="background:none;border:1px solid var(--line);color:var(--amber-2);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Lưu nhanh cụm từ vào Thư viện Glossary">📚 +Glossary</button>' : '') +
+      '</div>' +
       '<div class="cap-text' + (transIsJp ? ' jp' : '') + '"></div>';
     transCell.querySelector('.cap-text').textContent = ev.translatedText || '';
+    var glossBtn = transCell.querySelector('.cap-gloss-btn');
+    if (glossBtn) {
+      glossBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        quickSaveToGlossary(ev.originalText || '', ev.translatedText || '');
+      });
+    }
 
     row.innerHTML = '';
     row.appendChild(origCell);
@@ -1134,8 +1228,61 @@
       .catch(function () { showAlert('Không thể mở camera.'); });
   });
 
+  function stopScreenShare() {
+    if (screenStream) {
+      screenStream.getTracks().forEach(function (t) { try { t.onended = null; t.stop(); } catch (e) {} });
+      screenStream = null;
+    }
+    if (screenShareBtn) {
+      screenShareBtn.classList.remove('live-on');
+      screenShareBtn.setAttribute('aria-pressed', 'false');
+    }
+    if (screenBtnText) screenBtnText.textContent = 'Chia sẻ màn hình';
+    if (videoStream) {
+      localVideo.srcObject = videoStream;
+      localVideo.classList.remove('hidden');
+      selfPlaceholder.classList.add('hidden');
+    } else {
+      localVideo.srcObject = null;
+      localVideo.classList.add('hidden');
+      selfPlaceholder.classList.remove('hidden');
+    }
+    startOfferNegotiation();
+  }
+
+  if (screenShareBtn) {
+    screenShareBtn.addEventListener('click', function () {
+      clearAlert();
+      if (screenStream) { stopScreenShare(); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        showAlert('Trình duyệt hiện tại không hỗ trợ chia sẻ màn hình (hãy dùng Chrome/Edge trên máy tính).');
+        return;
+      }
+      navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        .then(function (stream) {
+          screenStream = stream;
+          localVideo.srcObject = stream;
+          localVideo.classList.remove('hidden');
+          selfPlaceholder.classList.add('hidden');
+          screenShareBtn.classList.add('live-on');
+          screenShareBtn.setAttribute('aria-pressed', 'true');
+          if (screenBtnText) screenBtnText.textContent = 'Dừng chia sẻ';
+          var vTrack = stream.getVideoTracks()[0];
+          if (vTrack) {
+            vTrack.onended = function () { stopScreenShare(); };
+          }
+          startOfferNegotiation();
+        })
+        .catch(function (err) {
+          if (err && err.name !== 'NotAllowedError') {
+            showAlert('Không thể bắt đầu chia sẻ màn hình.');
+          }
+        });
+    });
+  }
+
   window.addEventListener('beforeunload', function () {
-    stopMic(); stopCam(); rtcCtrl.stopDaily(); closeRtc(); planCtrl.stop();
+    stopMic(); stopScreenShare(); stopCam(); rtcCtrl.stopDaily(); closeRtc(); planCtrl.stop();
     if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
     if (ws) try { ws.close(); } catch (e) {}

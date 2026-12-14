@@ -874,6 +874,13 @@
 
   function performLeave(closeRoom, keepOpen) {
     allowUnload = true;
+    stopMic(); stopScreenShare(); stopCam(); rtcCtrl.stopDaily(); closeRtc(); planCtrl.stop();
+    if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
+    if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+    if (ws) {
+      try { ws.onclose = null; ws.close(1000, 'leave'); } catch (e) {}
+      ws = null;
+    }
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/leave', {
       method: 'POST',
       headers: roomHeaders({ 'content-type': 'application/json' }),

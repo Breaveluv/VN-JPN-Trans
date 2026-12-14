@@ -721,10 +721,11 @@
       joinBtn.textContent = 'Đang kiểm tra phòng…';
       joinError.classList.add('hidden');
 
+      var savedTok = sessionStorage.getItem('jpvn.token.' + code) || '';
       fetch('/api/rooms/' + encodeURIComponent(code) + '/verify', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ password: providedPassword || '' })
+        body: JSON.stringify({ password: providedPassword || '', token: savedTok })
       })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
         .then(function (res) {
@@ -744,6 +745,7 @@
           }
           var partnerLang = res.data.language === '日本語' ? 'Tiếng Việt' : '日本語';
           window.location.href = '/room.html?code=' + encodeURIComponent(code)
+            + (res.data.isHost ? '&host=1' : '')
             + '&lang=' + encodeURIComponent(partnerLang)
             + '&name=' + encodeURIComponent(name);
         })
@@ -795,12 +797,23 @@
             var metas = card.querySelectorAll('.room-card-meta span');
             metas[0].textContent = '👑 ' + (rm.hostName || 'Chủ phòng');
             metas[1].textContent = rm.language || 'Tiếng Việt';
+            var isSavedHost = sessionStorage.getItem('jpvn.host.' + rm.code) === '1' && !!sessionStorage.getItem('jpvn.token.' + rm.code);
             var btn = card.querySelector('button');
-            btn.textContent = isFull ? '⚠️ Đã đầy (2/2)' : 'Vào phòng';
-            if (isFull) btn.className = 'btn btn-danger-ghost';
+            if (isSavedHost) {
+              btn.textContent = '👑 Quay lại phòng';
+              btn.className = 'btn btn-solid';
+            } else {
+              btn.textContent = isFull ? ('⚠️ Đã đầy (' + maxP + '/' + maxP + ')') : 'Vào phòng';
+              if (isFull) btn.className = 'btn btn-danger-ghost';
+            }
             btn.addEventListener('click', function () {
+              if (isSavedHost) {
+                var hostName = (createNameInput.value || joinNameInput.value || localStorage.getItem('jpvn.displayName') || rm.hostName || 'Chủ phòng').trim();
+                window.location.href = '/room.html?code=' + encodeURIComponent(rm.code) + '&host=1&name=' + encodeURIComponent(hostName);
+                return;
+              }
               if (isFull) {
-                joinError.textContent = '⚠️ Phòng ' + rm.code + ' đã đủ tối đa 2/2 người tham gia, không thể vào thêm!';
+                joinError.textContent = '⚠️ Phòng ' + rm.code + ' đã đủ tối đa ' + maxP + '/' + maxP + ' người tham gia, không thể vào thêm!';
                 joinError.classList.remove('hidden');
                 joinError.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 return;

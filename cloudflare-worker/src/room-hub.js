@@ -68,23 +68,28 @@ export class RoomHub {
     }
   }
 
-  async syncLobbyCount() {
+  activeSockets(excludeWs = null) {
+    return this.state.getWebSockets().filter((s) => s !== excludeWs && (typeof s.readyState !== 'number' || s.readyState === 1));
+  }
+
+  async syncLobbyCount(excludeWs = null) {
     const info = await this.getRoomInfo();
     if (!info || !info.code) return;
     try {
       const lobby = this.env.ROOM_HUB.get(this.env.ROOM_HUB.idFromName('__LOBBY__'));
       await lobby.fetch('https://room/lobby-count', {
         method: 'POST',
-        body: JSON.stringify({ code: info.code, participants: this.state.getWebSockets().length }),
+        body: JSON.stringify({ code: info.code, participants: this.activeSockets(excludeWs).length }),
       });
     } catch (_) {}
   }
 
-  async broadcastPresence() {
+  async broadcastPresence(excludeWs = null) {
     const info = await this.getRoomInfo();
     const maxP = info ? maxParticipantsForPlan(info.plan) : MAX_PARTICIPANTS;
-    this.broadcast({ type: 'presence', participants: this.state.getWebSockets().length, maxParticipants: maxP });
-    this.syncLobbyCount();
+    const count = this.activeSockets(excludeWs).length;
+    this.broadcast({ type: 'presence', participants: count, maxParticipants: maxP });
+    this.syncLobbyCount(excludeWs);
   }
 
   webSocketMessage(ws, message) {
@@ -105,8 +110,8 @@ export class RoomHub {
     } catch (_) {}
   }
 
-  webSocketClose() { this.broadcastPresence(); }
-  webSocketError() { this.broadcastPresence(); }
+  webSocketClose(ws) { this.broadcastPresence(ws); }
+  webSocketError(ws) { this.broadcastPresence(ws); }
 
   // ---- Token vào phòng (cấp sau khi nhập đúng mật khẩu hoặc cho chủ phòng) ----
 
@@ -198,7 +203,7 @@ export class RoomHub {
         return jsonResponse({ error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
       }
       const maxP = maxParticipantsForPlan(info.plan);
-      if (this.state.getWebSockets().length >= maxP) {
+      if (this.activeSockets().length >= maxP) {
         return jsonResponse({ error: `Phòng đã đầy (tối đa ${maxP} người theo gói ${info.plan || 'free'}).` }, 403);
       }
       if (!(await this.isValidJoinToken(info, url.searchParams.get('token')))) {
@@ -302,17 +307,22 @@ export class RoomHub {
       if (!info || !info.active) {
         return jsonResponse({ ok: false, error: 'Phòng không tồn tại hoặc đã đóng.' }, 404);
       }
-      if (info.locked) {
+      const body = await request.json().catch(() => ({}));
+      const callerToken = request.headers.get('x-room-token') || String(body.token || '').trim();
+      const isHostRejoin = Boolean(info.hostToken && callerToken && safeEqual(info.hostToken, callerToken));
+      if (info.locked && !isHostRejoin) {
         return jsonResponse({ ok: false, locked: true, error: 'Phòng này đã được chủ phòng khóa, không nhận thêm thành viên.' }, 403);
       }
       if (roomRemainingMs(info) <= 0) {
         return jsonResponse({ ok: false, expired: true, error: 'Phòng này đã hết thời lượng họp.' }, 410);
       }
       const maxP = maxParticipantsForPlan(info.plan);
-      if (this.state.getWebSockets().length >= maxP) {
+      if (!isHostRejoin && this.activeSockets().length >= maxP) {
         return jsonResponse({ ok: false, full: true, error: `Phòng này đã đủ ${maxP}/${maxP} người tham gia.` }, 409);
       }
-      const body = await request.json().catch(() => ({}));
+      if (isHostRejoin) {
+        return jsonResponse({ ok: true, token: info.hostToken, isHost: true });
+      }
       const provided = String(body.password || '').trim();
       if (!(await this.checkRoomPassword(info, provided))) {
         return jsonResponse({ ok: false, hasPassword: true, error: 'Mật khẩu phòng không đúng.' }, 401);
@@ -337,7 +347,7 @@ export class RoomHub {
       const info = await this.getRoomInfo();
       const transcript = await this.getTranscript();
       const chatTurns = (await this.state.storage.get('chatTurns')) || 0;
-      const count = this.state.getWebSockets().length;
+      const count = this.activeSockets().length;
       const now = Date.now();
       const remainingMs = roomRemainingMs(info, now);
       return jsonResponse({
@@ -501,12 +511,14 @@ export class RoomHub {
       const isHostClose = Boolean(body?.closeRoom && info?.hostToken && safeEqual(info.hostToken, token));
       const keepOpen = Boolean(body?.keepOpen);
       let closed = false;
-      if (info && (isHostClose || (!keepOpen && this.state.getWebSockets().length <= 1))) {
+      if (info && (isHostClose || (!keepOpen && this.activeSockets().length <= 1))) {
         await this.state.storage.put('roomInfo', { ...info, active: false });
         closed = true;
         if (isHostClose) {
           this.broadcast({ type: 'room-closed', message: 'Chủ phòng đã đóng phòng họp này.' });
         }
+      } else if (keepOpen) {
+        await this.syncLobbyCount();
       }
       return jsonResponse({ durationSeconds: seconds, transcriptCount: transcript.length, closed });
     }

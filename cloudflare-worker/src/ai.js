@@ -391,32 +391,60 @@ export async function converseWithAi(message, scenario, userName, history, env, 
     } catch (_) {}
   }
 
-  // Tầng 2: Cloudflare Workers AI (hỗ trợ cả 5 ngôn ngữ miễn phí khi không có OPENAI_API_KEY)
-  if (env.AI) {
-    try {
-      const out = await env.AI.run('@cf/google/gemma-3-12b-it', {
-        messages: buildMsgs(),
-        temperature: 0.5,
-        max_tokens: 450,
-      });
-      const raw = (out?.response || '').trim();
-      const jsonMatch = raw.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        const mainReply = parsed.replyTarget || parsed.replyJa;
+  // Tầng 2: Cloudflare Workers AI (thử lần lượt Gemma 3 12B -> Llama 3.3 70B -> Llama 3.1 8B)
+  if (env.AI && typeof env.AI.run === 'function') {
+    const models = [
+      ['@cf/google/gemma-3-12b-it', 'workers-ai-gemma3'],
+      ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'workers-ai-llama3.3'],
+      ['@cf/meta/llama-3.1-8b-instruct', 'workers-ai-llama3.1'],
+    ];
+    for (const [modelId, label] of models) {
+      try {
+        const out = await env.AI.run(modelId, {
+          messages: buildMsgs(),
+          temperature: 0.6,
+          max_tokens: 450,
+        });
+        const rawVal = out?.response ?? out?.choices?.[0]?.message?.content ?? '';
+        let parsed = null;
+        if (rawVal && typeof rawVal === 'object') {
+          parsed = rawVal;
+        } else {
+          const rawStr = String(rawVal || '').trim();
+          const jsonMatch = rawStr.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            try { parsed = JSON.parse(jsonMatch[0]); } catch (_) {}
+          }
+          if (!parsed && rawStr.length >= 2) {
+            // Model trả lời tự nhiên dạng text thuần -> dùng trực tiếp & dịch sang tiếng Việt
+            const cleanPlain = rawStr.replace(/^```[\s\S]*?\n|```$/g, '').trim();
+            if (cleanPlain) {
+              const vi = dst === 'vi' ? cleanPlain : (await translateText(cleanPlain, dst, 'vi', env)).translatedText;
+              return {
+                replyTarget: cleanPlain,
+                replyJa: cleanPlain,
+                replyVi: vi,
+                tipVi: '',
+                targetLang: dst,
+                provider: label,
+              };
+            }
+          }
+        }
+        const mainReply = parsed && (parsed.replyTarget || parsed.replyJa || parsed.reply);
         if (mainReply) {
           const vi = parsed.replyVi || (dst === 'vi' ? mainReply : (await translateText(mainReply, dst, 'vi', env)).translatedText);
           return {
-            replyTarget: mainReply,
-            replyJa: mainReply,
-            replyVi: vi,
-            tipVi: parsed.tipVi || '',
+            replyTarget: String(mainReply).trim(),
+            replyJa: String(mainReply).trim(),
+            replyVi: String(vi).trim(),
+            tipVi: String(parsed.tipVi || '').trim(),
             targetLang: dst,
-            provider: 'workers-ai-gemma3',
+            provider: label,
           };
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
   }
 
   // Tầng 3: Fallback nhẹ nếu cả 2 LLM không phản hồi

@@ -6,7 +6,7 @@ import {
   hashUserPassword, safeEqual, readCookie, validateAiText,
 } from '../src/utils.js';
 import { RoomHub } from '../src/room-hub.js';
-import { normalizeTone, translateText } from '../src/ai.js';
+import { normalizeTone, translateText, converseWithAi } from '../src/ai.js';
 import { isAdminEmail } from '../src/accounts.js';
 
 function createMockHub() {
@@ -352,4 +352,24 @@ test('validateAiText chặn nội dung rỗng, quá dài và spam ký tự lặp
   const ok = validateAiText('Xin chào, hôm nay chúng ta họp lúc 10 giờ.', 200);
   assert.equal(ok.ok, true);
   assert.equal(ok.text, 'Xin chào, hôm nay chúng ta họp lúc 10 giờ.');
+});
+
+test('converseWithAi đọc đúng phản hồi Workers AI dạng choices[0].message.content và không rơi vào câu mẫu lặp', async () => {
+  const mockEnv = {
+    AI: {
+      async run() {
+        return {
+          choices: [{
+            message: {
+              content: '{"replyTarget":"今夜はラーメンかカレーがおすすめだよ！","replyVi":"Tối nay mình gợi ý ăn ramen hoặc cà ri nhé!","tipVi":"Dùng だよ để nói thân mật với bạn bè."}',
+            },
+          }],
+        };
+      },
+    },
+  };
+  const res = await converseWithAi('この晩何を食べたらいいか', 'casual', 'Uyên', [], mockEnv, 'ja');
+  assert.equal(res.provider, 'workers-ai-gemma3');
+  assert.equal(res.replyTarget, '今夜はラーメンかカレーがおすすめだよ！');
+  assert.equal(res.replyVi, 'Tối nay mình gợi ý ăn ramen hoặc cà ri nhé!');
 });

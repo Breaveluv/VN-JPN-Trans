@@ -509,3 +509,52 @@ select.control option, select.dock-btn option { background: #141722; color: #f3f
   .row-actions { flex-direction: column; }
   .row-actions .btn { width: 100%; }
 }
+
+/* ============================================================================
+   Chế độ Giao diện Sáng (Warm Washi Light Mode · body.theme-light)
+   ============================================================================ */
+.theme-toggle-btn { padding: 6px 10px; font-size: 12px; min-height: auto; }
+body.theme.theme-light {
+  --ink: #FAF8F4;
+  --ink-2: #FFFFFF;
+  --ink-3: #F2EFE8;
+  --line: #E2DDD2;
+  --paper: #161A22;
+  --paper-2: #3D4452;
+  --paper-3: #68707E;
+  --amber: #C97A10;
+  --amber-2: #A66208;
+  --ok: #1E8750;
+  --bad: #C9402C;
+  background: radial-gradient(1200px 600px at 80% -10%, rgba(201,122,16,.09), transparent 60%), var(--ink);
+  color: var(--paper);
+}
+body.theme-light .masthead { background: rgba(250,248,244,.9); border-bottom-color: var(--line); }
+body.theme-light .panel,
+body.theme-light .room-card,
+body.theme-light .summary-card,
+body.theme-light .captions-wrap,
+body.theme-light .control-dock,
+body.theme-light .f2f-half { box-shadow: 0 2px 12px rgba(22,26,34,.05); }
+body.theme-light .panel:hover { border-color: #CFC8B8; }
+body.theme-light .btn-solid { background: var(--amber); color: #FFFFFF; }
+body.theme-light .btn-solid:hover { background: var(--amber-2); color: #FFFFFF; }
+body.theme-light .btn-line:hover { background: rgba(22,26,34,.04); border-color: #B8B0A0; }
+body.theme-light .nav-link:hover { background: rgba(22,26,34,.05); color: var(--paper); }
+body.theme-light .nav-link.active { background: rgba(201,122,16,.12); color: var(--amber-2); }
+body.theme-light .pill-badge,
+body.theme-light .plan-pill { background: rgba(201,122,16,.1); color: var(--amber-2); border-color: rgba(201,122,16,.35); }
+body.theme-light .dock-lang-group { background: var(--ink-3); }
+body.theme-light .dock-meta { background: var(--ink-3); color: var(--paper-2); }
+body.theme-light .dock-menu { background: #FFFFFF; border-color: #D6D0C4; box-shadow: 0 16px 36px rgba(22,26,34,.14); }
+body.theme-light .quick-send { background: #F5F2EB; }
+body.theme-light .frame { background: #ECE8DF; }
+body.theme-light .f2f-midbar { background: #FFFFFF; border-color: var(--line); }
+body.theme-light .chat-msg.bot { background: #F5F2EB; }
+body.theme-light .chat-msg.user { background: rgba(201,122,16,.12); }
+body.theme-light .mobile-nav { background: rgba(250,248,244,.95); border-top-color: var(--line); }
+body.theme-light select.control,
+body.theme-light select.dock-btn { color-scheme: light; }
+body.theme-light select.control option,
+body.theme-light select.dock-btn option { background: #FFFFFF; color: #161A22; }
+body.theme-light .modal-backdrop { background: rgba(22,26,34,.45); }

@@ -455,7 +455,28 @@
       });
   }
 
+  var hostToolsTitle = document.getElementById('hostToolsTitle');
+  var moreDockBtn = document.getElementById('moreDockBtn');
+  var moreDockMenu = document.getElementById('moreDockMenu');
+
+  if (moreDockBtn && moreDockMenu) {
+    moreDockBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = moreDockMenu.classList.toggle('hidden') === false;
+      moreDockBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      moreDockBtn.classList.toggle('active', open);
+    });
+    document.addEventListener('click', function (e) {
+      if (!moreDockMenu.classList.contains('hidden') && !moreDockMenu.contains(e.target) && e.target !== moreDockBtn) {
+        moreDockMenu.classList.add('hidden');
+        moreDockBtn.setAttribute('aria-expanded', 'false');
+        moreDockBtn.classList.remove('active');
+      }
+    });
+  }
+
   if (isHost) {
+    if (hostToolsTitle) hostToolsTitle.classList.remove('hidden');
     if (hostLockBtn) { hostLockBtn.classList.remove('hidden'); hostLockBtn.addEventListener('click', function () { sendModeration(roomLocked ? 'unlock' : 'lock'); }); }
     if (hostMuteBtn) { hostMuteBtn.classList.remove('hidden'); hostMuteBtn.addEventListener('click', function () { sendModeration('mute-all'); }); }
     if (hostKickBtn) { hostKickBtn.classList.remove('hidden'); hostKickBtn.addEventListener('click', function () { if (confirm('Mời thành viên rời khỏi phòng họp này?')) sendModeration('kick'); }); }
@@ -465,7 +486,7 @@
     if (maxP) maxParticipants = Number(maxP) || maxParticipants;
     var n = Math.max(1, count || 1);
     if (participantBadge) {
-      participantBadge.textContent = 'Trong phòng: ' + n + '/' + maxParticipants;
+      participantBadge.textContent = '● ' + n + '/' + maxParticipants;
       participantBadge.classList.toggle('ok', n >= 2);
     }
     if (partnerStatusText) {
@@ -589,7 +610,7 @@
       ttsEnabled = !ttsEnabled;
       ttsToggleBtn.classList.toggle('active', ttsEnabled);
       ttsToggleBtn.setAttribute('aria-pressed', String(ttsEnabled));
-      if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? 'Đọc dịch (TTS): Bật' : 'Đọc dịch (TTS): Tắt';
+      if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? '🔊 TTS: Bật' : '🔊 TTS';
       if (!ttsEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
     });
   }
@@ -1238,7 +1259,7 @@
     liveBadge.classList.remove('is-live');
     liveText.textContent = 'Chờ bật micro';
     micToggleBtn.classList.remove('live-on');
-    micBtnText.textContent = 'Bật micro';
+    micBtnText.textContent = 'Micro';
     micStateLabel.textContent = 'Micro đang tắt';
   }
 
@@ -1264,7 +1285,7 @@
         liveBadge.classList.add('is-live');
         liveText.textContent = 'Đang thu âm';
         micToggleBtn.classList.add('live-on');
-        micBtnText.textContent = 'Tắt micro';
+        micBtnText.textContent = 'Tắt mic';
       })
       .catch(function () { showAlert('Không thể mở micro. Hãy kiểm tra quyền micro của trình duyệt.'); });
   });
@@ -1275,7 +1296,7 @@
     localVideo.classList.add('hidden');
     selfPlaceholder.classList.remove('hidden');
     camToggleBtn.classList.remove('live-on');
-    camBtnText.textContent = 'Bật camera';
+    camBtnText.textContent = 'Camera';
   }
 
   camToggleBtn.addEventListener('click', function () {
@@ -1289,7 +1310,7 @@
         localVideo.classList.remove('hidden');
         selfPlaceholder.classList.add('hidden');
         camToggleBtn.classList.add('live-on');
-        camBtnText.textContent = 'Tắt camera';
+        camBtnText.textContent = 'Tắt cam';
         startOfferNegotiation();
       })
       .catch(function () { showAlert('Không thể mở camera.'); });
@@ -1304,7 +1325,7 @@
       screenShareBtn.classList.remove('live-on');
       screenShareBtn.setAttribute('aria-pressed', 'false');
     }
-    if (screenBtnText) screenBtnText.textContent = 'Chia sẻ màn hình';
+    if (screenBtnText) screenBtnText.textContent = 'Chia sẻ';
     if (videoStream) {
       localVideo.srcObject = videoStream;
       localVideo.classList.remove('hidden');

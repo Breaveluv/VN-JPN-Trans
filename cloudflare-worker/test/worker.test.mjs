@@ -7,6 +7,7 @@ import {
 } from '../src/utils.js';
 import { RoomHub } from '../src/room-hub.js';
 import { normalizeTone, translateText } from '../src/ai.js';
+import { isAdminEmail } from '../src/accounts.js';
 
 function createMockHub() {
   const store = new Map();
@@ -322,5 +323,24 @@ test('Chủ phòng chọn tạm rời đi (keepOpen) giữ phòng mở, còn clo
     body: JSON.stringify({ closeRoom: true }),
   }))).json();
   assert.equal(closeRes.closed, true);
+  assert.equal(store.get('roomInfo').active, false);
+});
+
+test('Tài khoản Admin (ADMIN_EMAILS) được nhận diện chuẩn và /admin-close đóng phòng ngay lập tức', async () => {
+  const env = { ADMIN_EMAILS: 'nam.bule12@gmail.com, admin@jpvn.vn' };
+  assert.equal(isAdminEmail('NAM.BULE12@gmail.com', env), true);
+  assert.equal(isAdminEmail('guest@gmail.com', env), false);
+  assert.equal(isAdminEmail('nam.bule12@gmail.com', {}), false);
+
+  const { hub, store } = createMockHub();
+  await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'ADM1-0001', language: 'Tiếng Việt', hostName: 'Guest', password: '123', plan: 'pro', durationLimitMinutes: 60 }),
+  }));
+  assert.equal(store.get('roomInfo').active, true);
+
+  const res = await (await hub.fetch(new Request('https://room/admin-close', { method: 'POST' }))).json();
+  assert.equal(res.ok, true);
+  assert.equal(res.closed, true);
   assert.equal(store.get('roomInfo').active, false);
 });

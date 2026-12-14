@@ -138,91 +138,103 @@
   </div>
 
   <div class="control-dock" role="toolbar" aria-label="Điều khiển phòng họp">
-    <button type="button" class="dock-btn" id="micToggleBtn" aria-pressed="false">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="9" y="3" width="6" height="11" rx="3"/>
-        <path d="M5 11a7 7 0 0 0 14 0"/>
-        <line x1="12" y1="18" x2="12" y2="21"/>
-      </svg>
-      <span id="micBtnText">Bật micro</span>
-    </button>
+    <!-- Nhóm 1: Media cốt lõi -->
+    <div class="dock-group">
+      <button type="button" class="dock-btn" id="micToggleBtn" aria-pressed="false" title="Bật / Tắt micro">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"/>
+          <path d="M5 11a7 7 0 0 0 14 0"/>
+          <line x1="12" y1="18" x2="12" y2="21"/>
+        </svg>
+        <span id="micBtnText">Micro</span>
+      </button>
 
-    <button type="button" class="dock-btn" id="camToggleBtn" aria-pressed="false">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="6" width="13" height="12" rx="2"/>
-        <polygon points="16 10 21 7 21 17 16 14 16 10"/>
-      </svg>
-      <span id="camBtnText">Bật camera</span>
-    </button>
+      <button type="button" class="dock-btn" id="camToggleBtn" aria-pressed="false" title="Bật / Tắt camera">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="6" width="13" height="12" rx="2"/>
+          <polygon points="16 10 21 7 21 17 16 14 16 10"/>
+        </svg>
+        <span id="camBtnText">Camera</span>
+      </button>
 
-    <button type="button" class="dock-btn" id="screenShareBtn" aria-pressed="false" title="Chia sẻ màn hình qua WebRTC">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="2" y="3" width="20" height="14" rx="2"/>
-        <line x1="8" y1="21" x2="16" y2="21"/>
-        <line x1="12" y1="17" x2="12" y2="21"/>
-      </svg>
-      <span id="screenBtnText">Chia sẻ màn hình</span>
-    </button>
+      <button type="button" class="dock-btn" id="screenShareBtn" aria-pressed="false" title="Chia sẻ màn hình qua WebRTC">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <line x1="8" y1="21" x2="16" y2="21"/>
+          <line x1="12" y1="17" x2="12" y2="21"/>
+        </svg>
+        <span id="screenBtnText">Chia sẻ</span>
+      </button>
+    </div>
 
-    <button type="button" class="dock-btn" id="dailyToggleBtn" aria-pressed="false" title="Kết nối phòng gọi video 2 người qua Daily SDK">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-        <circle cx="9" cy="7" r="4"/>
-        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
-        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-      </svg>
-      <span id="dailyBtnText">Gọi video Daily</span>
-    </button>
+    <!-- Nhóm 2: Ngôn ngữ & Kính ngữ gộp gọn trong 1 pill -->
+    <div class="dock-lang-group" aria-label="Ngôn ngữ và sắc thái dịch">
+      <select class="dock-btn" id="selfLangSelect" title="Ngôn ngữ bạn nói qua micro">
+        <option value="vi">Tiếng Việt</option>
+        <option value="ja">日本語</option>
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+        <option value="zh">中文</option>
+      </select>
+      <span class="dock-arrow">→</span>
+      <select class="dock-btn" id="targetLangSelect" title="Dịch phụ đề sang ngôn ngữ">
+        <option value="ja">日本語</option>
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+        <option value="zh">中文</option>
+      </select>
+      <span class="dock-sep"></span>
+      <select class="dock-btn" id="toneSelect" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
+        <option value="polite" selected>Lịch sự (です・ます)</option>
+        <option value="keigo">Kính ngữ (敬語)</option>
+        <option value="casual">Thân mật (タメ口)</option>
+      </select>
+    </div>
 
-    <select class="dock-btn" id="selfLangSelect" title="Ngôn ngữ bạn nói qua micro">
-      <option value="vi">Nghe: Tiếng Việt</option>
-      <option value="ja">Nghe: 日本語</option>
-      <option value="en">Nghe: English</option>
-      <option value="ko">Nghe: 한국어</option>
-      <option value="zh">Nghe: 中文</option>
-    </select>
+    <!-- Nhóm 3: Công cụ nhanh + Menu Thêm + Trạng thái -->
+    <div class="dock-group">
+      <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói 5 ngôn ngữ">
+        <span id="ttsBtnText">🔊 TTS</span>
+      </button>
 
-    <select class="dock-btn" id="targetLangSelect" title="Dịch phụ đề sang ngôn ngữ">
-      <option value="ja">Dịch sang: 日本語</option>
-      <option value="vi">Dịch sang: Tiếng Việt</option>
-      <option value="en">Dịch sang: English</option>
-      <option value="ko">Dịch sang: 한국어</option>
-      <option value="zh">Dịch sang: 中文</option>
-    </select>
+      <button type="button" class="dock-btn" id="chatToggleBtn" aria-pressed="false" title="Mở trợ lý hỏi đáp &amp; giải thích song ngữ">
+        <span>🤖 Trợ lý</span>
+      </button>
 
-    <select class="dock-btn" id="toneSelect" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
-      <option value="polite" selected>Sắc thái: Lịch sự (です・ます)</option>
-      <option value="keigo">Sắc thái: Kính ngữ (敬語)</option>
-      <option value="casual">Sắc thái: Thân mật (タメ口)</option>
-    </select>
+      <div class="dock-more-wrap">
+        <button type="button" class="dock-btn" id="moreDockBtn" aria-expanded="false" title="Thêm công cụ: Chủ phòng, Glossary, Daily Video, Phụ đề mẫu">
+          <span>⋯ Thêm</span>
+        </button>
+        <div class="dock-menu hidden" id="moreDockMenu" role="menu">
+          <div class="dock-menu-title hidden" id="hostToolsTitle">👑 Điều phối chủ phòng</div>
+          <button type="button" class="dock-btn hidden" id="hostLockBtn" title="Chủ phòng khóa/mở khóa không cho người mới vào">🔒 Khóa phòng</button>
+          <button type="button" class="dock-btn hidden" id="hostMuteBtn" title="Chủ phòng tắt micro của thành viên">🔇 Tắt mic khách</button>
+          <button type="button" class="dock-btn hidden" id="hostKickBtn" title="Chủ phòng mời thành viên rời khỏi phòng">🚪 Mời khách ra</button>
 
-    <select class="dock-btn hidden" id="roomGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu khi dịch câu trong phòng">
-      <option value="">📚 Glossary: Tắt</option>
-    </select>
+          <div class="dock-menu-title">Tiện ích phòng họp</div>
+          <select class="dock-btn hidden" id="roomGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu khi dịch câu trong phòng">
+            <option value="">📚 Glossary: Tắt</option>
+          </select>
+          <button type="button" class="dock-btn" id="dailyToggleBtn" aria-pressed="false" title="Kết nối phòng gọi video qua Daily SDK">
+            <span id="dailyBtnText">📹 Gọi video Daily</span>
+          </button>
+          <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
+            <span id="demoBtnText">Phụ đề mẫu: Tắt</span>
+          </button>
+          <button type="button" class="dock-btn" id="clearCaptionsBtn">
+            <span>🗑 Xóa phụ đề</span>
+          </button>
 
-    <button type="button" class="dock-btn hidden" id="hostLockBtn" title="Chủ phòng khóa/mở khóa không cho người mới vào">🔒 Khóa phòng</button>
-    <button type="button" class="dock-btn hidden" id="hostMuteBtn" title="Chủ phòng tắt micro của thành viên">🔇 Tắt mic khách</button>
-    <button type="button" class="dock-btn hidden" id="hostKickBtn" title="Chủ phòng mời thành viên rời khỏi phòng">🚪 Mời khách ra</button>
+          <div class="dock-menu-meta">
+            <span class="dock-meta" id="wsStatus">WS: Đang kết nối…</span>
+            <span class="dock-meta" id="chunkCounter">Audio: 0</span>
+          </div>
+        </div>
+      </div>
 
-    <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói 5 ngôn ngữ (F05)">
-      <span id="ttsBtnText">Đọc dịch (TTS): Tắt</span>
-    </button>
-
-    <button type="button" class="dock-btn" id="chatToggleBtn" aria-pressed="false" title="Mở trợ lý hỏi đáp &amp; giải thích song ngữ (F08)">
-      <span>Trợ lý song ngữ</span>
-    </button>
-
-    <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
-      <span id="demoBtnText">Phụ đề mẫu: Tắt</span>
-    </button>
-
-    <button type="button" class="dock-btn" id="clearCaptionsBtn">
-      <span>Xóa phụ đề</span>
-    </button>
-
-    <span class="dock-meta" id="wsStatus">WS: Đang kết nối…</span>
-    <span class="dock-meta" id="participantBadge">Trong phòng: 1</span>
-    <span class="dock-meta" id="chunkCounter">Đoạn audio: 0</span>
+      <span class="dock-meta" id="participantBadge" title="Số người đang trong phòng">1/2</span>
+    </div>
   </div>
 
   <section class="captions-wrap" aria-live="polite">

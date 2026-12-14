@@ -100,16 +100,24 @@ export default {
       if (billRes) return billRes;
     }
 
-    // 0b. Admin Realtime Overview (/api/admin/overview) — bắt buộc cấu hình ADMIN_KEY trong Secrets
-    if (path === '/api/admin/overview' && request.method === 'GET') {
+    // 0b. Admin Realtime Overview & Force-Close Room (hỗ trợ ADMIN_KEY hoặc tài khoản trong ADMIN_EMAILS)
+    async function checkAdminAuth() {
+      const user = await getSessionUser(request, env);
+      if (user && user.isAdmin) return { ok: true, via: 'account', user };
       const expectedKey = env.ADMIN_KEY || '';
-      if (!expectedKey) {
-        return jsonResponse({ error: 'Trang quản trị đang khóa: chưa cấu hình ADMIN_KEY trong Cloudflare Secrets.' }, 503);
-      }
       const providedKey = request.headers.get('x-admin-key') || url.searchParams.get('key') || '';
-      if (!safeEqual(providedKey, expectedKey)) {
-        return jsonResponse({ error: 'Sai mã quản trị ADMIN_KEY.' }, 401);
+      if (expectedKey && providedKey && safeEqual(providedKey, expectedKey)) {
+        return { ok: true, via: 'key' };
       }
+      if (!expectedKey && !env.ADMIN_EMAILS) {
+        return { ok: false, status: 503, error: 'Trang quản trị đang khóa: chưa cấu hình ADMIN_KEY hoặc ADMIN_EMAILS trong Cloudflare Secrets.' };
+      }
+      return { ok: false, status: 401, error: 'Cần tài khoản Admin hoặc mã quản trị ADMIN_KEY hợp lệ.' };
+    }
+
+    if (path === '/api/admin/overview' && request.method === 'GET') {
+      const auth = await checkAdminAuth();
+      if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
       const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
       const lobbyData = await (await lobby.fetch('https://room/lobby-list')).json().catch(() => ({ rooms: [] }));
       const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
@@ -123,6 +131,18 @@ export default {
         userStats,
         rooms,
       });
+    }
+
+    const adminCloseMatch = path.match(/^\/api\/admin\/rooms\/([^/]+)\/close$/);
+    if (adminCloseMatch && request.method === 'POST') {
+      const auth = await checkAdminAuth();
+      if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
+      const code = normalizeCode(decodeURIComponent(adminCloseMatch[1]));
+      const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
+      await stub.fetch('https://room/admin-close', { method: 'POST' });
+      const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
+      await lobby.fetch('https://room/lobby-remove', { method: 'POST', body: JSON.stringify({ code }) });
+      return jsonResponse({ ok: true, code, closed: true });
     }
 
     if (path.startsWith('/api/auth/')) {

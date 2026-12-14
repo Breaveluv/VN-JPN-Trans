@@ -196,12 +196,25 @@ async function callStore(env, action, payload) {
   return { status: res.status, data };
 }
 
+export function isAdminEmail(email, env) {
+  const target = String(email || '').trim().toLowerCase();
+  if (!target) return false;
+  const raw = String(env?.ADMIN_EMAILS || '').trim();
+  if (!raw) return false;
+  return raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean).includes(target);
+}
+
+function attachAdminFlag(user, env) {
+  if (!user) return null;
+  return { ...user, isAdmin: isAdminEmail(user.email, env) };
+}
+
 /** Lấy người dùng đang đăng nhập từ cookie phiên (null nếu là khách). */
 export async function getSessionUser(request, env) {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token) return null;
   const { status, data } = await callStore(env, 'session', { token });
-  return status === 200 ? data.user : null;
+  return status === 200 ? attachAdminFlag(data.user, env) : null;
 }
 
 export async function handleAuthRoutes(request, env, path) {
@@ -212,14 +225,14 @@ export async function handleAuthRoutes(request, env, path) {
   if (action === 'me' && request.method === 'GET') {
     if (!token) return jsonResponse({ user: null });
     const { status, data } = await callStore(env, 'session', { token });
-    return jsonResponse({ user: status === 200 ? data.user : null });
+    return jsonResponse({ user: status === 200 ? attachAdminFlag(data.user, env) : null });
   }
 
   if ((action === 'register' || action === 'login') && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const { status, data } = await callStore(env, action, body);
     if (status !== 200) return jsonResponse({ error: data.error || 'Không thể xử lý yêu cầu.' }, status);
-    return jsonResponse({ user: data.user }, 200, { 'set-cookie': sessionCookie(data.token, request) });
+    return jsonResponse({ user: attachAdminFlag(data.user, env) }, 200, { 'set-cookie': sessionCookie(data.token, request) });
   }
 
   if (action === 'logout' && request.method === 'POST') {

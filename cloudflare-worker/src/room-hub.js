@@ -501,6 +501,18 @@ export class RoomHub {
       return jsonResponse(summary);
     }
 
+    if (path === '/admin-close' && request.method === 'POST') {
+      const info = await this.getRoomInfo();
+      if (info) {
+        await this.state.storage.put('roomInfo', { ...info, active: false });
+      }
+      this.broadcast({ type: 'room-closed', message: 'Phòng họp đã được quản trị viên đóng.' });
+      for (const ws of this.state.getWebSockets()) {
+        try { ws.close(1000, 'admin-closed'); } catch (_) {}
+      }
+      return jsonResponse({ ok: true, closed: true, code: info?.code || '' });
+    }
+
     if (path === '/leave' && request.method === 'POST') {
       const info = await this.getRoomInfo();
       const body = await request.json().catch(() => ({}));

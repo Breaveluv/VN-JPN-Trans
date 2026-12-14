@@ -421,7 +421,7 @@
     function renderAuthUI() {
       if (!authHeaderBtn) return;
       if (currentUser) {
-        authHeaderBtn.textContent = '👤 ' + currentUser.name;
+        authHeaderBtn.textContent = (currentUser.isAdmin ? '🛡️ Admin · ' : '👤 ') + currentUser.name;
         if (createNameInput && !createNameInput.value) createNameInput.value = currentUser.name;
         if (joinNameInput && !joinNameInput.value) joinNameInput.value = currentUser.name;
         if (authLogoutBtn) authLogoutBtn.classList.remove('hidden');
@@ -430,6 +430,7 @@
         if (authLogoutBtn) authLogoutBtn.classList.add('hidden');
       }
       renderPlanUI();
+      if (typeof loadActiveRooms === 'function') loadActiveRooms();
     }
 
     function setAuthMode(mode) {
@@ -828,6 +829,25 @@
                 attemptJoin(rm.code, '');
               }
             });
+            if (currentUser && currentUser.isAdmin) {
+              var adminBtn = document.createElement('button');
+              adminBtn.type = 'button';
+              adminBtn.className = 'btn btn-danger-ghost';
+              adminBtn.style.marginTop = '6px';
+              adminBtn.style.padding = '7px 10px';
+              adminBtn.style.fontSize = '12px';
+              adminBtn.textContent = '🛑 Đóng phòng (Admin)';
+              adminBtn.addEventListener('click', function () {
+                if (!confirm('Admin: Đóng ngay phòng ' + rm.code + ' cho tất cả thành viên?')) return;
+                fetch('/api/admin/rooms/' + encodeURIComponent(rm.code) + '/close', { method: 'POST' })
+                  .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+                  .then(function (res) {
+                    if (!res.ok) { alert((res.data && res.data.error) || 'Không thể đóng phòng.'); return; }
+                    loadActiveRooms();
+                  });
+              });
+              card.appendChild(adminBtn);
+            }
             activeRoomsList.appendChild(card);
           });
         })

@@ -147,15 +147,26 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
 .tag-jp{font-family:var(--jp);background:var(--ink-3);color:var(--paper);border:1px solid var(--line)}
 .seat-state{margin-left:auto;font-size:12px;color:var(--paper-3)}
 
-/* Thanh điều khiển studio */
-.control-dock{display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:var(--ink-2);border:1px solid var(--line);border-radius:var(--r)}
-.dock-btn{display:inline-flex;align-items:center;gap:8px;background:var(--ink-3);color:var(--paper-2);border:1px solid var(--line);border-radius:8px;padding:9px 14px;font:500 13px var(--sans);cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+/* Thanh điều khiển studio — gọn 1 hàng như Zoom / Meet */
+.control-dock{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;background:var(--ink-2);border:1px solid var(--line);border-radius:var(--r);position:relative}
+.dock-group{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dock-lang-group{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:10px;background:rgba(14,17,22,.65);border:1px solid var(--line)}
+.dock-lang-group select.dock-btn{background:transparent;border:none;padding:6px 8px;font-size:12.5px}
+.dock-lang-group select.dock-btn:hover{background:rgba(255,255,255,.04)}
+.dock-arrow{color:var(--paper-3);font-size:12px;user-select:none}
+.dock-sep{width:1px;height:20px;background:var(--line);margin:0 2px}
+.dock-btn{display:inline-flex;align-items:center;gap:6px;background:var(--ink-3);color:var(--paper-2);border:1px solid var(--line);border-radius:8px;padding:7px 11px;font:500 12.5px var(--sans);cursor:pointer;transition:background .2s,color .2s,border-color .2s;white-space:nowrap}
 .dock-btn:hover{color:var(--paper);border-color:#3D465C}
 .dock-btn.active{background:rgba(233,162,59,.14);color:var(--amber-2);border-color:rgba(233,162,59,.45)}
 .dock-btn.live-on{background:rgba(124,198,154,.14);color:var(--ok);border-color:rgba(124,198,154,.45)}
-.dock-btn .ico{width:16px;height:16px;flex-shrink:0}
-.dock-meta{font-size:12px;color:var(--paper-3);padding:6px 10px;border-radius:999px;background:rgba(14,17,22,.5);border:1px solid var(--line)}
+.dock-btn .ico{width:15px;height:15px;flex-shrink:0}
+.dock-meta{font-size:12px;color:var(--paper-3);padding:5px 10px;border-radius:999px;background:rgba(14,17,22,.55);border:1px solid var(--line);white-space:nowrap}
 .dock-meta.ok{color:var(--ok);border-color:rgba(124,198,154,.35)}
+.dock-more-wrap{position:relative;display:inline-flex}
+.dock-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:40;min-width:250px;padding:12px;border-radius:12px;background:var(--ink-2);border:1px solid #353F54;box-shadow:0 16px 40px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:8px}
+.dock-menu-title{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--paper-3);margin:2px 0 0}
+.dock-menu .dock-btn,.dock-menu select.dock-btn{width:100%;justify-content:flex-start}
+.dock-menu-meta{display:flex;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--line)}
 
 /* Thanh nhập nhanh để test dịch 2 chiều */
 .quick-send{display:flex;gap:10px;padding:12px 16px;border-top:1px solid var(--line);background:rgba(14,17,22,.55)}

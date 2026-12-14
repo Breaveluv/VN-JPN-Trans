@@ -74,18 +74,40 @@
     var roomsList = document.getElementById('adminRoomsList');
 
     var adminKey = sessionStorage.getItem('jpvn.adminKey') || '';
+    var adminViaAccount = false;
     var timer = null;
 
-    function fetchOverview() {
-      if (!adminKey) return;
-      fetch('/api/admin/overview', { headers: { 'x-admin-key': adminKey } })
+    function adminHeaders() {
+      return adminKey ? { 'x-admin-key': adminKey } : {};
+    }
+
+    function closeRoomAsAdmin(code) {
+      if (!confirm('Bạn có chắc muốn đóng ngay phòng ' + code + ' cho tất cả thành viên?')) return;
+      fetch('/api/admin/rooms/' + encodeURIComponent(code) + '/close', {
+        method: 'POST',
+        headers: adminHeaders()
+      })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
         .then(function (res) {
           if (!res.ok) {
-            errEl.textContent = (res.data && res.data.error) || 'Sai ADMIN_KEY.';
+            alert((res.data && res.data.error) || 'Không thể đóng phòng.');
+            return;
+          }
+          fetchOverview();
+        });
+    }
+
+    function fetchOverview() {
+      if (!adminKey && !adminViaAccount) return;
+      fetch('/api/admin/overview', { headers: adminHeaders() })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok) {
+            errEl.textContent = (res.data && res.data.error) || 'Sai ADMIN_KEY hoặc chưa đăng nhập tài khoản Admin.';
             errEl.classList.remove('hidden');
             sessionStorage.removeItem('jpvn.adminKey');
             adminKey = '';
+            adminViaAccount = false;
             if (timer) clearInterval(timer);
             return;
           }
@@ -110,7 +132,8 @@
             card.innerHTML =
               '<div class="room-card-top"><span class="room-card-code"></span><span class="room-card-badge"></span></div>' +
               '<div class="room-card-meta"><span></span><span></span></div>' +
-              '<div class="room-card-meta"><span></span><span></span></div>';
+              '<div class="room-card-meta"><span></span><span></span></div>' +
+              '<div class="row-actions" style="margin-top:8px"><button type="button" class="btn btn-danger-ghost" style="width:100%;padding:7px 10px;font-size:12px">🛑 Đóng phòng ngay</button></div>';
             card.querySelector('.room-card-code').textContent = rm.code;
             card.querySelector('.room-card-badge').textContent = (rm.plan || 'free').toUpperCase() + ' · ' + (rm.durationLimitMinutes || 15) + 'p';
             var spans = card.querySelectorAll('.room-card-meta span');
@@ -118,6 +141,7 @@
             spans[1].textContent = rm.language || 'Tiếng Việt';
             spans[2].textContent = 'Online: ' + (rm.participants || 0) + '/' + (rm.maxParticipants || 2);
             spans[3].textContent = rm.hasPassword ? '🔒 Có mật khẩu' : '🌐 Công khai';
+            card.querySelector('button').addEventListener('click', function () { closeRoomAsAdmin(rm.code); });
             roomsList.appendChild(card);
           });
         });
@@ -133,10 +157,26 @@
       timer = setInterval(fetchOverview, 5000);
     });
 
-    if (adminKey) {
-      fetchOverview();
-      timer = setInterval(fetchOverview, 5000);
-    }
+    // Tự động mở bảng giám sát nếu đã đăng nhập bằng tài khoản Admin (ADMIN_EMAILS)
+    fetch('/api/auth/me')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (d && d.user && d.user.isAdmin) {
+          adminViaAccount = true;
+          fetchOverview();
+          if (timer) clearInterval(timer);
+          timer = setInterval(fetchOverview, 5000);
+        } else if (adminKey) {
+          fetchOverview();
+          timer = setInterval(fetchOverview, 5000);
+        }
+      })
+      .catch(function () {
+        if (adminKey) {
+          fetchOverview();
+          timer = setInterval(fetchOverview, 5000);
+        }
+      });
   })();
 </script>
 </body>

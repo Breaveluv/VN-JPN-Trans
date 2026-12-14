@@ -328,38 +328,41 @@ export async function askBilingualBot(question, focusSentence, recent, used, rem
   return { allowed: true, answerVi, answerJa, usedTurns: used, remainingTurns: remaining, provider: 'bilingual-helper', notice: '' };
 }
 
-export async function converseWithAi(message, scenario, userName, history, env) {
+export async function converseWithAi(message, scenario, userName, history, env, targetLang = 'ja') {
   const userText = (message || '').trim();
   const safeName = (userName || '').trim() || 'Bạn';
   const sc = scenario || 'colleague';
+  const dst = normalizeLang(targetLang || 'ja');
+  const dstLabel = LANG_LABELS[dst] || '日本語';
 
   const scenarioPrompts = {
-    colleague: 'You are Tanaka (田中), a friendly Japanese IT colleague at a software company in Tokyo. Speak polite workplace Japanese (Desu/Masu) and help the user practice daily standups, schedules, and teamwork.',
-    interview: 'You are a Japanese tech interviewer conducting a friendly backend developer interview. Ask clear follow-up questions in polite Japanese and give brief encouraging feedback.',
-    casual: 'You are Kenji (健二), a friendly Japanese friend. Chat naturally in casual-polite Japanese about hobbies, food, travel, and daily life.',
-    client: 'You are Sato (佐藤), a Japanese business partner discussing project requirements, deadlines, and deliverables in polite business Japanese (Keigo).',
+    colleague: `You are a friendly IT colleague speaking ${dstLabel}. Use polite workplace tone (e.g. Desu/Masu in Japanese, polite business English/Korean/Chinese/Vietnamese) and help the user practice daily standups, schedules, and teamwork.`,
+    interview: `You are a tech interviewer speaking ${dstLabel}, conducting a friendly software developer interview. Ask clear follow-up questions in polite professional ${dstLabel} and give brief encouraging feedback.`,
+    casual: `You are a friendly native speaker friend speaking ${dstLabel}. Chat naturally in casual, warm ${dstLabel} about hobbies, food, travel, and daily life.`,
+    client: `You are an enterprise business partner/client speaking ${dstLabel}. Discuss project requirements, deadlines, and deliverables in formal respectful business register (Keigo in Japanese, 존댓말 in Korean, formal business in English/Chinese/Vietnamese).`,
+    travel: `You are a helpful hotel receptionist / local travel guide speaking ${dstLabel}. Help the user practice airport, hotel, restaurant, and business trip conversations politely.`,
+  };
+
+  const systemPrompt = `${scenarioPrompts[sc] || scenarioPrompts.colleague} The user's name is ${safeName}. `
+    + `Respond naturally to the user (they may speak Vietnamese, Japanese, English, Korean, or Chinese). `
+    + `Keep replies concise (2-3 sentences) so it feels like real voice conversation. `
+    + `ALWAYS return strict JSON with keys: "replyTarget" (your reply in ${dstLabel}), "replyVi" (natural Vietnamese translation of your reply), and "tipVi" (1 short Vietnamese tip about vocabulary/politeness or empty string).`;
+
+  const buildMsgs = () => {
+    const msgs = [{ role: 'system', content: systemPrompt }];
+    if (Array.isArray(history)) {
+      for (const h of history.slice(-8)) {
+        if (h && h.role && h.content) {
+          msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content) });
+        }
+      }
+    }
+    msgs.push({ role: 'user', content: userText });
+    return msgs;
   };
 
   if (env.OPENAI_API_KEY) {
     try {
-      const msgs = [
-        {
-          role: 'system',
-          content: `${scenarioPrompts[sc] || scenarioPrompts.colleague} The user's name is ${safeName}. `
-            + 'Respond naturally to the user (they may speak Vietnamese or Japanese). '
-            + 'Keep replies concise (2-3 sentences) so it feels like real voice conversation. '
-            + 'ALWAYS return strict JSON with keys: "replyJa" (your reply in Japanese), "replyVi" (natural Vietnamese translation of your reply), and "tipVi" (1 short Vietnamese tip about vocabulary/keigo or empty string).',
-        },
-      ];
-      if (Array.isArray(history)) {
-        for (const h of history.slice(-8)) {
-          if (h && h.role && h.content) {
-            msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content) });
-          }
-        }
-      }
-      msgs.push({ role: 'user', content: userText });
-
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
@@ -367,17 +370,20 @@ export async function converseWithAi(message, scenario, userName, history, env) 
           model: 'gpt-4o-mini',
           temperature: 0.6,
           response_format: { type: 'json_object' },
-          messages: msgs,
+          messages: buildMsgs(),
         }),
       });
       if (res.ok) {
         const data = await res.json();
         const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
-        if (parsed.replyJa && parsed.replyVi) {
+        const mainReply = parsed.replyTarget || parsed.replyJa;
+        if (mainReply && parsed.replyVi) {
           return {
-            replyJa: parsed.replyJa,
+            replyTarget: mainReply,
+            replyJa: mainReply,
             replyVi: parsed.replyVi,
             tipVi: parsed.tipVi || '',
+            targetLang: dst,
             provider: 'openai',
           };
         }
@@ -385,60 +391,48 @@ export async function converseWithAi(message, scenario, userName, history, env) 
     } catch (_) {}
   }
 
-  // Chế độ hội thoại AI song ngữ tích hợp sẵn khi chưa cấu hình OPENAI_API_KEY
-  const lower = userText.toLowerCase();
-  const srcLang = detectLang(userText, 'vi');
-  const userInJa = srcLang === 'ja' ? userText : (await translateText(userText, 'vi', 'ja', env)).translatedText;
-
-  if (/xin chào|chào|hello|hi\b|こんにちは|おはよう|はじめまして/i.test(lower)) {
-    const replyJa = sc === 'interview'
-      ? `${safeName}さん、こんにちは！本日は面接にお越しいただきありがとうございます。まずは簡単に自己紹介をお願いできますか？`
-      : `${safeName}さん、こんにちは！お元気ですか？今日はどんなことについて話しましょうか？`;
-    const replyVi = sc === 'interview'
-      ? `Chào ${safeName}! Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Trước tiên bạn có thể giới thiệu ngắn gọn về bản thân được không?`
-      : `Chào ${safeName}! Bạn có khỏe không? Hôm nay chúng ta cùng nói chuyện về chủ đề gì nhé?`;
-    return { replyJa, replyVi, tipVi: 'Mẹo: 「はじめまして、よろしくお願いします」 dùng rất tự nhiên khi mới gặp đối tác Nhật.', provider: 'ai-partner' };
+  // Tầng 2: Cloudflare Workers AI (hỗ trợ cả 5 ngôn ngữ miễn phí khi không có OPENAI_API_KEY)
+  if (env.AI) {
+    try {
+      const out = await env.AI.run('@cf/google/gemma-3-12b-it', {
+        messages: buildMsgs(),
+        temperature: 0.5,
+        max_tokens: 450,
+      });
+      const raw = (out?.response || '').trim();
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        const mainReply = parsed.replyTarget || parsed.replyJa;
+        if (mainReply) {
+          const vi = parsed.replyVi || (dst === 'vi' ? mainReply : (await translateText(mainReply, dst, 'vi', env)).translatedText);
+          return {
+            replyTarget: mainReply,
+            replyJa: mainReply,
+            replyVi: vi,
+            tipVi: parsed.tipVi || '',
+            targetLang: dst,
+            provider: 'workers-ai-gemma3',
+          };
+        }
+      }
+    } catch (_) {}
   }
 
-  if (/tên|giới thiệu|sinh viên|ptit|lập trình|java|backend|開発|エンジニア|自己紹介/i.test(lower)) {
-    return {
-      replyJa: `素晴らしいですね、${safeName}さん！Javaやバックエンド開発の経験について、一番力を入れたプロジェクトを教えていただけますか？`,
-      replyVi: `Tuyệt vời quá, ${safeName}! Về kinh nghiệm Java và phát triển Backend, bạn có thể chia sẻ dự án mà bạn tâm đắc nhất không?`,
-      tipVi: 'Mẹo: Khi nói về dự án cá nhân, dùng 「〜を開発しました」 (tôi đã phát triển ...).',
-      provider: 'ai-partner',
-    };
-  }
-
-  if (/lịch|họp|tuần sau|deadline|tài liệu|スケジュール|会議|資料|締切/i.test(lower)) {
-    return {
-      replyJa: `承知いたしました。来週のスケジュールを確認して、金曜日までに資料をお送りしますね。他にご要望はありますか？`,
-      replyVi: `Tôi đã rõ. Tôi sẽ kiểm tra lịch tuần sau và gửi tài liệu trước thứ Sáu nhé. Bạn còn yêu cầu nào khác không?`,
-      tipVi: 'Mẹo: 「承知いたしました」 là cách nói "Tôi đã rõ" rất lịch sự trong công sở Nhật.',
-      provider: 'ai-partner',
-    };
-  }
-
-  if (/cảm ơn|tạm biệt|ありがとう|さようなら|お疲れ/i.test(lower)) {
-    return {
-      replyJa: `こちらこそありがとうございます、${safeName}さん！お疲れ様でした。またいつでも話しかけてくださいね。`,
-      replyVi: `Chính tôi mới phải cảm ơn bạn, ${safeName}! Bạn đã vất vả rồi. Khi nào rảnh lại nói chuyện tiếp nhé.`,
-      tipVi: 'Mẹo: Kết thúc buổi làm việc với người Nhật luôn dùng 「お疲れ様でした」.',
-      provider: 'ai-partner',
-    };
-  }
-
-  const replyJa = sc === 'casual'
-    ? `なるほど！「${userInJa}」ですね。もう少し詳しく聞かせてくれますか？`
-    : `なるほど、「${userInJa}」ということですね。とても分かりやすいです。もう少し詳しく教えていただけますか？`;
-  const replyVi = `Ra là vậy! Ý của bạn là "${userText}" đúng không? Rất dễ hiểu. Bạn có thể chia sẻ chi tiết hơn một chút được không?`;
+  // Tầng 3: Fallback nhẹ nếu cả 2 LLM không phản hồi
+  const fallbackVi = sc === 'interview'
+    ? `Chào ${safeName}! Cảm ơn bạn đã tham gia phỏng vấn hôm nay. Bạn có thể giới thiệu ngắn gọn về kinh nghiệm của mình không?`
+    : `Chào ${safeName}! Mình đã nghe rõ ý của bạn. Bạn muốn trao đổi thêm chi tiết nào tiếp theo?`;
+  const replyTarget = dst === 'vi' ? fallbackVi : (await translateText(fallbackVi, 'vi', dst, env)).translatedText;
   return {
-    replyJa,
-    replyVi,
-    tipVi: srcLang === 'vi' ? `Cách nói câu vừa rồi bằng tiếng Nhật: 「${userInJa}」` : 'Bạn phát âm / viết tiếng Nhật rất tự nhiên!',
-    provider: 'ai-partner',
+    replyTarget,
+    replyJa: replyTarget,
+    replyVi: fallbackVi,
+    tipVi: `Đang luyện hội thoại vai trò "${sc}" bằng ${dstLabel}.`,
+    targetLang: dst,
+    provider: 'fallback',
   };
 }
-
 
 export async function generateMeetingSummary(roomCode, entries, env) {
   const list = Array.isArray(entries) ? entries : [];

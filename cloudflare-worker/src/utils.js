@@ -30,6 +30,34 @@ export const RATE_LIMITS = {
   auth: 10,
 };
 
+// Giới hạn kích thước dữ liệu đầu vào chống spam API & đốt token AI
+export const INPUT_LIMITS = {
+  MAX_JSON_BYTES: 100 * 1024,
+  MAX_FILE_BYTES: 512 * 1024,
+  MAX_AUDIO_BYTES: 2 * 1024 * 1024,
+  MAX_TRANSLATE_CHARS: 5000,
+  MAX_TRANSLATE_PARAGRAPHS: 30,
+  MAX_UTTERANCE_CHARS: 600,
+  MAX_CONVERSE_CHARS: 1000,
+  MAX_CONVERSE_HISTORY: 12,
+  MAX_GLOSSARY_CHARS: 3000,
+  MAX_CHAT_CHARS: 600,
+};
+
+const REPEAT_SPAM_RE = /(.)\1{29,}/;
+
+export function validateAiText(raw, maxLen, fieldLabel = 'Nội dung') {
+  const text = String(raw || '').trim();
+  if (!text) return { ok: false, error: `${fieldLabel} không được để trống.` };
+  if (text.length > maxLen) {
+    return { ok: false, error: `${fieldLabel} quá dài (tối đa ${maxLen.toLocaleString('vi-VN')} ký tự).` };
+  }
+  if (REPEAT_SPAM_RE.test(text)) {
+    return { ok: false, error: `${fieldLabel} có dấu hiệu spam ký tự lặp lại, vui lòng nhập nội dung hợp lệ.` };
+  }
+  return { ok: true, text };
+}
+
 export const BLOCKED_CONTENT = /(hack|ddos|malware|ransomware|exploit|\bbom\b|vũ khí|tự tử|ma túy|porn|xxx|\bsex\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)/i;
 
 export const OFFLINE_FALLBACK = {

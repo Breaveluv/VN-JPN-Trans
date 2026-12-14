@@ -25,18 +25,18 @@
     <a class="nav-link" href="/dashboard.html">Lịch sử họp</a>
   </nav>
   <div class="masthead-right">
-    <span class="masthead-note">Luyện hội thoại Nhật · Việt cùng AI</span>
-    <span class="pill-badge">AI Partner</span>
+    <span class="masthead-note">Luyện hội thoại 5 ngôn ngữ cùng AI</span>
+    <span class="pill-badge">AI Partner · 5 Lang</span>
   </div>
 </header>
 
 <main class="hero" style="padding-top:36px">
-  <p class="eyebrow">Luyện hội thoại trực tiếp bằng giọng nói &amp; văn bản</p>
-  <h1 class="display small">Nói chuyện với AI tiếng Nhật.</h1>
-  <p class="lede">Nói tiếng Việt hoặc tiếng Nhật qua micro — AI sẽ phản hồi song ngữ (日本語 + Tiếng Việt), tự đọc giọng Nhật và gợi ý cách diễn đạt tự nhiên.</p>
+  <p class="eyebrow">Luyện hội thoại trực tiếp bằng giọng nói &amp; văn bản · 5 ngôn ngữ</p>
+  <h1 class="display small">Nói chuyện với AI đa ngôn ngữ.</h1>
+  <p class="lede">Nói bằng bất kỳ ngôn ngữ nào trong 5 ngôn ngữ (Việt, Nhật, Anh, Hàn, Trung) — AI sẽ nhập vai, phản hồi song ngữ kèm đọc giọng bản xứ và gợi ý diễn đạt tự nhiên.</p>
 
   <section class="panel" style="margin-bottom:18px">
-    <div class="entry" style="grid-template-columns:1fr 1fr 1fr">
+    <div class="entry" style="grid-template-columns:repeat(2,1fr)">
       <label class="field">
         <span>Tên của bạn</span>
         <input class="control" id="aiUserName" type="text" placeholder="VD: Nguyễn Nam" maxlength="40">
@@ -44,10 +44,21 @@
       <label class="field">
         <span>Vai trò AI</span>
         <select id="aiScenario" class="control">
-          <option value="colleague">Đồng nghiệp Nhật (Công sở · Desu/Masu)</option>
-          <option value="interview">Nhà tuyển dụng IT Nhật (Phỏng vấn)</option>
-          <option value="client">Đối tác Nhật Bản (Keigo trang trọng)</option>
-          <option value="casual">Bạn bè Nhật (Đời thường thân mật)</option>
+          <option value="colleague">Đồng nghiệp IT (Công sở · Lịch sự)</option>
+          <option value="interview">Nhà tuyển dụng IT (Phỏng vấn chuyên môn)</option>
+          <option value="client">Đối tác / Khách hàng (Trang trọng · Kính ngữ)</option>
+          <option value="casual">Bạn bè bản xứ (Đời thường · Thân mật)</option>
+          <option value="travel">Hướng dẫn viên / Lễ tân (Du lịch &amp; Công tác)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Ngôn ngữ AI phản hồi</span>
+        <select id="aiTargetLang" class="control">
+          <option value="ja" selected>日本語 (Tiếng Nhật)</option>
+          <option value="en">English (Tiếng Anh)</option>
+          <option value="ko">한국어 (Tiếng Hàn)</option>
+          <option value="zh">中文 (Tiếng Trung)</option>
+          <option value="vi">Tiếng Việt</option>
         </select>
       </label>
       <label class="field">
@@ -67,7 +78,7 @@
         <span id="aiMicText">🎤 Bấm để nói với AI</span>
       </button>
       <button type="button" class="dock-btn active" id="aiTtsBtn">
-        <span id="aiTtsText">🔊 Tự đọc giọng Nhật: Bật</span>
+        <span id="aiTtsText">🔊 Tự đọc giọng AI: Bật</span>
       </button>
       <button type="button" class="dock-btn" id="aiResetBtn">Làm mới cuộc trò chuyện</button>
       <span class="dock-meta" id="aiStatus">Sẵn sàng</span>
@@ -77,13 +88,13 @@
   <section class="panel">
     <div class="chat-log" id="aiChatLog" style="max-height:420px;min-height:240px">
       <div class="chat-msg bot">
-        <div><strong>AI (田中):</strong> Xin chào! Bấm <strong>🎤 Bấm để nói với AI</strong> hoặc gõ bên dưới để bắt đầu luyện hội thoại Nhật ↔ Việt nhé.</div>
-        <div class="jp-reply">こんにちは！マイクボタンを押して話すか、下に入力して日本語会話を始めましょう。</div>
+        <div><strong>AI Partner:</strong> Xin chào! Chọn <strong>Vai trò AI</strong> và <strong>Ngôn ngữ AI phản hồi</strong> ở trên, rồi bấm <strong>🎤 Bấm để nói với AI</strong> hoặc gõ bên dưới để bắt đầu luyện hội thoại nhé.</div>
+        <div class="jp-reply">こんにちは！役割と言語を選んで、気軽に会話を始めましょう。</div>
       </div>
     </div>
 
     <form class="quick-send" id="aiSendForm" style="border-top:none;padding:0;background:transparent">
-      <input class="control" id="aiTextInput" type="text" placeholder="Nói qua micro hoặc gõ tiếng Việt / 日本語…" autocomplete="off">
+      <input class="control" id="aiTextInput" type="text" placeholder="Nói qua micro hoặc gõ tiếng Việt, 日本語, English, 한국어, 中文…" autocomplete="off">
       <button type="submit" class="btn btn-solid" id="aiSendBtn">Gửi</button>
     </form>
   </section>
@@ -93,7 +104,9 @@
   (function () {
     var nameInput = document.getElementById('aiUserName');
     var scenarioSelect = document.getElementById('aiScenario');
+    var targetLangSelect = document.getElementById('aiTargetLang');
     var micLangSelect = document.getElementById('aiMicLang');
+    var SPEECH_MAP = { ja: 'ja-JP', en: 'en-US', ko: 'ko-KR', zh: 'zh-CN', vi: 'vi-VN' };
     var micBtn = document.getElementById('aiMicBtn');
     var micText = document.getElementById('aiMicText');
     var ttsBtn = document.getElementById('aiTtsBtn');
@@ -119,16 +132,16 @@
     ttsBtn.addEventListener('click', function () {
       autoTts = !autoTts;
       ttsBtn.classList.toggle('active', autoTts);
-      ttsText.textContent = autoTts ? '🔊 Tự đọc giọng Nhật: Bật' : '🔇 Tự đọc giọng Nhật: Tắt';
+      ttsText.textContent = autoTts ? '🔊 Tự đọc giọng AI: Bật' : '🔇 Tự đọc giọng AI: Tắt';
       if (!autoTts && window.speechSynthesis) window.speechSynthesis.cancel();
     });
 
-    function speakJa(text) {
+    function speakReply(text, langCode) {
       if (!autoTts || !text || !window.speechSynthesis) return;
       try {
         window.speechSynthesis.cancel();
         var u = new SpeechSynthesisUtterance(text);
-        u.lang = 'ja-JP';
+        u.lang = SPEECH_MAP[langCode] || 'ja-JP';
         u.rate = 0.98;
         window.speechSynthesis.speak(u);
       } catch (e) {}
@@ -146,16 +159,17 @@
     function appendAiMsg(res) {
       var div = document.createElement('div');
       div.className = 'chat-msg bot';
+      var mainText = res.replyTarget || res.replyJa || '';
       var ja = document.createElement('div');
       ja.className = 'jp';
       ja.style.fontSize = '17px';
-      ja.textContent = res.replyJa || '';
+      ja.textContent = mainText;
       var vi = document.createElement('div');
       vi.className = 'jp-reply';
       vi.style.fontFamily = 'var(--sans)';
       vi.textContent = '🇻🇳 ' + (res.replyVi || '');
       div.appendChild(ja);
-      div.appendChild(vi);
+      if (res.replyVi && res.replyVi !== mainText) div.appendChild(vi);
       if (res.tipVi) {
         var tip = document.createElement('div');
         tip.style.marginTop = '6px';
@@ -175,12 +189,14 @@
       sendBtn.disabled = true;
       statusEl.textContent = 'AI đang trả lời…';
 
+      var dstLang = targetLangSelect ? targetLangSelect.value : 'ja';
       fetch('/api/ai/converse', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           message: clean,
           scenario: scenarioSelect.value,
+          targetLang: dstLang,
           userName: (nameInput.value || '').trim() || 'Bạn',
           history: history
         })
@@ -191,11 +207,12 @@
             statusEl.textContent = res.error;
             return;
           }
+          var outText = res.replyTarget || res.replyJa || '';
           history.push({ role: 'user', content: clean });
-          history.push({ role: 'assistant', content: res.replyJa || '' });
+          history.push({ role: 'assistant', content: outText });
           if (history.length > 16) history = history.slice(-16);
           appendAiMsg(res);
-          speakJa(res.replyJa);
+          speakReply(outText, res.targetLang || dstLang);
           statusEl.textContent = 'Sẵn sàng';
         })
         .catch(function () { statusEl.textContent = 'Lỗi kết nối AI'; })

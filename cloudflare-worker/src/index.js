@@ -2,9 +2,9 @@
 // Export RoomHub Durable Object và định tuyến toàn bộ API + Assets
 
 import {
-  RATE_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT, SESSION_COOKIE,
+  RATE_LIMITS, INPUT_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT, SESSION_COOKIE,
   normalizeCode, randomRoomCode, normalizeLang, detectLang, oppositeLang,
-  nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan, readCookie, safeEqual,
+  nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan, readCookie, safeEqual, validateAiText,
 } from './utils.js';
 import {
   translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi,
@@ -66,6 +66,15 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // Chặn sớm các request JSON quá lớn (> 100KB) trên toàn bộ API
+    if (request.method === 'POST' && path.startsWith('/api/')) {
+      const ct = (request.headers.get('content-type') || '').toLowerCase();
+      const cl = Number(request.headers.get('content-length') || 0);
+      if (!ct.includes('multipart/form-data') && cl > INPUT_LIMITS.MAX_JSON_BYTES) {
+        return jsonResponse({ error: 'Dữ liệu gửi lên quá lớn (tối đa 100KB).' }, 413);
+      }
+    }
 
     // 0. Tài khoản & phiên đăng nhập (/api/auth/*) và Không gian cá nhân (/api/me/*)
     if (path === '/api/me/history' && request.method === 'GET') {
@@ -163,6 +172,8 @@ export default {
     if (path === '/api/rooms' && request.method === 'POST') {
       const limited = await checkRate(request, env, 'create-room');
       if (limited) return limited;
+      const dailyRoomBlocked = await checkDailyQuota(request, env, 'create-room', 15, 60);
+      if (dailyRoomBlocked) return dailyRoomBlocked;
       const body = await request.json().catch(() => ({}));
       const user = await getSessionUser(request, env);
       const code = randomRoomCode();
@@ -197,8 +208,9 @@ export default {
       const dailyBlocked = await checkDailyQuota(request, env, 'converse', 60, 200);
       if (dailyBlocked) return dailyBlocked;
       const body = await request.json().catch(() => ({}));
-      const msg = (body.message || '').trim();
-      if (!msg) return jsonResponse({ error: 'Vui lòng nói hoặc nhập nội dung.' }, 400);
+      const vMsg = validateAiText(body.message, INPUT_LIMITS.MAX_CONVERSE_CHARS, 'Tin nhắn');
+      if (!vMsg.ok) return jsonResponse({ error: vMsg.error }, 400);
+      const msg = vMsg.text;
       if (BLOCKED_CONTENT.test(msg)) {
         return jsonResponse({
           replyJa: '申し訳ありませんが、その内容にはお答えできません。日本語の会話練習を続けましょう。',
@@ -207,7 +219,8 @@ export default {
           provider: 'content-filter',
         });
       }
-      const reply = await converseWithAi(msg, body.scenario, body.userName, body.history, env);
+      const safeHistory = Array.isArray(body.history) ? body.history.slice(-INPUT_LIMITS.MAX_CONVERSE_HISTORY) : [];
+      const reply = await converseWithAi(msg, body.scenario, body.userName, safeHistory, env, body.targetLang);
       return jsonResponse(reply);
     }
 
@@ -218,9 +231,13 @@ export default {
       const dailyBlocked = await checkDailyQuota(request, env, 'translate', 120, 500);
       if (dailyBlocked) return dailyBlocked;
       const body = await request.json().catch(() => ({}));
-      const rawText = String(body.text || '');
-      if (!rawText.trim()) return jsonResponse({ error: 'Vui lòng dán hoặc nhập đoạn văn bản cần dịch.' }, 400);
-      if (rawText.length > 15000) return jsonResponse({ error: 'Văn bản quá dài (tối đa 15.000 ký tự mỗi lần dịch).' }, 400);
+      const vText = validateAiText(body.text, INPUT_LIMITS.MAX_TRANSLATE_CHARS, 'Văn bản cần dịch');
+      if (!vText.ok) return jsonResponse({ error: vText.error }, 400);
+      const rawText = vText.text;
+      const rawGlossary = String(body.glossary || '');
+      if (rawGlossary.length > INPUT_LIMITS.MAX_GLOSSARY_CHARS) {
+        return jsonResponse({ error: `Glossary quá dài (tối đa ${INPUT_LIMITS.MAX_GLOSSARY_CHARS} ký tự).` }, 400);
+      }
 
       const src = body.sourceLang && body.sourceLang !== 'auto'
         ? normalizeLang(body.sourceLang)
@@ -228,11 +245,14 @@ export default {
       const dst = body.targetLang && body.targetLang !== 'auto'
         ? normalizeLang(body.targetLang)
         : oppositeLang(src);
-      const glossary = parseGlossary(String(body.glossary || ''));
+      const glossary = parseGlossary(rawGlossary);
       const tone = String(body.tone || 'polite');
 
       const start = Date.now();
       const paragraphs = rawText.split(/\r?\n\s*\r?\n/);
+      if (paragraphs.length > INPUT_LIMITS.MAX_TRANSLATE_PARAGRAPHS) {
+        return jsonResponse({ error: `Quá nhiều đoạn văn trong 1 lần dịch (tối đa ${INPUT_LIMITS.MAX_TRANSLATE_PARAGRAPHS} đoạn).` }, 400);
+      }
       const outBlocks = [];
       let glossaryHits = 0;
       let lastProvider = '';
@@ -271,6 +291,12 @@ export default {
 
       if (!file || typeof file === 'string') {
         return jsonResponse({ error: 'Vui lòng chọn file tài liệu.' }, 400);
+      }
+      if (file.size > INPUT_LIMITS.MAX_FILE_BYTES) {
+        return jsonResponse({ error: 'File quá lớn (tối đa 512KB trên bản Cloudflare Workers).' }, 413);
+      }
+      if (String(form.get('glossary') || '').length > INPUT_LIMITS.MAX_GLOSSARY_CHARS) {
+        return jsonResponse({ error: `Glossary quá dài (tối đa ${INPUT_LIMITS.MAX_GLOSSARY_CHARS} ký tự).` }, 400);
       }
       const name = file.name || 'document.txt';
       const lower = name.toLowerCase();
@@ -482,18 +508,25 @@ export default {
       if (action === 'utterance' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'utterance');
         if (limited) return limited;
+        const dailyUttBlocked = await checkDailyQuota(request, env, 'utterance', 400, 1500);
+        if (dailyUttBlocked) return dailyUttBlocked;
         const guard = await stub.fetch(`https://room/guard${tokenQs}`);
         if (!guard.ok) return guard;
 
         const start = Date.now();
-        const req = await request.json();
-        const text = (req.text || '').trim();
-        if (!text) return jsonResponse({ error: 'Nội dung trống' }, 400);
+        const req = await request.json().catch(() => ({}));
+        const vUtt = validateAiText(req.text, INPUT_LIMITS.MAX_UTTERANCE_CHARS, 'Câu hội thoại');
+        if (!vUtt.ok) return jsonResponse({ error: vUtt.error }, 400);
+        const text = vUtt.text;
+        const rawGloss = String(req.glossary || '');
+        if (rawGloss.length > INPUT_LIMITS.MAX_GLOSSARY_CHARS) {
+          return jsonResponse({ error: `Glossary quá dài (tối đa ${INPUT_LIMITS.MAX_GLOSSARY_CHARS} ký tự).` }, 400);
+        }
 
         const src = detectLang(text, req.langHint);
         const requestedDst = req.targetLang ? normalizeLang(req.targetLang) : '';
         const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src);
-        const glossary = parseGlossary(String(req.glossary || ''));
+        const glossary = parseGlossary(rawGloss);
         const tone = String(req.tone || 'polite');
         const tr = glossary.length
           ? await translateSegmentWithGlossary(text, src, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
@@ -519,6 +552,8 @@ export default {
       if (action === 'audio' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'utterance');
         if (limited) return limited;
+        const dailyAudioBlocked = await checkDailyQuota(request, env, 'audio', 150, 600);
+        if (dailyAudioBlocked) return dailyAudioBlocked;
         const guard = await stub.fetch(`https://room/guard${tokenQs}`);
         if (!guard.ok) return guard;
 
@@ -531,6 +566,7 @@ export default {
         const utteranceId = form.get('utteranceId') || crypto.randomUUID();
 
         if (!audio || typeof audio === 'string') return jsonResponse({ error: 'Đoạn audio rỗng' }, 400);
+        if (audio.size > INPUT_LIMITS.MAX_AUDIO_BYTES) return jsonResponse({ error: 'Đoạn audio quá lớn (tối đa 2MB).' }, 413);
 
         const stt = await transcribeWithWhisper(audio, audio.name, langHint, env);
         if (!stt.ok) return jsonResponse({ receivedBytes: audio.size, cloudAsrEnabled: false, ...stt });

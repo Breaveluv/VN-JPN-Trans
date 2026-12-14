@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeCode, normalizeLang, detectLang, parseGlossary,
   normalizePlan, resolveDurationMinutes, hashRoomPassword,
-  hashUserPassword, safeEqual, readCookie,
+  hashUserPassword, safeEqual, readCookie, validateAiText,
 } from '../src/utils.js';
 import { RoomHub } from '../src/room-hub.js';
 import { normalizeTone, translateText } from '../src/ai.js';
@@ -343,4 +343,13 @@ test('Tài khoản Admin (ADMIN_EMAILS) được nhận diện chuẩn và /admi
   assert.equal(res.ok, true);
   assert.equal(res.closed, true);
   assert.equal(store.get('roomInfo').active, false);
+});
+
+test('validateAiText chặn nội dung rỗng, quá dài và spam ký tự lặp lại', () => {
+  assert.equal(validateAiText('   ', 100).ok, false);
+  assert.equal(validateAiText('a'.repeat(101), 100).ok, false);
+  assert.equal(validateAiText('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 200).ok, false);
+  const ok = validateAiText('Xin chào, hôm nay chúng ta họp lúc 10 giờ.', 200);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.text, 'Xin chào, hôm nay chúng ta họp lúc 10 giờ.');
 });

@@ -67,6 +67,16 @@ a{color:inherit}
 .spec-item strong{font:500 16px var(--serif);color:var(--paper)}
 .spec-item span{font-size:13px;color:var(--paper-3)}
 
+/* Chân trang thông tin liên lạc */
+.site-footer{margin-top:32px;padding-top:24px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.footer-brand{display:flex;flex-direction:column;gap:4px}
+.footer-brand strong{font:500 15px var(--serif);color:var(--paper)}
+.footer-brand span{font-size:13px;color:var(--paper-3)}
+.footer-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.footer-link{display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:9px;border:1px solid var(--line);background:var(--ink-2);color:var(--paper-2);font-size:13px;font-weight:500;text-decoration:none;transition:border-color .2s,color .2s,background .2s,transform .1s}
+.footer-link:hover{border-color:var(--amber);color:var(--amber-2);background:rgba(var(--accent-rgb),.07);transform:translateY(-1px)}
+.footer-link svg{width:15px;height:15px;flex-shrink:0}
+
 /* Kiểm tra Micro & Camera trước khi vào phòng */
 .device-panel{margin-top:20px}
 .check-status{font-size:12px;font-weight:500;color:var(--paper-3);padding:6px 12px;border-radius:999px;background:var(--ink);border:1px solid var(--line);white-space:nowrap}

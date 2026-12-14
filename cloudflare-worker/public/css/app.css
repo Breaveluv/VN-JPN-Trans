@@ -1,8 +1,10 @@
-/* JP-VN · giao diện studio Hoa Anh Đào (Sakura Rose): chữ serif cho tiêu đề, sắc hồng anh đào làm màu nhấn */
+/* JP-VN · giao diện Hoa Anh Đào (Sakura Rose): cân đối chiều sâu, tương phản chuẩn & bắt mắt */
 :root{
-  --ink:#131016; --ink-2:#1C1721; --ink-3:#261F2D; --line:#342A3D;
-  --paper:#F7F1F5; --paper-2:#D4C8D1; --paper-3:#A193AA;
-  --amber:#F472B6; --amber-2:#F9A8D4; --btn-ink:#1F0814; --accent-rgb:244,114,182; --ok:#7CC69A; --bad:#E8745B;
+  --ink:#120F16; --ink-2:#1B1622; --ink-3:#251E2E; --line:#342A40;
+  --paper:#FAF5F8; --paper-2:#D7CBD4; --paper-3:#A394AE;
+  --amber:#F472B6; --amber-2:#F9A8D4; --btn-ink:#1E0814; --accent-rgb:244,114,182; --ok:#6EE7B7; --bad:#FB7185;
+  --btn-grad:linear-gradient(135deg, #F472B6 0%, #FB7185 100%);
+  --btn-grad-hover:linear-gradient(135deg, #F9A8D4 0%, #FDA4AF 100%);
   --serif:"Fraunces", "Iowan Old Style", Georgia, serif;
   --sans:"Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --jp:"Noto Sans JP", "Hiragino Sans", sans-serif;
@@ -12,7 +14,10 @@
 html{scrollbar-gutter:stable}
 html,body{margin:0;min-height:100%}
 body.theme{
-  background:radial-gradient(1200px 600px at 80% -10%, rgba(var(--accent-rgb),.08), transparent 60%), var(--ink);
+  background:
+    radial-gradient(900px 520px at 88% -8%, rgba(244,114,182,.13), transparent 60%),
+    radial-gradient(700px 420px at 8% 10%, rgba(167,139,250,.07), transparent 62%),
+    var(--ink);
   color:var(--paper);
   font:400 16px/1.6 var(--sans);
   -webkit-font-smoothing:antialiased;
@@ -45,7 +50,7 @@ a{color:inherit}
 
 .entry{display:grid;grid-template-columns:1fr 1fr;gap:20px}
 .panel{background:var(--ink-2);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:16px;transition:border-color .2s}
-.panel:hover{border-color:#3A4357}
+.panel:hover{border-color:#4A3A57}
 .panel-head{display:flex;justify-content:space-between;align-items:center}
 .panel-title{font:500 22px/1.2 var(--serif);margin:0}
 .panel-step{font:500 12px var(--sans);color:var(--paper-3);letter-spacing:.1em}
@@ -81,8 +86,8 @@ a{color:inherit}
 /* Nút */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;text-align:center;text-decoration:none;font:500 14px/1 var(--sans);padding:13px 20px;border-radius:8px;border:1px solid transparent;cursor:pointer;transition:background .2s,color .2s,border-color .2s,transform .1s}
 .btn:active{transform:translateY(1px)}
-.btn-solid{background:var(--amber);color:var(--btn-ink);font-weight:600}
-.btn-solid:hover{background:var(--amber-2)}
+.btn-solid{background:var(--btn-grad);color:var(--btn-ink);font-weight:600;box-shadow:0 4px 14px rgba(var(--accent-rgb),.26)}
+.btn-solid:hover{background:var(--btn-grad-hover);transform:translateY(-1px);box-shadow:0 6px 20px rgba(var(--accent-rgb),.34)}
 .btn-line{background:transparent;color:var(--paper);border-color:var(--line)}
 .btn-line:hover{border-color:var(--paper-2);background:rgba(255,255,255,.03)}
 .btn-quiet{background:transparent;color:var(--paper-3);padding:9px 12px;font-size:13px}
@@ -255,8 +260,8 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
 .host-badge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
-  color: #fde68a; background: rgba(242, 193, 125, .16);
-  border: 1px solid rgba(242, 193, 125, .42);
+  color: var(--amber-2); background: rgba(var(--accent-rgb), .14);
+  border: 1px solid rgba(var(--accent-rgb), .42);
   white-space: nowrap;
 }
 .timer-pill {
@@ -266,20 +271,20 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .timer-pill b { font-weight: 600; color: var(--amber); }
-.timer-pill.warn { border-color: rgba(242, 193, 125, .6); background: rgba(242, 193, 125, .14); }
-.timer-pill.warn b { color: #fbbf24; }
+.timer-pill.warn { border-color: rgba(var(--accent-rgb), .6); background: rgba(var(--accent-rgb), .14); }
+.timer-pill.warn b { color: var(--amber-2); }
 .timer-pill.expired { border-color: rgba(248, 113, 113, .6); background: rgba(248, 113, 113, .14); }
 .timer-pill.expired b { color: var(--bad); }
 
 .plan-pill {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
-  cursor: pointer; border: 1px solid rgba(242, 193, 125, .42);
-  background: rgba(242, 193, 125, .12); color: var(--amber-2);
+  cursor: pointer; border: 1px solid rgba(var(--accent-rgb), .42);
+  background: rgba(var(--accent-rgb), .12); color: var(--amber-2);
   transition: background .15s, border-color .15s, transform .1s;
   white-space: nowrap;
 }
-.plan-pill:hover { background: rgba(242, 193, 125, .22); border-color: var(--amber); }
+.plan-pill:hover { background: rgba(var(--accent-rgb), .22); border-color: var(--amber); }
 .plan-pill.pro { border-color: rgba(96, 165, 250, .5); background: rgba(96, 165, 250, .14); color: #93c5fd; }
 .plan-pill.business { border-color: rgba(52, 211, 153, .5); background: rgba(52, 211, 153, .14); color: #6ee7b7; }
 
@@ -301,8 +306,8 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
   padding: 18px; border-radius: 14px;
   border: 1px solid var(--line); background: rgba(255,255,255,.025);
 }
-.plan-card.active { border-color: var(--amber); background: rgba(242, 193, 125, .07); }
-.plan-card.featured { border-color: rgba(96, 165, 250, .55); }
+.plan-card.active { border-color: var(--amber); background: rgba(var(--accent-rgb), .08); }
+.plan-card.featured { border-color: rgba(var(--accent-rgb), .55); }
 .plan-name { font-size: 16px; font-weight: 600; color: var(--paper); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .plan-price { font-family: var(--serif); font-size: 24px; color: var(--amber); }
 .plan-price small { font-family: var(--sans); font-size: 12px; color: var(--paper-3); }
@@ -325,22 +330,22 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
   transition: border-color .15s, background .15s, transform .1s, box-shadow .15s;
 }
 .lang-chip:hover {
-  border-color: rgba(242, 193, 125, .45);
-  background: rgba(255, 255, 255, .05);
+  border-color: rgba(var(--accent-rgb), .48);
+  background: rgba(var(--accent-rgb), .06);
 }
 .lang-chip.active {
   border-color: var(--amber);
-  background: rgba(242, 193, 125, .14);
-  box-shadow: 0 0 0 1px rgba(242, 193, 125, .28) inset;
+  background: rgba(var(--accent-rgb), .13);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .28) inset;
 }
 .lang-chip-code {
   display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 22px; border-radius: 6px; flex-shrink: 0;
   font-size: 11px; font-weight: 600; letter-spacing: .04em;
-  background: rgba(255, 255, 255, .07); color: var(--paper-3);
+  background: var(--ink-3); color: var(--paper-3);
 }
 .lang-chip.active .lang-chip-code {
-  background: var(--amber); color: #16181f;
+  background: var(--amber); color: var(--btn-ink);
 }
 .lang-chip-text {
   display: flex; flex-direction: column; min-width: 0; line-height: 1.2;
@@ -353,10 +358,10 @@ figcaption{font-size:13px;color:var(--paper-2);display:flex;align-items:center;g
   font-size: 11px; color: var(--paper-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.lang-chip.active .lang-chip-text strong { color: #fde68a; }
+.lang-chip.active .lang-chip-text strong { color: var(--amber-2); font-weight: 600; }
 
 select.control, select.dock-btn { color-scheme: dark; }
-select.control option, select.dock-btn option { background: #141722; color: #f3f0e8; }
+select.control option, select.dock-btn option { background: #1C1721; color: #F7F1F5; }
 
 /* --- Mobile Bottom Tab Bar (App-like Navigation) --- */
 .mobile-nav {
@@ -512,41 +517,52 @@ select.control option, select.dock-btn option { background: #141722; color: #f3f
 }
 
 /* ============================================================================
-   Chế độ Giao diện Sáng (Sakura Washi Light Mode · body.theme-light)
+   Chế độ Giao diện Sáng (Sakura Blossom Light Mode · body.theme-light)
    ============================================================================ */
 .theme-toggle-btn { padding: 6px 10px; font-size: 12px; min-height: auto; }
 body.theme.theme-light {
-  --ink: #FDF8FA;
+  --ink: #FFF9FB;
   --ink-2: #FFFFFF;
-  --ink-3: #F7EEF2;
-  --line: #ECDCE4;
-  --paper: #1F1620;
-  --paper-2: #4A3B49;
-  --paper-3: #756473;
-  --amber: #BE185D;
-  --amber-2: #9D174D;
+  --ink-3: #FAF0F4;
+  --line: #F0DCE5;
+  --paper: #1D1520;
+  --paper-2: #4B3C4B;
+  --paper-3: #7A6778;
+  --amber: #D81B60;
+  --amber-2: #AD1457;
   --btn-ink: #FFFFFF;
-  --accent-rgb: 190,24,93;
-  --ok: #1E8750;
-  --bad: #C9402C;
-  background: radial-gradient(1200px 600px at 80% -10%, rgba(var(--accent-rgb),.09), transparent 60%), var(--ink);
+  --accent-rgb: 216,27,96;
+  --btn-grad: linear-gradient(135deg, #D81B60 0%, #EC4899 100%);
+  --btn-grad-hover: linear-gradient(135deg, #C2185B 0%, #DB2777 100%);
+  --ok: #15803D;
+  --bad: #DC2626;
+  background:
+    radial-gradient(960px 520px at 88% -8%, rgba(244,114,182,.16), transparent 58%),
+    radial-gradient(720px 440px at 10% 6%, rgba(251,146,60,.07), transparent 60%),
+    var(--ink);
   color: var(--paper);
 }
-body.theme-light .masthead { background: rgba(253,248,250,.9); border-bottom-color: var(--line); }
+body.theme-light .masthead { background: rgba(255,249,251,.88); border-bottom-color: var(--line); }
 body.theme-light .panel,
 body.theme-light .room-card,
 body.theme-light .summary-card,
 body.theme-light .captions-wrap,
 body.theme-light .control-dock,
-body.theme-light .f2f-half { box-shadow: 0 2px 12px rgba(31,22,32,.05); }
-body.theme-light .panel:hover { border-color: #DFC7D4; }
-body.theme-light .btn-solid { background: var(--amber); color: #FFFFFF; }
-body.theme-light .btn-solid:hover { background: var(--amber-2); color: #FFFFFF; }
+body.theme-light .f2f-half { box-shadow: 0 1px 2px rgba(29,21,32,.04), 0 8px 24px rgba(190,24,93,.05); }
+body.theme-light .panel:hover { border-color: #E6C3D4; box-shadow: 0 2px 6px rgba(29,21,32,.05), 0 12px 28px rgba(190,24,93,.08); }
+body.theme-light .btn-solid { background: var(--btn-grad); color: #FFFFFF; box-shadow: 0 4px 14px rgba(216,27,96,.25); }
+body.theme-light .btn-solid:hover { background: var(--btn-grad-hover); color: #FFFFFF; box-shadow: 0 6px 20px rgba(216,27,96,.34); }
 body.theme-light .btn-line:hover { background: rgba(31,22,32,.04); border-color: #C9B1BE; }
 body.theme-light .nav-link:hover { background: rgba(31,22,32,.05); color: var(--paper); }
 body.theme-light .nav-link.active { background: rgba(var(--accent-rgb),.11); color: var(--amber-2); }
 body.theme-light .pill-badge,
 body.theme-light .plan-pill { background: rgba(var(--accent-rgb),.1); color: var(--amber-2); border-color: rgba(var(--accent-rgb),.35); }
+body.theme-light .plan-pill.pro { border-color: rgba(29, 78, 216, .35); background: rgba(29, 78, 216, .09); color: #1D4ED8; }
+body.theme-light .plan-pill.business { border-color: rgba(15, 138, 95, .35); background: rgba(15, 138, 95, .09); color: #0F8A5F; }
+body.theme-light .plan-banner,
+body.theme-light .plan-card,
+body.theme-light .lang-chip { background: #FFFFFF; }
+body.theme-light .lang-chip.active { background: rgba(var(--accent-rgb), .08); }
 body.theme-light .dock-lang-group { background: var(--ink-3); }
 body.theme-light .dock-meta { background: var(--ink-3); color: var(--paper-2); }
 body.theme-light .dock-menu { background: #FFFFFF; border-color: #E3CED9; box-shadow: 0 16px 36px rgba(31,22,32,.14); }

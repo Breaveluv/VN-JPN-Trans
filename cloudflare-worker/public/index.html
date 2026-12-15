@@ -215,34 +215,53 @@
   </footer>
 </main>
 
-<!-- Modal Đăng nhập / Đăng ký tài khoản gắn gói người dùng -->
+<!-- Modal Tài khoản: Hồ sơ (khi đã đăng nhập) / Đăng nhập & Đăng ký (khi là khách) -->
 <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
   <form class="panel modal-card" id="authForm" novalidate>
     <div class="panel-head">
       <h2 class="panel-title" id="authModalTitle">Đăng nhập tài khoản</h2>
       <button type="button" class="btn btn-quiet" id="closeAuthModalBtn">Đóng</button>
     </div>
-    <p class="hint" id="authModalSubtitle">Đăng nhập để lưu gói người dùng (Free / Pro / Business) và tạo phòng họp lâu hơn.</p>
-    <div class="row-actions" style="margin-top:0">
-      <button type="button" class="btn btn-solid" id="authTabLogin" style="flex:1;padding:9px">Đăng nhập</button>
-      <button type="button" class="btn btn-line" id="authTabRegister" style="flex:1;padding:9px">Đăng ký</button>
+
+    <!-- Giao diện Hồ sơ khi ĐÃ đăng nhập -->
+    <div id="authProfileView" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+      <div class="summary-card" style="gap:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong id="profileName" style="font-size:17px">—</strong>
+          <span class="host-badge hidden" id="profileAdminBadge">🛡️ Quản trị viên</span>
+        </div>
+        <span id="profileEmail" style="font-size:13px;color:var(--paper-3)">—</span>
+        <span id="profilePlan" style="font-size:13px;color:var(--amber-2);font-weight:500">Gói Free · 15 phút/phòng</span>
+      </div>
+      <a class="btn btn-solid hidden" id="profileAdminLink" href="/admin.html">⚙️ Mở trang quản trị Admin</a>
+      <a class="btn btn-line" href="/dashboard.html">📋 Lịch sử họp &amp; Thư viện Glossary</a>
+      <button type="button" class="btn btn-line" id="profileUpgradeBtn">✨ Xem / Nâng cấp gói</button>
+      <button type="button" class="btn btn-danger-ghost" id="authLogoutBtn">Đăng xuất khỏi tài khoản</button>
     </div>
-    <label class="field hidden" id="authNameField">
-      <span>Tên hiển thị <strong style="color:var(--amber)">*</strong></span>
-      <input class="control" id="authNameInput" type="text" placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name">
-    </label>
-    <label class="field">
-      <span>Email <strong style="color:var(--amber)">*</strong></span>
-      <input class="control" id="authEmailInput" type="email" placeholder="ban@example.com" autocomplete="email">
-    </label>
-    <label class="field">
-      <span>Mật khẩu <strong style="color:var(--amber)">*</strong></span>
-      <input class="control" id="authPasswordInput" type="password" placeholder="Tối thiểu 6 ký tự" autocomplete="current-password">
-    </label>
-    <div class="alert hidden" id="authError" role="alert" style="margin:0"></div>
-    <button type="submit" class="btn btn-solid" id="authSubmitBtn">Đăng nhập</button>
-    <a class="btn btn-line" href="/api/auth/google" id="googleAuthBtn">G · Tiếp tục với Google</a>
-    <button type="button" class="btn btn-danger-ghost hidden" id="authLogoutBtn">Đăng xuất khỏi tài khoản</button>
+
+    <!-- Giao diện Đăng nhập / Đăng ký khi CHƯA đăng nhập -->
+    <div id="authGuestView" style="display:flex;flex-direction:column;gap:14px">
+      <p class="hint" id="authModalSubtitle">Đăng nhập để lưu gói người dùng (Free / Pro / Business), lịch sử họp và thư viện Glossary.</p>
+      <div class="row-actions" style="margin-top:0">
+        <button type="button" class="btn btn-solid" id="authTabLogin" style="flex:1;padding:9px">Đăng nhập</button>
+        <button type="button" class="btn btn-line" id="authTabRegister" style="flex:1;padding:9px">Đăng ký</button>
+      </div>
+      <label class="field hidden" id="authNameField">
+        <span>Tên hiển thị <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="authNameInput" type="text" placeholder="VD: Nguyễn Nam" maxlength="40" autocomplete="name">
+      </label>
+      <label class="field">
+        <span>Email <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="authEmailInput" type="email" placeholder="ban@example.com" autocomplete="email">
+      </label>
+      <label class="field">
+        <span>Mật khẩu <strong style="color:var(--amber)">*</strong></span>
+        <input class="control" id="authPasswordInput" type="password" placeholder="Tối thiểu 6 ký tự" autocomplete="current-password">
+      </label>
+      <div class="alert hidden" id="authError" role="alert" style="margin:0"></div>
+      <button type="submit" class="btn btn-solid" id="authSubmitBtn">Đăng nhập</button>
+      <a class="btn btn-line" href="/api/auth/google" id="googleAuthBtn">G · Tiếp tục với Google</a>
+    </div>
   </form>
 </div>
 
@@ -450,10 +469,41 @@
       if (authError) authError.classList.add('hidden');
     }
 
+    var authProfileView = document.getElementById('authProfileView');
+    var authGuestView = document.getElementById('authGuestView');
+    var profileNameEl = document.getElementById('profileName');
+    var profileEmailEl = document.getElementById('profileEmail');
+    var profilePlanEl = document.getElementById('profilePlan');
+    var profileAdminBadge = document.getElementById('profileAdminBadge');
+    var profileAdminLink = document.getElementById('profileAdminLink');
+    var profileUpgradeBtn = document.getElementById('profileUpgradeBtn');
+
     function openAuthModal(mode) {
+      if (currentUser) {
+        if (authModalTitle) authModalTitle.textContent = 'Thông tin tài khoản';
+        if (authGuestView) authGuestView.classList.add('hidden');
+        if (authProfileView) authProfileView.classList.remove('hidden');
+        var pInfo = PLANS[getUserPlan()] || PLANS.free;
+        if (profileNameEl) profileNameEl.textContent = currentUser.name || 'Người dùng';
+        if (profileEmailEl) profileEmailEl.textContent = currentUser.email || '';
+        if (profilePlanEl) profilePlanEl.textContent = 'Gói ' + pInfo.name + ' · tối đa ' + pInfo.maxMinutes + ' phút/phòng';
+        if (profileAdminBadge) profileAdminBadge.classList.toggle('hidden', !currentUser.isAdmin);
+        if (profileAdminLink) profileAdminLink.classList.toggle('hidden', !currentUser.isAdmin);
+        if (authModal) authModal.classList.remove('hidden');
+        return;
+      }
+      if (authProfileView) authProfileView.classList.add('hidden');
+      if (authGuestView) authGuestView.classList.remove('hidden');
       setAuthMode(mode || 'login');
       if (authModal) authModal.classList.remove('hidden');
       if (authEmailInput) authEmailInput.focus();
+    }
+
+    if (profileUpgradeBtn) {
+      profileUpgradeBtn.addEventListener('click', function () {
+        if (authModal) authModal.classList.add('hidden');
+        if (planModal) planModal.classList.remove('hidden');
+      });
     }
 
     if (authHeaderBtn) authHeaderBtn.addEventListener('click', function () { openAuthModal('login'); });

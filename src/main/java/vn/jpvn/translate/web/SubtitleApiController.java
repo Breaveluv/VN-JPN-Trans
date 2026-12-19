@@ -99,16 +99,31 @@ public class SubtitleApiController {
         ));
     }
 
+    private boolean hasRoomToken(String normalized, String tokenParam, HttpServletRequest req) {
+        String resolved = (tokenParam != null && !tokenParam.isBlank()) ? tokenParam : req.getHeader("X-Room-Token");
+        return rooms.isValidJoinToken(normalized, resolved);
+    }
+
     @PostMapping("/presence")
-    public ResponseEntity<?> presence(@PathVariable String code, @RequestBody PresenceRequest req) {
+    public ResponseEntity<?> presence(@PathVariable String code, @RequestBody PresenceRequest req, HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
-        if (rooms.find(normalized).isEmpty()) {
+        var roomOpt = rooms.find(normalized);
+        if (roomOpt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
         String cid = req != null ? req.clientId() : "";
         if (req != null && req.leaving()) {
             rooms.leaveParticipant(normalized, cid);
             return ResponseEntity.ok(Map.of("ok", true, "participants", rooms.participantCount(normalized)));
+        }
+        if (roomOpt.get().hasPassword()) {
+            var httpSession = httpReq.getSession(false);
+            boolean verified = httpSession != null
+                    && Boolean.TRUE.equals(httpSession.getAttribute("jpvn.verified." + normalized));
+            if (!verified) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of("ok", false, "error", "Phòng có mật khẩu. Vui lòng nhập mật khẩu trước khi tham gia."));
+            }
         }
         boolean entered = rooms.tryEnterParticipant(normalized, cid);
         int count = rooms.participantCount(normalized);
@@ -132,10 +147,26 @@ public class SubtitleApiController {
     }
 
     @PostMapping("/upgrade")
-    public ResponseEntity<?> upgradePlan(@PathVariable String code, @RequestBody UpgradeRequest req) {
+    public ResponseEntity<?> upgradePlan(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            @RequestBody UpgradeRequest req,
+            HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
+        if (rooms.find(normalized).isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        if (!hasRoomToken(normalized, token, httpReq)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("ok", false, "error", "Cần xác thực người tham gia phòng để nâng cấp gói."));
+        }
+        var userOpt = accounts.findBySession(AuthController.readSessionCookie(httpReq));
+        if (userOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("ok", false, "requireLogin", true, "error", "Vui lòng đăng nhập tài khoản để nâng cấp gói phòng họp."));
+        }
         int requested = (req != null && req.durationLimitMinutes() != null) ? req.durationLimitMinutes() : 60;
-        String newPlan = (req != null && req.plan() != null) ? req.plan() : "pro";
+        String newPlan = (req != null && req.plan() != null) ? req.plan() : userOpt.get().plan();
         return rooms.upgradePlan(normalized, newPlan, requested)
                 .<ResponseEntity<?>>map(r -> ResponseEntity.ok(Map.of(
                         "ok", true,
@@ -146,19 +177,33 @@ public class SubtitleApiController {
     }
 
     @GetMapping("/daily")
-    public ResponseEntity<DailyService.DailySession> dailySession(@PathVariable String code) {
+    public ResponseEntity<?> dailySession(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
         if (rooms.find(normalized).isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (!hasRoomToken(normalized, token, httpReq)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("enabled", false, "error", "Cần xác thực người tham gia phòng để gọi video Daily."));
         }
         return ResponseEntity.ok(dailyService.createSession(normalized));
     }
 
     @GetMapping("/metrics")
-    public ResponseEntity<LatencyTracker.RoomMetrics> metrics(@PathVariable String code) {
+    public ResponseEntity<?> metrics(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
         if (rooms.find(normalized).isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (!hasRoomToken(normalized, token, httpReq)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Cần xác thực người tham gia phòng để xem thống kê độ trễ."));
         }
         return ResponseEntity.ok(latencyTracker.getMetrics(normalized));
     }
@@ -170,10 +215,16 @@ public class SubtitleApiController {
             @RequestParam("audio") MultipartFile audio,
             @RequestParam(defaultValue = "Bạn") String speaker,
             @RequestParam(defaultValue = "vi") String langHint,
-            @RequestParam(required = false) String utteranceId) throws IOException {
+            @RequestParam(required = false) String utteranceId,
+            @RequestParam(required = false) String token,
+            HttpServletRequest httpReq) throws IOException {
         String normalized = RoomService.normalize(code);
         if (rooms.find(normalized).isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (!hasRoomToken(normalized, token, httpReq)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Cần xác thực người tham gia phòng để gửi âm thanh."));
         }
         if (audio == null || audio.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Đoạn audio rỗng"));
@@ -224,6 +275,10 @@ public class SubtitleApiController {
         var found = rooms.find(normalized);
         if (found.isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (!hasRoomToken(normalized, null, httpReq)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Cần xác thực người tham gia phòng để gửi phụ đề."));
         }
         if (found.get().isExpired()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
@@ -292,6 +347,16 @@ public class SubtitleApiController {
         String normalized = RoomService.normalize(code);
         if (rooms.find(normalized).isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (!hasRoomToken(normalized, null, httpReq)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ChatbotService.ChatResponse(
+                    false,
+                    "Cần xác thực người tham gia phòng để dùng trợ lý AI.",
+                    "AIアシスタントを利用するにはルーム参加認証が必要です。",
+                    0,
+                    0,
+                    "auth",
+                    "Chưa xác thực phòng"));
         }
         var userOpt = accounts.findBySession(AuthController.readSessionCookie(httpReq));
         String identity = userOpt.map(u -> "user:" + u.email()).orElse("ip:" + httpReq.getRemoteAddr());

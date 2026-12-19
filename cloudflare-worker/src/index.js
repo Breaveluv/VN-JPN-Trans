@@ -573,6 +573,8 @@ export default {
         const speaker = form.get('speaker') || 'Bạn';
         const senderId = form.get('senderId') || '';
         const langHint = form.get('langHint') || 'vi';
+        const requestedDst = form.get('targetLang') ? normalizeLang(form.get('targetLang')) : '';
+        const tone = String(form.get('tone') || 'polite');
         const utteranceId = form.get('utteranceId') || crypto.randomUUID();
 
         if (!audio || typeof audio === 'string') return jsonResponse({ error: 'Đoạn audio rỗng' }, 400);
@@ -582,8 +584,8 @@ export default {
         if (!stt.ok) return jsonResponse({ receivedBytes: audio.size, cloudAsrEnabled: false, ...stt });
         if (!stt.text) return jsonResponse({ status: 'silence' });
 
-        const dst = oppositeLang(stt.detectedLang);
-        const tr = await translateText(stt.text, stt.detectedLang, dst, env);
+        const dst = (requestedDst && requestedDst !== stt.detectedLang) ? requestedDst : oppositeLang(stt.detectedLang);
+        const tr = await translateText(stt.text, stt.detectedLang, dst, env, tone);
         const event = {
           utteranceId,
           senderId,

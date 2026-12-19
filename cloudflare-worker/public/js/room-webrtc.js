@@ -2,6 +2,7 @@
 window.createRoomRtcController = function (opts) {
   var roomCode = opts.roomCode;
   var clientId = opts.clientId;
+  var roomHeaders = opts.roomHeaders || function (extra) { return extra || {}; };
   var sendSignal = opts.sendSignal;
   var getLocalStreams = opts.getLocalStreams;
   var stopCam = opts.stopCam;
@@ -200,11 +201,12 @@ window.createRoomRtcController = function (opts) {
       if (dailyFrame) { stopDaily(); return; }
       dailyBtnText.textContent = 'Đang kết nối…';
       fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily', { headers: roomHeaders() })
-        .then(function (r) { return r.json(); })
-        .then(function (session) {
-          if (!session || !session.enabled || !session.roomUrl) {
-            dailyBtnText.textContent = 'Gọi video Daily';
-            showAlert((session && session.message) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          var session = res.data;
+          if (!res.ok || !session || !session.enabled || !session.roomUrl) {
+            dailyBtnText.textContent = '📹 Gọi video Daily';
+            showAlert((session && (session.error || session.message)) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
             return;
           }
           return loadDailyScript().then(function () {

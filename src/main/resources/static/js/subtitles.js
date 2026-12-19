@@ -1,9 +1,18 @@
-// JP-VN Translate · F01 (micro chunk 3.5s) + F02 (ASR) + F03 (JA<->VI) + F04 (WebSocket STOMP realtime)
+  // JP-VN Translate · F01 (micro chunk 3.5s) + F02 (ASR) + F03 (JA<->VI) + F04 (WebSocket STOMP realtime)
 (function () {
   var roomRoot = document.querySelector('.room');
   if (!roomRoot) return;
 
   var roomCode = roomRoot.getAttribute('data-room-code') || '';
+  var roomToken = sessionStorage.getItem('jpvn.token.' + roomCode) || '';
+  var SPEECH_LOCALE = { vi: 'vi-VN', ja: 'ja-JP', en: 'en-US', ko: 'ko-KR', zh: 'zh-CN' };
+
+  function roomHeaders(extra) {
+    var h = extra ? Object.assign({}, extra) : {};
+    if (roomToken) h['X-Room-Token'] = roomToken;
+    return h;
+  }
+
   var selfIsJp = roomRoot.getAttribute('data-self-jp') === 'true';
   var selfLangCode = selfIsJp ? 'ja' : 'vi';
   var targetLangCode = selfIsJp ? 'vi' : 'ja';
@@ -120,22 +129,28 @@
     btn.addEventListener('click', function () {
       var chosen = btn.getAttribute('data-plan') || 'pro';
       var info = PLANS[chosen] || PLANS.pro;
-      localStorage.setItem('jpvn.userPlan', chosen);
       fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: roomHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
       })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          roomPlan = (d && d.plan) || chosen;
-          roomDurationMinutes = (d && d.durationLimitMinutes) || info.maxMinutes;
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          var d = res.data || {};
+          if (!res.ok || !d.ok) {
+            if (planModalNote) planModalNote.textContent = d.error || 'Vui lòng đăng nhập tài khoản để nâng cấp gói.';
+            return;
+          }
+          localStorage.setItem('jpvn.userPlan', d.plan || chosen);
+          roomPlan = d.plan || chosen;
+          roomDurationMinutes = d.durationLimitMinutes || info.maxMinutes;
           meetingExpired = false;
           renderPlanModalCards();
           tickTimer();
           if (planModalNote) planModalNote.textContent = '✓ Đã nâng cấp lên gói ' + PLANS[roomPlan].name + ' (' + roomDurationMinutes + ' phút)!';
           setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 600);
-        });
+        })
+        .catch(function () { showAlert('Không thể cập nhật gói lúc này.'); });
     });
   });
 
@@ -212,11 +227,11 @@
         return;
       }
       if (res.ok && res.data && res.data.token) {
-        var tok = res.data.token;
-        sessionStorage.setItem('jpvn.token.' + roomCode, tok);
+        roomToken = res.data.token;
+        sessionStorage.setItem('jpvn.token.' + roomCode, roomToken);
         document.querySelectorAll('a[href*="/transcript.txt"]').forEach(function (a) {
           var base = a.getAttribute('href').split('?')[0];
-          a.setAttribute('href', base + '?token=' + encodeURIComponent(tok));
+          a.setAttribute('href', base + '?token=' + encodeURIComponent(roomToken));
         });
       }
     })
@@ -431,13 +446,13 @@
     setTimeout(function () { copyLinkLabel.textContent = 'Chép link mời'; }, 1800);
   }
 
-  // F05: Đọc bản dịch bằng giọng nói (TTS) hỗ trợ Tiếng Việt & Tiếng Nhật
+  // F05: Đọc bản dịch bằng giọng nói (TTS) hỗ trợ 5 ngôn ngữ VI / JA / EN / KO / ZH
   function speakTranslation(text, targetLang) {
     if (!ttsEnabled || !text || !window.speechSynthesis) return;
     try {
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(text);
-      u.lang = targetLang === 'ja' ? 'ja-JP' : 'vi-VN';
+      u.lang = SPEECH_LOCALE[targetLang] || 'ja-JP';
       u.rate = 1.02;
       window.speechSynthesis.speak(u);
     } catch (e) {}
@@ -502,7 +517,7 @@
       if (chatSendBtn) chatSendBtn.disabled = true;
       fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: roomHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ question: q, focusSentence: focusedSentence })
       })
         .then(function (r) { return r.json(); })
@@ -741,7 +756,7 @@
     if (!text || !text.trim()) return Promise.resolve();
     return fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/utterance', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: roomHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         text: text.trim(),
         speaker: displayName || 'Bạn',
@@ -906,6 +921,7 @@
 
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', {
       method: 'POST',
+      headers: roomHeaders(),
       body: form
     })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -958,7 +974,7 @@
       recognition = new SpeechRec();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = selfIsJp ? 'ja-JP' : 'vi-VN';
+      recognition.lang = SPEECH_LOCALE[selfLangCode] || 'vi-VN';
 
       recognition.onstart = function () {
         if (micStateLabel) micStateLabel.textContent = 'Đang nghe (' + recognition.lang + ')';
@@ -982,7 +998,7 @@
             utteranceId: activeUtteranceId,
             speaker: 'Bạn',
             sourceLang: selfLangCode,
-            targetLang: selfIsJp ? 'vi' : 'ja',
+            targetLang: targetLangCode,
             originalText: interim.trim(),
             translatedText: 'Đang dịch…',
             provisional: true,
@@ -1001,7 +1017,7 @@
             utteranceId: id,
             speaker: 'Bạn',
             sourceLang: selfLangCode,
-            targetLang: selfIsJp ? 'vi' : 'ja',
+            targetLang: targetLangCode,
             originalText: finalText.trim(),
             translatedText: 'Đang chốt bản dịch…',
             provisional: true,
@@ -1223,12 +1239,12 @@
         return;
       }
       if (dailyBtnText) dailyBtnText.textContent = 'Đang kết nối…';
-      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily')
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily', { headers: roomHeaders() })
         .then(function (r) { return r.json(); })
         .then(function (session) {
           if (!session || !session.enabled || !session.roomUrl) {
             if (dailyBtnText) dailyBtnText.textContent = 'Gọi video Daily';
-            showAlert((session && session.message) || 'Chưa cấu hình DAILY_API_KEY.');
+            showAlert((session && (session.error || session.message)) || 'Chưa cấu hình DAILY_API_KEY.');
             return;
           }
           return loadDailyScript().then(function () {

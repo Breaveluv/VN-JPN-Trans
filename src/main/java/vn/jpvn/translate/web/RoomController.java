@@ -71,8 +71,11 @@ public class RoomController {
         String sessionToken = AuthController.readSessionCookie(req);
         String effectivePlan = accounts.findBySession(sessionToken)
                 .map(UserAccountService.UserProfile::plan)
-                .orElse(plan);
+                .orElse("free");
         Room room = rooms.create(language, name, password, effectivePlan, durationLimitMinutes);
+        if (room.hasPassword()) {
+            req.getSession(true).setAttribute("jpvn.verified." + room.code(), Boolean.TRUE);
+        }
         return "redirect:/rooms/" + room.code() + "?host=1";
     }
 
@@ -80,6 +83,7 @@ public class RoomController {
     public String joinByCode(
             @RequestParam String code,
             @RequestParam(defaultValue = "") String password,
+            HttpServletRequest req,
             RedirectAttributes redirectAttributes) {
         String normalized = RoomService.normalize(code);
         var found = rooms.find(normalized);
@@ -100,14 +104,27 @@ public class RoomController {
             redirectAttributes.addFlashAttribute("prefillCode", normalized);
             return "redirect:/join";
         }
+        if (found.get().hasPassword()) {
+            req.getSession(true).setAttribute("jpvn.verified." + normalized, Boolean.TRUE);
+        }
         return "redirect:/rooms/" + normalized;
     }
 
-    /** Màn hình 2: phòng họp. Mã không tồn tại thì hiện thông báo lỗi. */
+    /** Màn hình 2: phòng họp. Mã không tồn tại thì hiện thông báo lỗi; phòng có mật khẩu buộc phải xác thực trước. */
     @GetMapping("/rooms/{code}")
-    public String room(@PathVariable String code, Model model) {
+    public String room(@PathVariable String code, HttpServletRequest req, RedirectAttributes redirectAttributes, Model model) {
         return rooms.find(code)
                 .map(room -> {
+                    if (room.hasPassword()) {
+                        var httpSession = req.getSession(false);
+                        boolean verified = httpSession != null
+                                && Boolean.TRUE.equals(httpSession.getAttribute("jpvn.verified." + room.code()));
+                        if (!verified) {
+                            redirectAttributes.addFlashAttribute("joinError", "Phòng " + room.code() + " có mật khẩu. Vui lòng nhập mật khẩu để tham gia.");
+                            redirectAttributes.addFlashAttribute("prefillCode", room.code());
+                            return "redirect:/join";
+                        }
+                    }
                     boolean isJapanese = "日本語".equals(room.language());
                     model.addAttribute("room", room);
                     model.addAttribute("selfLang", room.language());

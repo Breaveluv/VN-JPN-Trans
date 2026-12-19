@@ -136,6 +136,9 @@
             connectWs();
             loadTranscript();
             sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
+          })
+          .catch(function () {
+            if (gateError) { gateError.textContent = 'Không thể kết nối máy chủ để xác thực phòng.'; gateError.classList.remove('hidden'); }
           });
         return;
       }
@@ -297,6 +300,7 @@
   var rtcCtrl = window.createRoomRtcController({
     roomCode: roomCode,
     clientId: clientId,
+    roomHeaders: roomHeaders,
     sendSignal: sendSignal,
     getLocalStreams: function () { return { videoStream: screenStream || videoStream, audioStream: audioStream }; },
     stopCam: function () { stopCam(); },
@@ -452,7 +456,8 @@
           roomLocked = res.data.locked;
           if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
         }
-      });
+      })
+      .catch(function () { showAlert('Không thể kết nối máy chủ để thực hiện thao tác chủ phòng.'); });
   }
 
   var hostToolsTitle = document.getElementById('hostToolsTitle');
@@ -1160,6 +1165,8 @@
         form.append('speaker', displayName || 'Bạn');
         form.append('senderId', clientId);
         form.append('langHint', selfLangCode);
+        form.append('targetLang', targetLangCode);
+        form.append('tone', toneSelect ? toneSelect.value : 'polite');
         form.append('utteranceId', genId());
         fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', headers: roomHeaders(), body: form })
           .then(function (r) { return r.ok ? r.json() : null; })
@@ -1202,7 +1209,7 @@
           if (!activeUtteranceId) activeUtteranceId = genId();
           renderSubtitleEvent({
             utteranceId: activeUtteranceId, speaker: 'Bạn',
-            sourceLang: selfLangCode, targetLang: selfIsJp ? 'vi' : 'ja',
+            sourceLang: selfLangCode, targetLang: targetLangCode,
             originalText: interim.trim(), translatedText: 'Đang dịch…', provisional: true, time: nowTime()
           });
           if (Date.now() - lastInterimSentAt > 800) {
@@ -1266,6 +1273,10 @@
   micToggleBtn.addEventListener('click', function () {
     clearAlert();
     if (audioStream) { stopMic(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showAlert('Trình duyệt không hỗ trợ truy cập micro (hãy mở bằng HTTPS hoặc localhost).');
+      return;
+    }
     var savedMic = localStorage.getItem('jpvn.micDeviceId') || '';
     navigator.mediaDevices.getUserMedia({ audio: savedMic ? { deviceId: { ideal: savedMic } } : true })
       .then(function (stream) {
@@ -1302,6 +1313,10 @@
   camToggleBtn.addEventListener('click', function () {
     clearAlert();
     if (videoStream) { stopCam(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showAlert('Trình duyệt không hỗ trợ truy cập camera (hãy mở bằng HTTPS hoặc localhost).');
+      return;
+    }
     var savedCam = localStorage.getItem('jpvn.camDeviceId') || '';
     navigator.mediaDevices.getUserMedia({ video: savedCam ? { deviceId: { ideal: savedCam } } : true })
       .then(function (stream) {

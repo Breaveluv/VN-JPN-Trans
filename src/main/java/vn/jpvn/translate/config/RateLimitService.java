@@ -21,8 +21,11 @@ public class RateLimitService {
     private final Map<String, AtomicInteger> dailyCounters = new ConcurrentHashMap<>();
 
     public boolean allow(String ip, String action, int maxPerMinute) {
-        String key = (ip == null ? "local" : ip) + ":" + action;
         long now = System.currentTimeMillis();
+        if (buckets.size() > 2000) {
+            buckets.entrySet().removeIf(e -> now - e.getValue().windowStart >= WINDOW_MS);
+        }
+        String key = (ip == null ? "local" : ip) + ":" + action;
         Bucket b = buckets.computeIfAbsent(key, k -> {
             Bucket nb = new Bucket();
             nb.windowStart = now;
@@ -43,7 +46,11 @@ public class RateLimitService {
     }
 
     public boolean allowDaily(String identity, String action, int maxPerDay) {
-        String key = (identity == null ? "local" : identity) + ":" + action + ":" + LocalDate.now();
+        String today = LocalDate.now().toString();
+        if (dailyCounters.size() > 2000) {
+            dailyCounters.keySet().removeIf(k -> !k.endsWith(today));
+        }
+        String key = (identity == null ? "local" : identity) + ":" + action + ":" + today;
         AtomicInteger counter = dailyCounters.computeIfAbsent(key, k -> new AtomicInteger(0));
         return counter.incrementAndGet() <= maxPerDay;
     }

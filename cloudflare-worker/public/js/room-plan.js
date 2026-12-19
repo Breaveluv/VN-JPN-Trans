@@ -139,7 +139,6 @@ window.createRoomPlanController = function (opts) {
     btn.addEventListener('click', function () {
       var chosen = btn.getAttribute('data-plan') || 'pro';
       var info = PLANS[chosen] || PLANS.pro;
-      localStorage.setItem('jpvn.userPlan', chosen);
       fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
         method: 'POST',
         headers: roomHeaders({ 'content-type': 'application/json' }),
@@ -152,6 +151,7 @@ window.createRoomPlanController = function (opts) {
             if (planModalNote) planModalNote.textContent = d.error || 'Vui lòng đăng nhập tài khoản ở trang chủ để nâng cấp gói.';
             return;
           }
+          localStorage.setItem('jpvn.userPlan', d.plan || chosen);
           syncFromServer(d);
           clearAlert();
           if (planModalNote) planModalNote.textContent = '✓ Đã nâng cấp phòng lên gói ' + PLANS[roomPlan].name + ' (' + roomDurationMinutes + ' phút)!';

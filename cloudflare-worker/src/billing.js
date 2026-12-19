@@ -33,6 +33,9 @@ export async function handleBillingStore(hub, request, path) {
     const orderId = String(body.orderId || '').trim().toUpperCase();
     const order = await storage.get(`order:${orderId}`);
     if (!order) return jsonResponse({ error: 'Không tìm thấy đơn hàng.' }, 404);
+    if (body.expectedEmail && String(order.email || '').toLowerCase() !== String(body.expectedEmail).toLowerCase()) {
+      return jsonResponse({ error: 'Bạn không có quyền xác nhận đơn hàng này.' }, 403);
+    }
     order.status = 'paid';
     order.paidAt = Date.now();
     await storage.put(`order:${orderId}`, order);
@@ -72,11 +75,12 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
 
   if (action === 'webhook' && request.method === 'POST') {
     const secret = env.BILLING_WEBHOOK_SECRET || '';
-    if (secret) {
-      const provided = request.headers.get('x-billing-secret') || request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || '';
-      if (!safeEqual(provided, secret)) {
-        return jsonResponse({ error: 'Sai chữ ký webhook thanh toán.' }, 401);
-      }
+    if (!secret) {
+      return jsonResponse({ error: 'Webhook thanh toán đang khóa: chưa cấu hình BILLING_WEBHOOK_SECRET.' }, 503);
+    }
+    const provided = request.headers.get('x-billing-secret') || request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || '';
+    if (!provided || !safeEqual(provided, secret)) {
+      return jsonResponse({ error: 'Sai chữ ký webhook thanh toán.' }, 401);
     }
     const body = await request.json().catch(() => ({}));
     const rawNote = String(body.orderId || body.content || body.description || '');
@@ -93,12 +97,12 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
     if (env.BILLING_WEBHOOK_SECRET) {
       return jsonResponse({ error: 'Chế độ xác nhận demo đã tắt khi chạy thanh toán thật.' }, 403);
     }
-    const token = readCookie(request, SESSION_COOKIE);
-    if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập.' }, 401);
+    const user = await getSessionUser(request, env);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập.' }, 401);
     const body = await request.json().catch(() => ({}));
     return users.fetch('https://room/bill-complete', {
       method: 'POST',
-      body: JSON.stringify({ orderId: body.orderId }),
+      body: JSON.stringify({ orderId: body.orderId, expectedEmail: user.email }),
     });
   }
 

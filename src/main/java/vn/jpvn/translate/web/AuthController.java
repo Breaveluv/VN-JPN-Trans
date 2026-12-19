@@ -5,7 +5,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,7 +50,7 @@ public class AuthController {
         if (!result.ok()) {
             return ResponseEntity.badRequest().body(Map.of("error", result.error()));
         }
-        writeSessionCookie(res, result.token(), 30 * 24 * 60 * 60);
+        writeSessionCookie(req, res, result.token(), 30 * 24 * 60 * 60);
         return ResponseEntity.ok(Map.of("user", result.user()));
     }
 
@@ -61,14 +63,14 @@ public class AuthController {
         if (!result.ok()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", result.error()));
         }
-        writeSessionCookie(res, result.token(), 30 * 24 * 60 * 60);
+        writeSessionCookie(req, res, result.token(), 30 * 24 * 60 * 60);
         return ResponseEntity.ok(Map.of("user", result.user()));
     }
 
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest req, HttpServletResponse res) {
         accounts.logout(readSessionCookie(req));
-        writeSessionCookie(res, "", 0);
+        writeSessionCookie(req, res, "", 0);
         return ResponseEntity.ok(Map.of("ok", true));
     }
 
@@ -90,11 +92,16 @@ public class AuthController {
         return "";
     }
 
-    private static void writeSessionCookie(HttpServletResponse res, String value, int maxAgeSeconds) {
-        Cookie c = new Cookie(SESSION_COOKIE, value);
-        c.setHttpOnly(true);
-        c.setPath("/");
-        c.setMaxAge(maxAgeSeconds);
-        res.addCookie(c);
+    private static void writeSessionCookie(HttpServletRequest req, HttpServletResponse res, String value, int maxAgeSeconds) {
+        String forwardedProto = req.getHeader("X-Forwarded-Proto");
+        boolean secure = req.isSecure() || "https".equalsIgnoreCase(forwardedProto);
+        ResponseCookie cookie = ResponseCookie.from(SESSION_COOKIE, value)
+                .httpOnly(true)
+                .secure(secure)
+                .sameSite("Lax")
+                .path("/")
+                .maxAge(maxAgeSeconds)
+                .build();
+        res.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 }

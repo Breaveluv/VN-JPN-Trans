@@ -97,8 +97,10 @@ export class RoomHub {
       try { ws.send(JSON.stringify({ type: 'pong' })); } catch (_) {}
       return;
     }
+    const rawMsg = String(message || '');
+    if (rawMsg.length > 64 * 1024) return;
     try {
-      const data = JSON.parse(String(message));
+      const data = JSON.parse(rawMsg);
       if (data && typeof data.type === 'string' && (data.type.startsWith('rtc-') || data.type === 'peer-info')) {
         const raw = JSON.stringify(data);
         for (const peer of this.state.getWebSockets()) {
@@ -289,6 +291,10 @@ export class RoomHub {
     if (path === '/upgrade' && request.method === 'POST') {
       const info = await this.getRoomInfo();
       if (!info || !info.active) return jsonResponse({ ok: false, error: 'Phòng không tồn tại.' }, 404);
+      const token = url.searchParams.get('token') || request.headers.get('x-room-token') || '';
+      if (!info.hostToken || !safeEqual(token, info.hostToken)) {
+        return jsonResponse({ ok: false, error: 'Chỉ chủ phòng mới có quyền nâng cấp gói phòng họp.' }, 403);
+      }
       const body = await request.json().catch(() => ({}));
       const plan = normalizePlan(body.plan);
       const durationLimitMinutes = resolveDurationMinutes(plan, body.durationLimitMinutes);
@@ -375,6 +381,9 @@ export class RoomHub {
     }
 
     if (path === '/metrics') {
+      const info = await this.getRoomInfo();
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
       return jsonResponse(this.computeMetrics());
     }
 
@@ -517,6 +526,9 @@ export class RoomHub {
       const info = await this.getRoomInfo();
       const body = await request.json().catch(() => ({}));
       const token = url.searchParams.get('token') || request.headers.get('x-room-token') || '';
+      if (!info || !(await this.isValidJoinToken(info, token))) {
+        return jsonResponse({ error: 'Cần xác thực người tham gia phòng để rời hoặc đóng phòng.' }, 401);
+      }
       const createdAt = info?.createdAt || Date.now();
       const seconds = Math.max(1, Math.floor((Date.now() - createdAt) / 1000));
       const transcript = await this.getTranscript();

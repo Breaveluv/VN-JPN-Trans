@@ -373,3 +373,44 @@ test('converseWithAi đọc đúng phản hồi Workers AI dạng choices[0].mes
   assert.equal(res.replyTarget, '今夜はラーメンかカレーがおすすめだよ！');
   assert.equal(res.replyVi, 'Tối nay mình gợi ý ăn ramen hoặc cà ri nhé!');
 });
+
+test('Kiểm tra bảo mật: /upgrade cần hostToken, /leave & /metrics cần token, /bill-complete chặn sai chủ đơn', async () => {
+  const { hub } = createMockHub();
+  const init = await (await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'SEC1-0001', language: 'Tiếng Việt', hostName: 'Host', password: '', plan: 'free', durationLimitMinutes: 15 }),
+  }))).json();
+
+  // /upgrade thiếu hoặc sai hostToken -> 403
+  assert.equal((await hub.fetch(new Request('https://room/upgrade', {
+    method: 'POST',
+    body: JSON.stringify({ plan: 'pro', durationLimitMinutes: 60 }),
+  }))).status, 403);
+  assert.equal((await hub.fetch(new Request('https://room/upgrade?token=wrong', {
+    method: 'POST',
+    body: JSON.stringify({ plan: 'pro', durationLimitMinutes: 60 }),
+  }))).status, 403);
+  assert.equal((await hub.fetch(new Request(`https://room/upgrade?token=${init.hostToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ plan: 'pro', durationLimitMinutes: 60 }),
+  }))).status, 200);
+
+  // /metrics và /leave thiếu token -> 401
+  assert.equal((await hub.fetch(new Request('https://room/metrics'))).status, 401);
+  assert.equal((await hub.fetch(new Request(`https://room/metrics?token=${init.hostToken}`))).status, 200);
+  assert.equal((await hub.fetch(new Request('https://room/leave', { method: 'POST', body: '{}' }))).status, 401);
+
+  // /bill-complete chặn user khác xác nhận đơn của người khác
+  const bill = await (await hub.fetch(new Request('https://room/bill-create', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'owner@example.com', plan: 'pro' }),
+  }))).json();
+  assert.equal((await hub.fetch(new Request('https://room/bill-complete', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: bill.order.orderId, expectedEmail: 'attacker@example.com' }),
+  }))).status, 403);
+  assert.equal((await hub.fetch(new Request('https://room/bill-complete', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: bill.order.orderId, expectedEmail: 'owner@example.com' }),
+  }))).status, 200);
+});

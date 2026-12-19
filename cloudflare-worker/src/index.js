@@ -33,7 +33,9 @@ async function checkRate(request, env, bucket) {
         { 'retry-after': String(data.retryAfter || 30) },
       );
     }
-  } catch (_) {}
+  } catch (err) {
+    console.warn('checkRate error:', err?.message || err);
+  }
   return null;
 }
 
@@ -54,7 +56,9 @@ async function checkDailyQuota(request, env, action, guestLimit, userLimit) {
         429,
       );
     }
-  } catch (_) {}
+  } catch (err) {
+    console.warn('checkDailyQuota error:', err?.message || err);
+  }
   return null;
 }
 
@@ -114,7 +118,7 @@ export default {
       const user = await getSessionUser(request, env);
       if (user && user.isAdmin) return { ok: true, via: 'account', user };
       const expectedKey = env.ADMIN_KEY || '';
-      const providedKey = request.headers.get('x-admin-key') || url.searchParams.get('key') || '';
+      const providedKey = request.headers.get('x-admin-key') || '';
       if (expectedKey && providedKey && safeEqual(providedKey, expectedKey)) {
         return { ok: true, via: 'key' };
       }
@@ -381,14 +385,16 @@ export default {
           return jsonResponse({ ok: false, requireLogin: true, error: 'Vui lòng đăng nhập tài khoản để nâng cấp gói phòng họp.' }, 401);
         }
         const body = await request.json().catch(() => ({}));
-        const targetPlan = normalizePlan(body.plan || user.plan);
-        // Cập nhật gói trên tài khoản trước (demo mode) rồi gia hạn phòng
-        const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
-        await users.fetch('https://room/acct-plan', {
-          method: 'POST',
-          body: JSON.stringify({ token: readCookie(request, SESSION_COOKIE), plan: targetPlan }),
-        });
-        const upRes = await stub.fetch('https://room/upgrade', {
+        const targetPlan = env.BILLING_WEBHOOK_SECRET ? normalizePlan(user.plan) : normalizePlan(body.plan || user.plan);
+        // Chỉ cho phép nâng gói tài khoản trực tiếp ở chế độ demo (chưa cấu hình BILLING_WEBHOOK_SECRET)
+        if (!env.BILLING_WEBHOOK_SECRET) {
+          const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
+          await users.fetch('https://room/acct-plan', {
+            method: 'POST',
+            body: JSON.stringify({ token: readCookie(request, SESSION_COOKIE), plan: targetPlan }),
+          });
+        }
+        const upRes = await stub.fetch(`https://room/upgrade${tokenQs}`, {
           method: 'POST',
           body: JSON.stringify({ plan: targetPlan, durationLimitMinutes: body.durationLimitMinutes }),
         });
@@ -405,10 +411,14 @@ export default {
       if (action === 'moderate' && request.method === 'POST') {
         return stub.fetch(`https://room/moderate${tokenQs}`, { method: 'POST', body: await request.text() });
       }
-      if (action === 'metrics' && request.method === 'GET') return stub.fetch('https://room/metrics');
+      if (action === 'metrics' && request.method === 'GET') return stub.fetch(`https://room/metrics${tokenQs}`);
       if (action === 'transcript' && request.method === 'GET') return stub.fetch(`https://room/transcript${tokenQs}`);
       if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch(`https://room/transcript.txt${tokenQs}`);
-      if (action === 'daily' && request.method === 'GET') return jsonResponse(await createDailySession(code, env));
+      if (action === 'daily' && request.method === 'GET') {
+        const guard = await stub.fetch(`https://room/guard${tokenQs}`);
+        if (!guard.ok) return guard;
+        return jsonResponse(await createDailySession(code, env));
+      }
       if (action === 'summary' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'converse');
         if (limited) return limited;

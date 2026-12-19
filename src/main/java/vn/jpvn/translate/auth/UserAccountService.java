@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import org.springframework.stereotype.Service;
 import vn.jpvn.translate.room.RoomService;
 
@@ -18,6 +20,9 @@ public class UserAccountService {
 
     private static final Pattern EMAIL_RE = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$");
     private static final long SESSION_TTL_MS = 30L * 24 * 60 * 60 * 1000;
+    private static final int PBKDF2_ITERATIONS = 100_000;
+    private static final int PBKDF2_KEY_BITS = 256;
+    private static final String DUMMY_SALT = "00".repeat(16);
 
     public record UserProfile(String email, String name, String plan, int maxMinutes, long createdAt) {}
 
@@ -68,7 +73,7 @@ public class UserAccountService {
             return new AuthResult(false, "Email này đã được đăng ký.", null, null);
         }
         String salt = randomHex(16);
-        String hash = sha256(salt + ":" + password);
+        String hash = pbkdf2(password, salt, PBKDF2_ITERATIONS);
         StoredUser u = new StoredUser(email, name.length() > 40 ? name.substring(0, 40) : name, salt, hash, "free", Instant.now().toEpochMilli());
         users.put(email, u);
         String token = issueSession(email);
@@ -78,11 +83,10 @@ public class UserAccountService {
     public AuthResult login(String rawEmail, String password) {
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase();
         StoredUser u = users.get(email);
-        if (u == null || password == null) {
-            return new AuthResult(false, "Email hoặc mật khẩu không đúng.", null, null);
-        }
-        String check = sha256(u.salt + ":" + password);
-        if (!MessageDigest.isEqual(check.getBytes(StandardCharsets.UTF_8), u.passHash.getBytes(StandardCharsets.UTF_8))) {
+        String safePwd = password == null ? "" : password;
+        // Luôn chạy PBKDF2 để thời gian phản hồi tương đương, tránh dò email tồn tại
+        String check = pbkdf2(safePwd, u != null ? u.salt : DUMMY_SALT, PBKDF2_ITERATIONS);
+        if (u == null || password == null || !MessageDigest.isEqual(check.getBytes(StandardCharsets.UTF_8), u.passHash.getBytes(StandardCharsets.UTF_8))) {
             return new AuthResult(false, "Email hoặc mật khẩu không đúng.", null, null);
         }
         String token = issueSession(email);
@@ -125,6 +129,17 @@ public class UserAccountService {
         byte[] bytes = new byte[byteLen];
         random.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
+    }
+
+    public static String pbkdf2(String password, String saltHex, int iterations) {
+        try {
+            byte[] salt = HexFormat.of().parseHex(saltHex);
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, PBKDF2_KEY_BITS);
+            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            return HexFormat.of().formatHex(skf.generateSecret(spec).getEncoded());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public static String sha256(String input) {

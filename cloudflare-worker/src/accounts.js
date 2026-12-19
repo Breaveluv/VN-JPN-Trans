@@ -66,7 +66,7 @@ export async function handleAccountStore(hub, request, path) {
     const password = String(body.password || '');
     const user = await storage.get(`user:${email}`);
     // Vẫn băm khi không có user để thời gian phản hồi tương đương (tránh dò email tồn tại)
-    const hashed = await hashUserPassword(password, user?.passSalt || '00'.repeat(16), user?.passIter || 10000);
+    const hashed = await hashUserPassword(password, user?.passSalt || '00'.repeat(16), user?.passIter || 100000);
     if (!user || !safeEqual(hashed.hash, user.passHash)) {
       return jsonResponse({ error: 'Email hoặc mật khẩu không đúng.' }, 401);
     }
@@ -246,19 +246,42 @@ export async function handleAuthRoutes(request, env, path) {
         error: 'Chưa cấu hình GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET trong Cloudflare Secrets. Hãy dùng đăng nhập Email bên cạnh.',
       }, 501);
     }
-    const redirectUri = `${new URL(request.url).origin}/api/auth/google/callback`;
+    const state = randomToken(16);
+    const urlObj = new URL(request.url);
+    const redirectUri = `${urlObj.origin}/api/auth/google/callback`;
     const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth'
       + `?client_id=${encodeURIComponent(env.GOOGLE_CLIENT_ID)}`
       + `&redirect_uri=${encodeURIComponent(redirectUri)}`
+      + `&state=${encodeURIComponent(state)}`
       + '&response_type=code&scope=openid%20email%20profile&prompt=select_account';
-    return Response.redirect(authUrl, 302);
+    const secure = urlObj.protocol === 'https:' ? '; Secure' : '';
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: authUrl,
+        'set-cookie': `jpvn_oauth_state=${encodeURIComponent(state)}; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=600${secure}`,
+      },
+    });
   }
 
   if (action === 'google/callback' && request.method === 'GET') {
     const url = new URL(request.url);
     const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state') || '';
+    const expectedState = readCookie(request, 'jpvn_oauth_state');
+    const secure = url.protocol === 'https:' ? '; Secure' : '';
+    const clearStateCookie = `jpvn_oauth_state=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+    if (!state || !expectedState || !safeEqual(state, expectedState)) {
+      return new Response(null, {
+        status: 302,
+        headers: { location: `${url.origin}/?authError=google_state`, 'set-cookie': clearStateCookie },
+      });
+    }
     if (!code || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-      return Response.redirect(`${url.origin}/?authError=google_failed`, 302);
+      return new Response(null, {
+        status: 302,
+        headers: { location: `${url.origin}/?authError=google_failed`, 'set-cookie': clearStateCookie },
+      });
     }
     try {
       const redirectUri = `${url.origin}/api/auth/google/callback`;
@@ -278,47 +301,40 @@ export async function handleAuthRoutes(request, env, path) {
         headers: { authorization: `Bearer ${tokData.access_token}` },
       });
       const gUser = await userRes.json();
+      if (gUser.verified_email === false) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${url.origin}/?authError=google_unverified`, 'set-cookie': clearStateCookie },
+        });
+      }
       const { status, data } = await callStore(env, 'oauth-upsert', { email: gUser.email, name: gUser.name });
-      if (status !== 200) return Response.redirect(`${url.origin}/?authError=google_upsert`, 302);
+      if (status !== 200) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${url.origin}/?authError=google_upsert`, 'set-cookie': clearStateCookie },
+        });
+      }
+      const headers = new Headers({ location: `${url.origin}/` });
+      headers.append('set-cookie', sessionCookie(data.token, request));
+      headers.append('set-cookie', clearStateCookie);
+      return new Response(null, { status: 302, headers });
+    } catch (_) {
       return new Response(null, {
         status: 302,
-        headers: { location: `${url.origin}/`, 'set-cookie': sessionCookie(data.token, request) },
+        headers: { location: `${url.origin}/?authError=google_error`, 'set-cookie': clearStateCookie },
       });
-    } catch (_) {
-      return Response.redirect(`${url.origin}/?authError=google_error`, 302);
     }
   }
 
   if (action === 'plan' && request.method === 'POST') {
-    // Chế độ demo: kích hoạt gói ngay, chưa tích hợp cổng thanh toán thật
+    // Chặn tự nâng cấp gói khi đã bật cổng thanh toán thật (BILLING_WEBHOOK_SECRET)
+    if (env.BILLING_WEBHOOK_SECRET) {
+      return jsonResponse({ error: 'Vui lòng hoàn tất thanh toán qua VietQR để nâng cấp gói.' }, 403);
+    }
     const body = await request.json().catch(() => ({}));
     const { status, data } = await callStore(env, 'plan', { token, plan: body.plan });
     if (status !== 200) return jsonResponse({ error: data.error || 'Không thể nâng cấp gói.' }, status);
     return jsonResponse({ user: data.user });
-  }
-
-  if (path === '/acct-oauth-upsert') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const name = String(body.name || '').trim().slice(0, 40) || email.split('@')[0];
-    if (!EMAIL_RE.test(email)) return jsonResponse({ error: 'Email Google không hợp lệ.' }, 400);
-    let user = await storage.get(`user:${email}`);
-    if (!user) {
-      user = { email, name, plan: 'free', provider: 'google', createdAt: Date.now() };
-      await storage.put(`user:${email}`, user);
-    }
-    const token = await createSession(storage, email);
-    return jsonResponse({ user: publicUser(user), token });
-  }
-
-  if (path === '/acct-stats') {
-    const map = await storage.list({ prefix: 'user:' });
-    let freeCount = 0;
-    let paidCount = 0;
-    for (const u of map.values()) {
-      if (u && (u.plan === 'pro' || u.plan === 'business')) paidCount++;
-      else freeCount++;
-    }
-    return jsonResponse({ totalUsers: map.size, freeUsers: freeCount, paidUsers: paidCount });
   }
 
   return jsonResponse({ error: 'Not found' }, 404);

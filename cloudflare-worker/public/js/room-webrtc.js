@@ -199,7 +199,7 @@ window.createRoomRtcController = function (opts) {
       clearAlert();
       if (dailyFrame) { stopDaily(); return; }
       dailyBtnText.textContent = 'Đang kết nối…';
-      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily')
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily', { headers: roomHeaders() })
         .then(function (r) { return r.json(); })
         .then(function (session) {
           if (!session || !session.enabled || !session.roomUrl) {

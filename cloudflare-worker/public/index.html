@@ -502,7 +502,7 @@
     if (profileUpgradeBtn) {
       profileUpgradeBtn.addEventListener('click', function () {
         if (authModal) authModal.classList.add('hidden');
-        if (planModal) planModal.classList.remove('hidden');
+        openPlanModal();
       });
     }
 
@@ -601,6 +601,7 @@
 
     function openPlanModal() {
       renderPlanUI();
+      if (vietqrBox) vietqrBox.classList.add('hidden');
       if (planModal) planModal.classList.remove('hidden');
     }
     if (headerPlanBtn) headerPlanBtn.addEventListener('click', openPlanModal);
@@ -640,6 +641,9 @@
             renderPlanUI();
             if (planModalNote) planModalNote.textContent = '✓ Thanh toán thành công! Đã kích hoạt gói ' + PLANS[res.data.plan].name + '.';
             setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 750);
+          })
+          .catch(function () {
+            if (planModalNote) planModalNote.textContent = 'Lỗi kết nối máy chủ khi xác nhận thanh toán.';
           });
       });
     }
@@ -661,9 +665,21 @@
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ plan: 'free' })
-          }).then(function (r) { return r.json(); }).then(function (d) {
-            if (d && d.user) { currentUser = d.user; localStorage.setItem('jpvn.userPlan', 'free'); renderPlanUI(); }
-          });
+          })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+            .then(function (res) {
+              if (!res.ok || !res.data || !res.data.user) {
+                if (planModalNote) planModalNote.textContent = (res.data && res.data.error) || 'Không thể chuyển gói lúc này.';
+                return;
+              }
+              currentUser = res.data.user;
+              localStorage.setItem('jpvn.userPlan', 'free');
+              renderAuthUI();
+              if (planModalNote) planModalNote.textContent = '✓ Đã chuyển về gói Free.';
+            })
+            .catch(function () {
+              if (planModalNote) planModalNote.textContent = 'Lỗi kết nối máy chủ khi cập nhật gói.';
+            });
           return;
         }
         fetch('/api/billing/checkout', {
@@ -683,10 +699,31 @@
             if (vietqrTitle) vietqrTitle.textContent = 'Thanh toán gói ' + ord.plan.toUpperCase() + ' · ' + ord.amount.toLocaleString('vi-VN') + 'đ';
             if (vietqrInfo) vietqrInfo.textContent = 'Nội dung CK: ' + ord.transferNote + ' (tự động kích hoạt qua Webhook sau khi chuyển khoản).';
             if (vietqrBox) vietqrBox.classList.remove('hidden');
+          })
+          .catch(function () {
+            if (planModalNote) planModalNote.textContent = 'Lỗi kết nối máy chủ khi tạo mã VietQR.';
           });
       });
     });
     renderPlanUI();
+
+    // Hiển thị thông báo nếu Google OAuth trả lỗi về URL (?authError=...)
+    var pageParams = new URLSearchParams(window.location.search);
+    var authErrCode = pageParams.get('authError');
+    if (authErrCode) {
+      var authErrMap = {
+        google_unconfigured: 'Chưa cấu hình đăng nhập Google trên máy chủ. Vui lòng dùng Email & Mật khẩu.',
+        google_state: 'Phiên đăng nhập Google đã hết hạn hoặc không hợp lệ. Hãy thử lại.',
+        google_unverified: 'Tài khoản Google chưa xác minh email.',
+        google_failed: 'Đăng nhập Google không thành công. Hãy thử lại.'
+      };
+      openAuthModal('login');
+      if (authError) {
+        authError.textContent = authErrMap[authErrCode] || 'Không thể đăng nhập bằng Google lúc này. Vui lòng thử lại hoặc dùng Email.';
+        authError.classList.remove('hidden');
+      }
+      try { window.history.replaceState({}, '', window.location.pathname); } catch (_) {}
+    }
 
     if (usePasswordToggle && createPasswordField) {
       usePasswordToggle.addEventListener('change', function () {
@@ -770,7 +807,10 @@
       var name = (joinNameInput.value || createNameInput.value || '').trim();
       if (!name) {
         setFieldErr(joinNameInput, joinNameError, 'Vui lòng nhập tên của bạn trước khi vào phòng.');
-        joinNameInput.focus();
+        if (joinNameInput) {
+          joinNameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          joinNameInput.focus();
+        }
         return;
       }
       setFieldErr(joinNameInput, joinNameError, '');
@@ -808,7 +848,9 @@
           if (res.data && res.data.token) {
             sessionStorage.setItem('jpvn.token.' + code, res.data.token);
           }
-          var partnerLang = res.data.language === '日本語' ? 'Tiếng Việt' : '日本語';
+          var partnerLang = res.data.isHost
+            ? (res.data.language || 'Tiếng Việt')
+            : (res.data.language === 'Tiếng Việt' ? '日本語' : 'Tiếng Việt');
           window.location.href = '/room.html?code=' + encodeURIComponent(code)
             + (res.data.isHost ? '&host=1' : '')
             + '&lang=' + encodeURIComponent(partnerLang)
@@ -874,7 +916,9 @@
             btn.addEventListener('click', function () {
               if (isSavedHost) {
                 var hostName = (createNameInput.value || joinNameInput.value || localStorage.getItem('jpvn.displayName') || rm.hostName || 'Chủ phòng').trim();
-                window.location.href = '/room.html?code=' + encodeURIComponent(rm.code) + '&host=1&name=' + encodeURIComponent(hostName);
+                window.location.href = '/room.html?code=' + encodeURIComponent(rm.code)
+                  + '&host=1&lang=' + encodeURIComponent(rm.language || 'Tiếng Việt')
+                  + '&name=' + encodeURIComponent(hostName);
                 return;
               }
               if (isFull) {
@@ -908,7 +952,8 @@
                   .then(function (res) {
                     if (!res.ok) { alert((res.data && res.data.error) || 'Không thể đóng phòng.'); return; }
                     loadActiveRooms();
-                  });
+                  })
+                  .catch(function () { alert('Không thể kết nối máy chủ để đóng phòng.'); });
               });
               card.appendChild(adminBtn);
             }

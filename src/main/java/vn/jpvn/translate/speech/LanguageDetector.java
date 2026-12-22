@@ -1,11 +1,19 @@
 package vn.jpvn.translate.speech;
 
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Nhận diện và chuẩn hóa 5 ngôn ngữ: Tiếng Việt (vi), Tiếng Nhật (ja), Tiếng Anh (en), Tiếng Hàn (ko), Tiếng Trung (zh).
  */
 public final class LanguageDetector {
+
+    private static final Set<String> COMMON_EN_WORDS = Set.of(
+            "the", "and", "is", "are", "was", "were", "will", "would", "should", "could",
+            "have", "has", "had", "this", "that", "these", "those", "with", "from", "for",
+            "you", "your", "we", "our", "they", "their", "please", "thank", "thanks", "hello",
+            "meeting", "project", "deploy", "server", "update", "today", "tomorrow", "schedule",
+            "let", "about", "what", "when", "where", "how", "can", "not", "yes", "sorry");
 
     private static final String VIETNAMESE_DIACRITICS =
             "ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ"
@@ -56,7 +64,17 @@ public final class LanguageDetector {
         if (viDiacriticChars > 0) return "vi";
         if (latinChars > 0) {
             String fb = normalize(fallback);
-            return "vi".equals(fb) ? "vi" : "en";
+            if (!"vi".equals(fb)) return "en";
+            // Nếu fallback là "vi" nhưng văn bản hoàn toàn không có dấu tiếng Việt và khớp từ khóa tiếng Anh -> nhận là "en"
+            String[] tokens = text.toLowerCase().split("[^a-z]+");
+            int enHits = 0;
+            for (String tok : tokens) {
+                if (COMMON_EN_WORDS.contains(tok)) enHits++;
+            }
+            if (enHits >= 2 || (tokens.length <= 3 && enHits >= 1)) {
+                return "en";
+            }
+            return "vi";
         }
         return normalize(fallback);
     }

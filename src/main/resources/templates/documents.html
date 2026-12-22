@@ -25,12 +25,17 @@
         </select>
         <span style="color:var(--paper-3)">→</span>
         <select id="textDstLang" class="control" style="width:auto;padding:8px 10px;font-size:13px">
-          <option value="auto">Tự động (JA↔VI)</option>
+          <option value="auto">Tự động</option>
           <option value="vi">Tiếng Việt</option>
           <option value="ja">日本語</option>
           <option value="en">English</option>
           <option value="ko">한국어</option>
           <option value="zh">中文</option>
+        </select>
+        <select id="textToneSelect" class="control" style="width:auto;padding:8px 10px;font-size:13px" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
+          <option value="polite" selected>Lịch sự</option>
+          <option value="keigo">Kính ngữ (Trang trọng)</option>
+          <option value="casual">Thân mật</option>
         </select>
         <span class="check-status" id="textLatencyBadge">Dán vào sẽ tự dịch</span>
       </div>
@@ -142,6 +147,7 @@
     var targetLabel = document.getElementById('targetTextLabel');
     var textSrcLang = document.getElementById('textSrcLang');
     var textDstLang = document.getElementById('textDstLang');
+    var textToneSelect = document.getElementById('textToneSelect');
     var textLatency = document.getElementById('textLatencyBadge');
     var translateBtn = document.getElementById('translateTextBtn');
     var copyTextBtn = document.getElementById('copyTextBtn');
@@ -165,7 +171,13 @@
       fetch('/api/translate/text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text, sourceLang: src, targetLang: dst, glossary: glossaryInput.value || '' })
+        body: JSON.stringify({
+          text: text,
+          sourceLang: src,
+          targetLang: dst,
+          tone: textToneSelect ? textToneSelect.value : 'polite',
+          glossary: glossaryInput.value || ''
+        })
       })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
         .then(function (res) {
@@ -187,13 +199,16 @@
     });
     if (textSrcLang) textSrcLang.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
     if (textDstLang) textDstLang.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
+    if (textToneSelect) textToneSelect.addEventListener('change', function () { if (sourceInput.value.trim()) runTextTranslate(); });
     copyTextBtn.addEventListener('click', function () {
-      if (!targetOutput.value) return;
+      if (!targetOutput.value) { showErr('Chưa có bản dịch để sao chép.'); return; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(targetOutput.value).then(function () {
-          copyTextBtn.textContent = 'Đã chép ✓';
-          setTimeout(function () { copyTextBtn.textContent = 'Sao chép bản dịch'; }, 1600);
-        });
+        navigator.clipboard.writeText(targetOutput.value)
+          .then(function () {
+            copyTextBtn.textContent = 'Đã chép ✓';
+            setTimeout(function () { copyTextBtn.textContent = 'Sao chép bản dịch'; }, 1600);
+          })
+          .catch(function () { showErr('Trình duyệt từ chối quyền sao chép clipboard.'); });
       }
     });
     speakTextBtn.addEventListener('click', function () {
@@ -271,6 +286,7 @@
       fd.append('file', file);
       fd.append('sourceLang', pair[0]);
       fd.append('targetLang', pair[1]);
+      fd.append('tone', textToneSelect ? textToneSelect.value : 'polite');
       fd.append('glossary', glossaryInput.value || '');
 
       submitBtn.disabled = true;
@@ -297,7 +313,12 @@
     deleteBtn.addEventListener('click', function () {
       if (!currentFileId) return;
       fetch('/api/documents/' + encodeURIComponent(currentFileId), { method: 'DELETE' })
-        .then(function () { currentFileId = null; resultEl.classList.add('hidden'); });
+        .then(function (r) {
+          if (!r.ok) { showErr('Không thể xóa file tạm lúc này.'); return; }
+          currentFileId = null;
+          resultEl.classList.add('hidden');
+        })
+        .catch(function () { showErr('Lỗi kết nối khi xóa file tạm.'); });
     });
   })();
 </script>

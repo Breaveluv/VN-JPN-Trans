@@ -24,10 +24,23 @@
   </div>
 
   <div class="row-actions">
-    <a class="btn btn-solid" th:href="@{/api/rooms/{code}/transcript.txt(code=${code})}">Tải transcript (.txt)</a>
+    <a class="btn btn-solid" id="endedTranscriptLink"
+       th:href="${endedToken != null} ? @{/api/rooms/{code}/transcript.txt(code=${code}, token=${endedToken})} : @{/api/rooms/{code}/transcript.txt(code=${code})}">Tải transcript (.txt)</a>
     <a class="btn btn-line" th:href="@{/join}">Tạo phòng mới</a>
     <a class="btn btn-line" th:href="@{/documents}">Dịch tài liệu</a>
   </div>
 </main>
+<script>
+  (function () {
+    var link = document.getElementById('endedTranscriptLink');
+    if (!link) return;
+    if (link.href.indexOf('token=') === -1) {
+      var codeEl = document.querySelector('.summary-card strong');
+      var code = codeEl ? codeEl.textContent.trim() : '';
+      var tok = code ? (sessionStorage.getItem('jpvn.token.' + code) || '') : '';
+      if (tok) link.href = link.href + '?token=' + encodeURIComponent(tok);
+    }
+  })();
+</script>
 </body>
 </html>

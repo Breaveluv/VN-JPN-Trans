@@ -75,7 +75,9 @@ public class UserAccountService {
         String salt = randomHex(16);
         String hash = pbkdf2(password, salt, PBKDF2_ITERATIONS);
         StoredUser u = new StoredUser(email, name.length() > 40 ? name.substring(0, 40) : name, salt, hash, "free", Instant.now().toEpochMilli());
-        users.put(email, u);
+        if (users.putIfAbsent(email, u) != null) {
+            return new AuthResult(false, "Email này đã được đăng ký.", null, null);
+        }
         String token = issueSession(email);
         return new AuthResult(true, null, u.toProfile(), token);
     }

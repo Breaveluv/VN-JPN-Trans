@@ -29,6 +29,7 @@ window.createRoomPlanController = function (opts) {
   if (!PLANS[roomPlan]) roomPlan = 'free';
   var roomCreatedAt = Date.now();
   var roomDurationMinutes = PLANS[roomPlan].maxMinutes;
+  var clockOffsetMs = 0;
   var meetingTimerId = null;
   var meetingExpired = false;
   var twoMinWarnShown = false;
@@ -63,7 +64,8 @@ window.createRoomPlanController = function (opts) {
 
   function tick() {
     var endAt = roomCreatedAt + roomDurationMinutes * 60 * 1000;
-    var remSec = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    var serverNowApprox = Date.now() + clockOffsetMs;
+    var remSec = Math.max(0, Math.ceil((endAt - serverNowApprox) / 1000));
     if (meetingTimerValue) meetingTimerValue.textContent = formatCountdown(remSec);
     if (meetingTimerBadge) {
       meetingTimerBadge.classList.toggle('warn', remSec > 0 && remSec <= 120);
@@ -99,6 +101,9 @@ window.createRoomPlanController = function (opts) {
 
   function syncFromServer(data) {
     if (!data) return;
+    if (typeof data.serverNow === 'number' && data.serverNow > 0) {
+      clockOffsetMs = data.serverNow - Date.now();
+    }
     if (data.createdAt) roomCreatedAt = data.createdAt;
     if (data.plan && PLANS[data.plan]) roomPlan = data.plan;
     if (data.durationLimitMinutes) roomDurationMinutes = Number(data.durationLimitMinutes);

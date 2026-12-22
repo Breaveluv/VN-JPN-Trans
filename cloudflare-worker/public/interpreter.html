@@ -184,6 +184,7 @@
     var activeRec = null;
     var activeSide = '';
     var savedGlossaries = {};
+    var lastTranslated = { top: '', bot: '' };
 
     // Nạp danh sách Glossary đã lưu nếu đã đăng nhập
     fetch('/api/me/glossaries')
@@ -211,6 +212,18 @@
       autoTts = !autoTts;
       autoTtsBtn.classList.toggle('active', autoTts);
       autoTtsBtn.textContent = autoTts ? '🔊 Tự đọc loa: Bật' : '🔊 Tự đọc loa: Tắt';
+      if (!autoTts && window.speechSynthesis) window.speechSynthesis.cancel();
+    });
+
+    topLang.addEventListener('change', function () {
+      if (topLang.value === botLang.value) {
+        botLang.value = topLang.value === 'vi' ? 'ja' : 'vi';
+      }
+    });
+    botLang.addEventListener('change', function () {
+      if (botLang.value === topLang.value) {
+        topLang.value = botLang.value === 'vi' ? 'ja' : 'vi';
+      }
     });
 
     function speak(text, lang) {
@@ -224,8 +237,8 @@
       } catch (_) {}
     }
 
-    topSpeakBtn.addEventListener('click', function () { speak(topMain.textContent, topLang.value); });
-    botSpeakBtn.addEventListener('click', function () { speak(botMain.textContent, botLang.value); });
+    topSpeakBtn.addEventListener('click', function () { if (lastTranslated.top) speak(lastTranslated.top, topLang.value); });
+    botSpeakBtn.addEventListener('click', function () { if (lastTranslated.bot) speak(lastTranslated.bot, botLang.value); });
 
     function translateSide(side, text) {
       var clean = (text || '').trim();
@@ -246,17 +259,20 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text: clean, sourceLang: src, targetLang: dst, tone: tone, glossary: gloss })
       })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          var out = (d && d.translatedText) || (d && d.error) || 'Không dịch được.';
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          var d = res.data || {};
+          var out = (res.ok && d.translatedText) ? d.translatedText : (d.error || 'Không dịch được.');
           if (side === 'top') {
             botMain.textContent = out;
             botSub.textContent = 'Gốc (' + src.toUpperCase() + '): ' + clean;
+            if (res.ok && d.translatedText) lastTranslated.bot = d.translatedText;
           } else {
             topMain.textContent = out;
             topSub.textContent = 'Gốc (' + src.toUpperCase() + '): ' + clean;
+            if (res.ok && d.translatedText) lastTranslated.top = d.translatedText;
           }
-          if (autoTts && d && d.translatedText) speak(out, dst);
+          if (autoTts && res.ok && d.translatedText) speak(out, dst);
         })
         .catch(function () {
           if (side === 'top') botMain.textContent = 'Lỗi kết nối dịch vụ dịch.';
@@ -264,13 +280,19 @@
         });
     }
 
-    function stopListening() {
-      if (activeRec) { try { activeRec.stop(); } catch (_) {} activeRec = null; }
+    function resetListeningUi() {
+      activeRec = null;
       activeSide = '';
       topHalf.classList.remove('listening');
       botHalf.classList.remove('listening');
       topMicBtn.textContent = '🎙 Bấm để nói (Đối phương)';
       botMicBtn.textContent = '🎙 Bấm để nói (Bạn)';
+    }
+
+    function stopListening() {
+      var recToStop = activeRec;
+      resetListeningUi();
+      if (recToStop) { try { recToStop.stop(); } catch (_) {} }
     }
 
     function toggleMic(side) {
@@ -281,14 +303,15 @@
         alert('Trình duyệt này chưa hỗ trợ Web Speech API. Bạn hãy dùng ô nhập nhanh bên dưới hoặc mở bằng Chrome/Edge.');
         return;
       }
-      var lang = side === 'top' ? topLang.value : botLang.value;
+      var sideAtStart = side;
+      var lang = sideAtStart === 'top' ? topLang.value : botLang.value;
       var rec = new SpeechRec();
       rec.lang = SPEECH[lang] || 'vi-VN';
       rec.interimResults = true;
       rec.continuous = false;
       activeRec = rec;
-      activeSide = side;
-      if (side === 'top') {
+      activeSide = sideAtStart;
+      if (sideAtStart === 'top') {
         topHalf.classList.add('listening');
         topMicBtn.textContent = '⏹ Đang nghe (' + rec.lang + ')…';
       } else {
@@ -296,25 +319,29 @@
         botMicBtn.textContent = '⏹ Đang nghe (' + rec.lang + ')…';
       }
       var finalStr = '';
+      var lastInterim = '';
+      var handled = false;
       rec.onresult = function (ev) {
         var interim = '';
         for (var i = ev.resultIndex; i < ev.results.length; i++) {
           if (ev.results[i].isFinal) finalStr += ev.results[i][0].transcript;
           else interim += ev.results[i][0].transcript;
         }
+        if (interim) lastInterim = interim;
         var shown = (finalStr || interim).trim();
         if (shown) {
-          if (side === 'top') topSub.textContent = 'Đang nói: ' + shown;
+          if (sideAtStart === 'top') topSub.textContent = 'Đang nói: ' + shown;
           else botSub.textContent = 'Đang nói: ' + shown;
         }
       };
       rec.onend = function () {
-        var spoken = finalStr.trim();
-        var s = activeSide;
-        stopListening();
-        if (spoken && s) translateSide(s, spoken);
+        if (handled) return;
+        handled = true;
+        var spoken = (finalStr || lastInterim).trim();
+        if (activeRec === rec) resetListeningUi();
+        if (spoken) translateSide(sideAtStart, spoken);
       };
-      rec.onerror = function () { stopListening(); };
+      rec.onerror = function () { if (activeRec === rec) resetListeningUi(); };
       rec.start();
     }
 

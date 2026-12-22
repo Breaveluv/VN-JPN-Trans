@@ -3,7 +3,7 @@
 <head th:replace="~{fragments/layout :: head('Phòng ' + ${room.code()})}"></head>
 <body class="theme">
 <header th:replace="~{fragments/layout :: nav('room')}"></header>
-<main class="room" th:attr="data-room-code=${room.code()}, data-self-jp=${selfIsJp}, data-created-at=${room.createdAt().toEpochMilli()}, data-duration-limit=${room.durationLimitMinutes()}, data-plan=${room.plan()}, data-host-name=${room.hostName()}">
+<main class="room" th:attr="data-room-code=${room.code()}, data-self-jp=${selfIsJp}, data-self-lang-code=${selfLangCode}, data-target-lang-code=${targetLangCode}, data-created-at=${room.createdAt().toEpochMilli()}, data-duration-limit=${room.durationLimitMinutes()}, data-plan=${room.plan()}, data-host-name=${room.hostName()}">
   <div class="room-top">
     <div class="room-id">
       <span class="live" id="liveBadge"><i></i><span id="liveText">Chờ bật micro</span></span>
@@ -145,6 +145,12 @@
       <option value="en">Dịch sang: English</option>
       <option value="ko">Dịch sang: 한국어</option>
       <option value="zh">Dịch sang: 中文</option>
+    </select>
+
+    <select class="dock-btn" id="toneSelect" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
+      <option value="polite" selected>Lịch sự</option>
+      <option value="keigo">Kính ngữ (Trang trọng)</option>
+      <option value="casual">Thân mật</option>
     </select>
 
     <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói tiếng Việt / tiếng Nhật (F05)">

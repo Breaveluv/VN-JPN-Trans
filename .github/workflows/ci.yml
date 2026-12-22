@@ -38,12 +38,26 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check JS syntax (Worker & Frontend)
+      - name: Check JS syntax (Worker, Frontend & Inline HTML scripts)
         run: |
           for f in cloudflare-worker/src/*.js cloudflare-worker/public/js/*.js src/main/resources/static/js/*.js; do
             echo "Checking $f"
             node --check "$f"
           done
+          node -e '
+            const fs = require("fs"), path = require("path"), vm = require("vm");
+            for (const dir of ["cloudflare-worker/public", "src/main/resources/templates"]) {
+              for (const f of fs.readdirSync(dir).filter(x => x.endsWith(".html"))) {
+                const html = fs.readFileSync(path.join(dir, f), "utf8");
+                const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+                let m, i = 0;
+                while ((m = re.exec(html)) !== null) {
+                  new vm.Script(m[1], { filename: `${dir}/${f}#script${++i}` });
+                }
+              }
+            }
+            console.log("Inline HTML scripts syntax OK");
+          '
 
       - name: Run Cloudflare Worker unit tests
         run: node --test cloudflare-worker/test/*.test.mjs

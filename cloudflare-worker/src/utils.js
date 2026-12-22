@@ -28,6 +28,7 @@ export const RATE_LIMITS = {
   utterance: 150,
   chat: 30,
   auth: 10,
+  admin: 15,
 };
 
 // Giới hạn kích thước dữ liệu đầu vào chống spam API & đốt token AI
@@ -85,6 +86,31 @@ export function normalizeCode(code) {
   return (code || '').trim().toUpperCase();
 }
 
+const ROOM_CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+
+export function isValidRoomCode(code) {
+  return ROOM_CODE_RE.test(normalizeCode(code));
+}
+
+export function sanitizeUserName(raw, fallback = 'Bạn') {
+  const clean = String(raw || '').replace(/[\r\n\t\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return clean || fallback;
+}
+
+export async function readJsonBody(request, maxBytes = INPUT_LIMITS.MAX_JSON_BYTES) {
+  try {
+    const raw = await request.text();
+    if (!raw) return { ok: true, data: {} };
+    if (new TextEncoder().encode(raw).length > maxBytes) {
+      return { ok: false, status: 413, error: 'Dữ liệu gửi lên quá lớn (tối đa 100KB).' };
+    }
+    const parsed = JSON.parse(raw);
+    return { ok: true, data: parsed && typeof parsed === 'object' ? parsed : {} };
+  } catch (_) {
+    return { ok: false, status: 400, error: 'Dữ liệu JSON không hợp lệ.' };
+  }
+}
+
 export function randomRoomCode() {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
@@ -134,8 +160,13 @@ export function detectLang(text, fallback) {
   return normalizeLang(fallback);
 }
 
-export function oppositeLang(lang) {
-  return normalizeLang(lang) === 'vi' ? 'ja' : 'vi';
+export function oppositeLang(lang, fallbackLang = '') {
+  const src = normalizeLang(lang);
+  if (fallbackLang) {
+    const fb = normalizeLang(fallbackLang);
+    if (fb !== src) return fb;
+  }
+  return src === 'vi' ? 'ja' : 'vi';
 }
 
 export function nowTimeStr() {
@@ -235,7 +266,13 @@ export function readCookie(request, name) {
   const raw = request.headers.get('cookie') || '';
   for (const part of raw.split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k === name) {
+      try {
+        return decodeURIComponent(v.join('='));
+      } catch (_) {
+        return '';
+      }
+    }
   }
   return '';
 }

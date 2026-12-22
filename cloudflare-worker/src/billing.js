@@ -36,6 +36,15 @@ export async function handleBillingStore(hub, request, path) {
     if (body.expectedEmail && String(order.email || '').toLowerCase() !== String(body.expectedEmail).toLowerCase()) {
       return jsonResponse({ error: 'Bạn không có quyền xác nhận đơn hàng này.' }, 403);
     }
+    if (order.status === 'paid') {
+      return jsonResponse({ ok: true, alreadyPaid: true, order, plan: order.plan });
+    }
+    if (body.verifyAmount) {
+      const paidAmount = Number(body.paidAmount);
+      if (!Number.isFinite(paidAmount) || paidAmount < Number(order.amount || 0)) {
+        return jsonResponse({ error: 'Số tiền chuyển khoản chưa đủ để kích hoạt gói.' }, 400);
+      }
+    }
     order.status = 'paid';
     order.paidAt = Date.now();
     await storage.put(`order:${orderId}`, order);
@@ -43,7 +52,8 @@ export async function handleBillingStore(hub, request, path) {
     if (user) {
       user.plan = order.plan;
       user.planUpdatedAt = Date.now();
-      user.planExpiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+      const baseExpiry = Math.max(Date.now(), Number(user.planExpiresAt) || 0);
+      user.planExpiresAt = baseExpiry + 30 * 24 * 60 * 60 * 1000;
       await storage.put(`user:${order.email}`, user);
     }
     return jsonResponse({ ok: true, order, plan: order.plan });
@@ -60,6 +70,9 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
   if (action === 'checkout' && request.method === 'POST') {
     const user = await getSessionUser(request, env);
     if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập trước khi thanh toán nâng cấp gói.' }, 401);
+    if (env.BILLING_WEBHOOK_SECRET && (!env.VIETQR_BANK || !env.VIETQR_ACCOUNT)) {
+      return jsonResponse({ error: 'Cổng thanh toán VietQR chưa được cấu hình số tài khoản nhận tiền.' }, 503);
+    }
     const body = await request.json().catch(() => ({}));
     return users.fetch('https://room/bill-create', {
       method: 'POST',
@@ -87,9 +100,13 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
     const m = rawNote.toUpperCase().match(/JPVN[A-F0-9]{8}/);
     const orderId = m ? m[0] : String(body.orderId || '').trim().toUpperCase();
     if (!orderId) return jsonResponse({ error: 'Thiếu mã đơn hàng JPVN.' }, 400);
+    const paidAmount = Number(body.transferAmount ?? body.amount ?? body.money);
+    if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+      return jsonResponse({ error: 'Thiếu hoặc sai định dạng số tiền thanh toán trong webhook.' }, 400);
+    }
     return users.fetch('https://room/bill-complete', {
       method: 'POST',
-      body: JSON.stringify({ orderId }),
+      body: JSON.stringify({ orderId, verifyAmount: true, paidAmount }),
     });
   }
 

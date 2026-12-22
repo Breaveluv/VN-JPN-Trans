@@ -95,6 +95,10 @@
             sumTitle.textContent = '✨ ' + (res.data.title || ('Biên bản phòng ' + code));
             sumText.textContent = savedMd;
           })
+          .catch(function () {
+            sumBox.classList.remove('hidden');
+            sumText.textContent = 'Lỗi kết nối máy chủ khi tạo biên bản AI.';
+          })
           .finally(function () {
             genBtn.disabled = false;
             genBtn.textContent = '✨ Tạo lại biên bản AI';

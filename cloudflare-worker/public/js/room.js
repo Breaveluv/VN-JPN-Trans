@@ -40,7 +40,17 @@
     if (selfHostBadge) selfHostBadge.classList.remove('hidden');
   }
 
+  function setHostUiVisibility(activeHost) {
+    isHost = !!activeHost;
+    if (selfHostBadge) selfHostBadge.classList.toggle('hidden', !isHost);
+    if (typeof hostToolsTitle !== 'undefined' && hostToolsTitle) hostToolsTitle.classList.toggle('hidden', !isHost);
+    if (typeof hostLockBtn !== 'undefined' && hostLockBtn) hostLockBtn.classList.toggle('hidden', !isHost);
+    if (typeof hostMuteBtn !== 'undefined' && hostMuteBtn) hostMuteBtn.classList.toggle('hidden', !isHost);
+    if (typeof hostKickBtn !== 'undefined' && hostKickBtn) hostKickBtn.classList.toggle('hidden', !isHost);
+  }
+
   var timeLimitExportBtn = document.getElementById('timeLimitExportBtn');
+  var topExportLink = document.getElementById('exportTxtLink');
   var roomToken = sessionStorage.getItem('jpvn.token.' + roomCode) || '';
 
   function roomHeaders(extra) {
@@ -53,10 +63,19 @@
     var href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt'
       + (roomToken ? ('?token=' + encodeURIComponent(roomToken)) : '');
     if (timeLimitExportBtn) timeLimitExportBtn.href = href;
-    var topExport = document.getElementById('exportTxtLink');
-    if (topExport) topExport.href = href;
+    if (topExportLink) topExportLink.href = href;
   }
   updateExportLinks();
+
+  [topExportLink, timeLimitExportBtn].forEach(function (linkEl) {
+    if (!linkEl) return;
+    linkEl.addEventListener('click', function (e) {
+      if (!roomToken) {
+        e.preventDefault();
+        showAlert('Đang xác thực quyền truy cập phòng, vui lòng thử bấm Xuất .txt lại sau 1 giây.');
+      }
+    });
+  });
 
   var planCtrl = window.createRoomPlanController({
     roomCode: roomCode,
@@ -304,6 +323,7 @@
     sendSignal: sendSignal,
     getLocalStreams: function () { return { videoStream: screenStream || videoStream, audioStream: audioStream }; },
     stopCam: function () { stopCam(); },
+    stopMic: function () { stopMic(); },
     showAlert: function (m) { showAlert(m); },
     clearAlert: function () { clearAlert(); }
   });
@@ -399,10 +419,13 @@
     var targetName = (selectedId && roomGlossaryNames[selectedId]) ? roomGlossaryNames[selectedId] : ('Phòng ' + roomCode);
     var prevContent = (selectedId && roomGlossaryMap[selectedId]) ? roomGlossaryMap[selectedId] : '';
     var merged = prevContent ? (prevContent.trim() + '\n' + pair.trim()) : pair.trim();
+    var isRemoteGloss = selectedId && selectedId.indexOf('local-') !== 0;
+    var payload = { name: targetName, content: merged };
+    if (isRemoteGloss) payload.id = selectedId;
     fetch('/api/me/glossaries', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: targetName, content: merged })
+      body: JSON.stringify(payload)
     })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
       .then(function (res) {
@@ -455,6 +478,11 @@
         if (typeof res.data.locked === 'boolean') {
           roomLocked = res.data.locked;
           if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
+          showAlert(roomLocked ? '🔒 Đã khóa phòng họp (không nhận thêm khách mới).' : '🔓 Đã mở khóa phòng họp.');
+        } else if (action === 'mute-all') {
+          showAlert('🔇 Đã gửi lệnh tắt micro tất cả thành viên trong phòng.');
+        } else if (action === 'kick') {
+          showAlert('🚪 Đã mời thành viên rời khỏi phòng và thu hồi token truy cập cũ.');
         }
       })
       .catch(function () { showAlert('Không thể kết nối máy chủ để thực hiện thao tác chủ phòng.'); });
@@ -464,6 +492,15 @@
   var moreDockBtn = document.getElementById('moreDockBtn');
   var moreDockMenu = document.getElementById('moreDockMenu');
 
+  function closeMoreMenu() {
+    if (!moreDockMenu || moreDockMenu.classList.contains('hidden')) return;
+    moreDockMenu.classList.add('hidden');
+    if (moreDockBtn) {
+      moreDockBtn.setAttribute('aria-expanded', 'false');
+      moreDockBtn.classList.remove('active');
+    }
+  }
+
   if (moreDockBtn && moreDockMenu) {
     moreDockBtn.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -471,25 +508,31 @@
       moreDockBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       moreDockBtn.classList.toggle('active', open);
     });
+    moreDockMenu.addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('button')) {
+        closeMoreMenu();
+      }
+    });
     document.addEventListener('click', function (e) {
       if (!moreDockMenu.classList.contains('hidden') && !moreDockMenu.contains(e.target) && e.target !== moreDockBtn) {
-        moreDockMenu.classList.add('hidden');
-        moreDockBtn.setAttribute('aria-expanded', 'false');
-        moreDockBtn.classList.remove('active');
+        closeMoreMenu();
       }
     });
   }
 
-  if (isHost) {
-    if (hostToolsTitle) hostToolsTitle.classList.remove('hidden');
-    if (hostLockBtn) { hostLockBtn.classList.remove('hidden'); hostLockBtn.addEventListener('click', function () { sendModeration(roomLocked ? 'unlock' : 'lock'); }); }
-    if (hostMuteBtn) { hostMuteBtn.classList.remove('hidden'); hostMuteBtn.addEventListener('click', function () { sendModeration('mute-all'); }); }
-    if (hostKickBtn) { hostKickBtn.classList.remove('hidden'); hostKickBtn.addEventListener('click', function () { if (confirm('Mời thành viên rời khỏi phòng họp này?')) sendModeration('kick'); }); }
-  }
+  if (hostLockBtn) hostLockBtn.addEventListener('click', function () { sendModeration(roomLocked ? 'unlock' : 'lock'); });
+  if (hostMuteBtn) hostMuteBtn.addEventListener('click', function () { sendModeration('mute-all'); });
+  if (hostKickBtn) hostKickBtn.addEventListener('click', function () { if (confirm('Mời thành viên rời khỏi phòng họp này?')) sendModeration('kick'); });
+  setHostUiVisibility(isHost);
+
+  var lastParticipantCount = 1;
 
   function updatePresence(count, maxP) {
     if (maxP) maxParticipants = Number(maxP) || maxParticipants;
-    var n = Math.max(1, count || 1);
+    if (typeof count === 'number' && !isNaN(count)) {
+      lastParticipantCount = Math.max(1, count);
+    }
+    var n = lastParticipantCount;
     if (participantBadge) {
       participantBadge.textContent = '● ' + n + '/' + maxParticipants;
       participantBadge.classList.toggle('ok', n >= 2);
@@ -506,8 +549,10 @@
   function showRoomFullBlock() {
     roomBlockedFull = true;
     if (nameGateModal) nameGateModal.classList.add('hidden');
+    var roomFullTitle = document.getElementById('roomFullTitle');
+    if (roomFullTitle) roomFullTitle.textContent = 'Phòng đã đầy (' + maxParticipants + '/' + maxParticipants + ' người)';
     if (roomFullDesc) {
-      roomFullDesc.textContent = 'Phòng ' + roomCode + ' đã đủ tối đa 2/2 người tham gia nên bạn không thể vào phòng này. Vui lòng quay về trang chủ để tạo phòng mới hoặc chọn phòng khác.';
+      roomFullDesc.textContent = 'Phòng ' + roomCode + ' đã đủ tối đa ' + maxParticipants + '/' + maxParticipants + ' người tham gia nên bạn không thể vào phòng này. Vui lòng quay về trang chủ để tạo phòng mới hoặc chọn phòng khác.';
     }
     if (roomFullModal) roomFullModal.classList.remove('hidden');
     if (ws) { try { ws.close(); } catch (e) {} }
@@ -546,8 +591,21 @@
           showRoomFullBlock();
           return;
         }
+        if (res.data && res.data.locked) {
+          roomBlockedFull = true;
+          showAlert(res.data.error || 'Phòng này đã được chủ phòng khóa, không nhận thêm thành viên.');
+          return;
+        }
+        if (res.data && res.data.expired) {
+          planCtrl.markExpired();
+          return;
+        }
         if (!res.ok || !res.data || !res.data.token) {
-          openJoinGate(true);
+          if (res.data && res.data.hasPassword) {
+            openJoinGate(true);
+          } else {
+            showAlert((res.data && res.data.error) || 'Không thể tham gia phòng họp này.');
+          }
           return;
         }
         roomToken = res.data.token;
@@ -560,26 +618,36 @@
       .catch(function () {});
   }
 
-  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status?t=' + Date.now(), { cache: 'no-store' })
+  fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/status?t=' + Date.now(), { cache: 'no-store', headers: roomHeaders() })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (data) {
       if (!data) return;
       cloudAsrEnabled = !!data.cloudAsrEnabled;
+      if (typeof data.maxParticipants === 'number') {
+        maxParticipants = data.maxParticipants;
+      }
+      if (roomToken && typeof data.isHost === 'boolean') {
+        setHostUiVisibility(data.isHost);
+        if (!data.isHost) sessionStorage.removeItem('jpvn.host.' + roomCode);
+      }
       if (!isHost && data.hostName && !partnerDisplayName) {
         applyPartnerName(data.hostName, true);
       }
       planCtrl.syncFromServer(data);
       if (!data.exists) {
+        roomBlockedFull = true;
         showAlert('Phòng ' + roomCode + ' chưa được tạo hoặc đã đóng. Hãy kiểm tra lại mã phòng hoặc tạo phòng mới ở trang chủ.');
+      } else if (data.expired) {
+        planCtrl.markExpired();
       } else if (data.isFull && !roomToken) {
         showRoomFullBlock();
+      } else if (data.locked && !roomToken) {
+        roomBlockedFull = true;
+        showAlert('🔒 Phòng này đã được chủ phòng khóa, không nhận thêm thành viên.');
       } else if (data.hasPassword && !roomToken) {
         openJoinGate(true);
       } else {
         ensurePublicRoomTokenAndConnect();
-      }
-      if (typeof data.maxParticipants === 'number') {
-        maxParticipants = data.maxParticipants;
       }
       if (typeof data.locked === 'boolean') {
         roomLocked = data.locked;
@@ -666,20 +734,27 @@
         headers: roomHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ question: q, focusSentence: focusedSentence })
       })
-        .then(function (r) { return r.json(); })
-        .then(function (res) {
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (resp) {
+          var res = resp.data || {};
           if (chatQuotaBadge && typeof res.remainingTurns === 'number') {
             chatQuotaBadge.textContent = 'Còn ' + res.remainingTurns + ' lượt';
           }
           var botDiv = document.createElement('div');
           botDiv.className = 'chat-msg bot';
+          if (!resp.ok && !res.answerVi) {
+            botDiv.textContent = res.error || 'Không thể hỏi trợ lý lúc này.';
+            chatLog.appendChild(botDiv);
+            chatLog.scrollTop = chatLog.scrollHeight;
+            return;
+          }
           var viEl = document.createElement('div');
-          viEl.textContent = res.answerVi || '';
+          viEl.textContent = res.answerVi || res.error || '';
           var jaEl = document.createElement('div');
           jaEl.className = 'jp-reply';
           jaEl.textContent = res.answerJa || '';
           botDiv.appendChild(viEl);
-          botDiv.appendChild(jaEl);
+          if (res.answerJa) botDiv.appendChild(jaEl);
           chatLog.appendChild(botDiv);
           chatLog.scrollTop = chatLog.scrollHeight;
         })
@@ -745,11 +820,13 @@
           window.location.href = '/';
           return;
         }
-        if (payload.type === 'room-closed' && !isHost) {
+        if (payload.type === 'room-closed' && (payload.byAdmin || !isHost)) {
           allowUnload = true;
-          stopMic(); stopScreenShare(); stopCam(); closeRtc();
-          if (ws) try { ws.close(); } catch (_) {}
-          showAlert(payload.message || 'Chủ phòng đã đóng phòng họp này.');
+          roomBlockedFull = true;
+          stopMic(); stopScreenShare(); stopCam(); closeRtc(); planCtrl.stop();
+          if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+          if (ws) try { ws.onclose = null; ws.close(); } catch (_) {}
+          showAlert(payload.message || 'Phòng họp đã được đóng.');
           setTimeout(function () {
             window.location.href = '/ended.html?code=' + encodeURIComponent(roomCode);
           }, 1800);
@@ -770,7 +847,7 @@
     };
     ws.onclose = function () {
       if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
-      wsStatus.textContent = roomBlockedFull ? 'WS: Phòng đã đầy (2/2)' : 'WS: Đang nối lại…';
+      wsStatus.textContent = roomBlockedFull ? ('WS: Đã ngắt (' + maxParticipants + '/' + maxParticipants + ')') : 'WS: Đang nối lại…';
       wsStatus.classList.remove('ok');
       if (!roomBlockedFull) {
         wsReconnectTimer = setTimeout(connectWs, 2500);
@@ -809,12 +886,20 @@
   var summaryContent = document.getElementById('summaryContent');
   var closeSummaryModalBtn = document.getElementById('closeSummaryModalBtn');
   var downloadSummaryMdBtn = document.getElementById('downloadSummaryMdBtn');
+  var exportSummaryPdfBtn = document.getElementById('exportSummaryPdfBtn');
   var copySummaryBtn = document.getElementById('copySummaryBtn');
   var regenSummaryBtn = document.getElementById('regenSummaryBtn');
   var lastSummaryMd = '';
 
+  function setSummaryActionsEnabled(enabled) {
+    if (downloadSummaryMdBtn) downloadSummaryMdBtn.disabled = !enabled;
+    if (exportSummaryPdfBtn) exportSummaryPdfBtn.disabled = !enabled;
+    if (copySummaryBtn) copySummaryBtn.disabled = !enabled;
+  }
+
   function renderSummaryData(d) {
     lastSummaryMd = (d && d.markdown) || '';
+    setSummaryActionsEnabled(!!lastSummaryMd);
     if (summaryModalTitle) summaryModalTitle.textContent = '✨ ' + ((d && d.title) || ('Biên bản phòng ' + roomCode));
     if (summaryModalMeta) summaryModalMeta.textContent = 'Nguồn AI: ' + ((d && d.provider) || 'ai') + ' · Đã lưu vào lịch sử tài khoản nếu bạn đã đăng nhập.';
     if (!summaryContent) return;
@@ -837,6 +922,8 @@
   }
 
   function requestMeetingSummary() {
+    lastSummaryMd = '';
+    setSummaryActionsEnabled(false);
     if (summaryModal) summaryModal.classList.remove('hidden');
     if (summaryContent) summaryContent.innerHTML = '<div class="cap-empty" style="padding:24px">⏳ AI đang đọc bản ghi hội thoại và lập biên bản…</div>';
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/summary', {
@@ -870,7 +957,6 @@
       a.click();
     });
   }
-  var exportSummaryPdfBtn = document.getElementById('exportSummaryPdfBtn');
   if (exportSummaryPdfBtn) {
     exportSummaryPdfBtn.addEventListener('click', function () {
       if (!lastSummaryMd || typeof window.exportSummaryToPdf !== 'function') return;
@@ -983,7 +1069,9 @@
     var empty = captionsList.querySelector('.cap-empty');
     if (empty) empty.remove();
 
-    var row = ev.utteranceId ? captionsList.querySelector('.cap-row[data-utterance-id="' + ev.utteranceId + '"]') : null;
+    var safeUttId = ev.utteranceId ? String(ev.utteranceId) : '';
+    var escapedId = (safeUttId && window.CSS && CSS.escape) ? CSS.escape(safeUttId) : safeUttId.replace(/["\\]/g, '\\$&');
+    var row = safeUttId ? captionsList.querySelector('.cap-row[data-utterance-id="' + escapedId + '"]') : null;
     if (!row) {
       row = document.createElement('div');
       if (ev.utteranceId) row.setAttribute('data-utterance-id', ev.utteranceId);
@@ -1167,6 +1255,7 @@
         form.append('langHint', selfLangCode);
         form.append('targetLang', targetLangCode);
         form.append('tone', toneSelect ? toneSelect.value : 'polite');
+        form.append('glossary', (roomGlossarySelect && roomGlossarySelect.value) ? (roomGlossaryMap[roomGlossarySelect.value] || '') : '');
         form.append('utteranceId', genId());
         fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', headers: roomHeaders(), body: form })
           .then(function (r) { return r.ok ? r.json() : null; })
@@ -1175,6 +1264,9 @@
             chunkCounter.textContent = 'Đoạn audio: ' + chunksSent;
             if (data && data.fallbackToBrowserAsr) {
               cloudAsrEnabled = false;
+              if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
+              if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (e) {}
+              mediaRecorder = null;
               if (audioStream && !recognition) startBrowserSpeechRecognition();
             }
           })
@@ -1290,8 +1382,12 @@
           src.connect(analyser);
           animateWave();
         }
-        startChunkRecording(stream);
-        startBrowserSpeechRecognition();
+        if (cloudAsrEnabled) {
+          startChunkRecording(stream);
+          if (micStateLabel) micStateLabel.textContent = 'Whisper ASR (3,5s)';
+        } else {
+          startBrowserSpeechRecognition();
+        }
         startOfferNegotiation();
         liveBadge.classList.add('is-live');
         liveText.textContent = 'Đang thu âm';
@@ -1303,9 +1399,12 @@
 
   function stopCam() {
     if (videoStream) { videoStream.getTracks().forEach(function (t) { t.stop(); }); videoStream = null; }
-    localVideo.srcObject = null;
-    localVideo.classList.add('hidden');
-    selfPlaceholder.classList.remove('hidden');
+    if (!screenStream) {
+      localVideo.srcObject = null;
+      localVideo.classList.add('hidden');
+      selfPlaceholder.classList.remove('hidden');
+      if (rtcCtrl && rtcCtrl.clearVideoTrack) rtcCtrl.clearVideoTrack();
+    }
     camToggleBtn.classList.remove('live-on');
     camBtnText.textContent = 'Camera';
   }
@@ -1317,6 +1416,7 @@
       showAlert('Trình duyệt không hỗ trợ truy cập camera (hãy mở bằng HTTPS hoặc localhost).');
       return;
     }
+    if (screenStream) stopScreenShare();
     var savedCam = localStorage.getItem('jpvn.camDeviceId') || '';
     navigator.mediaDevices.getUserMedia({ video: savedCam ? { deviceId: { ideal: savedCam } } : true })
       .then(function (stream) {
@@ -1349,6 +1449,7 @@
       localVideo.srcObject = null;
       localVideo.classList.add('hidden');
       selfPlaceholder.classList.remove('hidden');
+      if (rtcCtrl && rtcCtrl.clearVideoTrack) rtcCtrl.clearVideoTrack();
     }
     startOfferNegotiation();
   }

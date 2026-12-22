@@ -2,8 +2,8 @@ services:
   mongo:
     image: mongo:7
     container_name: jpvn-mongo
-    ports:
-      - "27017:27017"
+    expose:
+      - "27017"
     volumes:
       - mongodata:/data/db
     healthcheck:
@@ -25,7 +25,8 @@ services:
       - "${APP_PORT:-8081}:8080"
     environment:
       - SERVER_PORT=8080
-      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017/jpvn}
+      - MONGODB_URI=${MONGODB_URI:-mongodb://mongo:27017/jpvn?serverSelectionTimeoutMS=1500&connectTimeoutMS=1500}
+      - JPVN_ALLOWED_ORIGINS=${JPVN_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,https://localhost:*}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - DAILY_API_KEY=${DAILY_API_KEY:-}
     restart: unless-stopped

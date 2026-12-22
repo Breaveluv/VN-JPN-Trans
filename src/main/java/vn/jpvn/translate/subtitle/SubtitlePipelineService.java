@@ -45,6 +45,18 @@ public class SubtitlePipelineService {
             String speaker,
             String langHint,
             String utteranceId) throws IOException {
+        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, null, "polite", utteranceId);
+    }
+
+    public Optional<SubtitleEvent> processAudioChunk(
+            String roomCode,
+            byte[] audioBytes,
+            String filename,
+            String speaker,
+            String langHint,
+            String requestedTargetLang,
+            String tone,
+            String utteranceId) throws IOException {
         long start = System.currentTimeMillis();
         String code = RoomService.normalize(roomCode);
         String id = (utteranceId == null || utteranceId.isBlank()) ? UUID.randomUUID().toString() : utteranceId;
@@ -54,8 +66,11 @@ public class SubtitlePipelineService {
             return Optional.empty();
         }
 
-        String targetLang = LanguageDetector.opposite(stt.detectedLang());
-        TranslationService.TranslationResult translated = translation.translate(stt.text(), stt.detectedLang(), targetLang);
+        String targetLang = (requestedTargetLang != null && !requestedTargetLang.isBlank()
+                && !LanguageDetector.normalize(requestedTargetLang).equals(stt.detectedLang()))
+                ? LanguageDetector.normalize(requestedTargetLang)
+                : LanguageDetector.opposite(stt.detectedLang());
+        TranslationService.TranslationResult translated = translation.translate(stt.text(), stt.detectedLang(), targetLang, tone);
         long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
 
         latencyTracker.record(code, false, totalLatencyMs);
@@ -142,9 +157,10 @@ public class SubtitlePipelineService {
     }
 
     private void broadcast(String code, SubtitleEvent event) {
+        // Gửi phụ đề WebSocket ngay để giữ độ trễ thấp, sau đó mới lưu bản ghi vào bộ nhớ / MongoDB
+        messagingTemplate.convertAndSend("/topic/rooms/" + code + "/subtitles", event);
         if (!event.provisional()) {
             transcriptService.recordFinal(event);
         }
-        messagingTemplate.convertAndSend("/topic/rooms/" + code + "/subtitles", event);
     }
 }

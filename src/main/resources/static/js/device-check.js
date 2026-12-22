@@ -123,16 +123,17 @@
     var camId = camSelect.value || localStorage.getItem('jpvn.camDeviceId') || '';
 
     var constraints = {
-      audio: micId ? { deviceId: { exact: micId } } : true,
-      video: camId ? { deviceId: { exact: camId } } : true
+      audio: micId ? { deviceId: { ideal: micId } } : true,
+      video: camId ? { deviceId: { ideal: camId } } : true
     };
 
     setStatus('Đang xin quyền Micro & Camera…', false);
 
     navigator.mediaDevices.getUserMedia(constraints)
       .catch(function () {
-        // Thử chỉ lấy micro nếu máy không có camera
-        return navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { exact: micId } } : true });
+        // Thử chỉ lấy micro (ưu tiên thiết bị đã chọn, nếu rút ra tự fallback sang mặc định)
+        return navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { ideal: micId } } : true })
+          .catch(function () { return navigator.mediaDevices.getUserMedia({ audio: true }); });
       })
       .then(function (mediaStream) {
         stream = mediaStream;

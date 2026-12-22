@@ -114,8 +114,13 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: clean, scenario: scenarioSelect.value, userName: (nameInput.value || '').trim() || 'Bạn', history: history })
       })
-        .then(function (r) { return r.json(); })
-        .then(function (res) {
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (resp) {
+          var res = resp.data || {};
+          if (!resp.ok || res.error) {
+            statusEl.textContent = res.error || 'AI không phản hồi được lúc này.';
+            return;
+          }
           history.push({ role: 'user', content: clean }, { role: 'assistant', content: res.replyJa || '' });
           if (history.length > 16) history = history.slice(-16);
           var div = document.createElement('div');
@@ -147,14 +152,18 @@
     });
 
     resetBtn.addEventListener('click', function () {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (listening && recognition) { try { recognition.stop(); } catch (_) {} }
       history = [];
       logEl.innerHTML = '<div class="cap-empty" style="padding:20px">Đã làm mới cuộc trò chuyện.</div>';
+      statusEl.textContent = 'Đã làm mới';
     });
 
     micBtn.addEventListener('click', function () {
       var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRec) { statusEl.textContent = 'Trình duyệt không hỗ trợ Web Speech API'; return; }
       if (listening && recognition) { recognition.stop(); return; }
+      var sentFromSpeech = false;
       recognition = new SpeechRec();
       recognition.lang = micLangSelect.value || 'vi-VN';
       recognition.interimResults = true;
@@ -167,9 +176,18 @@
           if (ev.results[i].isFinal) isFinal = true;
         }
         textInput.value = t;
-        if (isFinal && t.trim()) { textInput.value = ''; sendMessage(t.trim()); }
+        if (isFinal && t.trim()) { sentFromSpeech = true; textInput.value = ''; sendMessage(t.trim()); }
       };
-      recognition.onend = function () { listening = false; micBtn.classList.remove('live-on'); micText.textContent = '🎤 Bấm để nói với AI'; };
+      recognition.onend = function () {
+        listening = false;
+        micBtn.classList.remove('live-on');
+        micText.textContent = '🎤 Bấm để nói với AI';
+        if (!sentFromSpeech && textInput.value.trim()) {
+          var pending = textInput.value.trim();
+          textInput.value = '';
+          sendMessage(pending);
+        }
+      };
       recognition.start();
     });
   })();

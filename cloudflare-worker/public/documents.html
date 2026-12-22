@@ -192,7 +192,13 @@
     function runTextTranslate() {
       clearErr();
       var text = (sourceInput.value || '').trim();
-      if (!text) { targetOutput.value = ''; return; }
+      if (!text) {
+        targetOutput.value = '';
+        textLatency.textContent = 'Hãy nhập hoặc dán văn bản cần dịch';
+        textLatency.classList.remove('ok');
+        sourceInput.focus();
+        return;
+      }
       var src = textSrcLang ? textSrcLang.value : 'auto';
       var dst = textDstLang ? textDstLang.value : 'auto';
       var tone = textToneSelect ? textToneSelect.value : 'polite';
@@ -292,18 +298,21 @@
 
     copyTextBtn.addEventListener('click', function () {
       var v = targetOutput.value;
-      if (!v) return;
+      if (!v) { showErr('Chưa có bản dịch để sao chép.'); return; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(v).then(function () {
-          copyTextBtn.textContent = 'Đã chép ✓';
-          setTimeout(function () { copyTextBtn.textContent = 'Sao chép bản dịch'; }, 1600);
-        });
+        navigator.clipboard.writeText(v)
+          .then(function () {
+            copyTextBtn.textContent = 'Đã chép ✓';
+            setTimeout(function () { copyTextBtn.textContent = 'Sao chép bản dịch'; }, 1600);
+          })
+          .catch(function () { showErr('Trình duyệt từ chối quyền sao chép clipboard.'); });
       }
     });
 
     speakTextBtn.addEventListener('click', function () {
       var v = targetOutput.value;
-      if (!v || !window.speechSynthesis) return;
+      if (!v) { showErr('Chưa có bản dịch để đọc.'); return; }
+      if (!window.speechSynthesis) { showErr('Trình duyệt không hỗ trợ đọc giọng nói (TTS).'); return; }
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(v);
       u.lang = LANG_SPEECH[lastTargetLang] || 'ja-JP';
@@ -444,6 +453,24 @@
       resultEl.classList.add('hidden');
 
       if (isImage || isPdf) {
+        var splitChunks = function (rawText) {
+          var paras = String(rawText || '').split(/\r?\n\s*\r?\n/);
+          var chunks = [];
+          var buf = [];
+          var bufLen = 0;
+          paras.forEach(function (p) {
+            var seg = p.length > 3800 ? p.slice(0, 3800) : p;
+            if ((bufLen + seg.length + 2 > 4000 || buf.length >= 20) && buf.length > 0) {
+              chunks.push(buf.join('\n\n'));
+              buf = [];
+              bufLen = 0;
+            }
+            buf.push(seg);
+            bufLen += seg.length + 2;
+          });
+          if (buf.length > 0) chunks.push(buf.join('\n\n'));
+          return chunks;
+        };
         var extractPromise = isImage ? runOcrOnImage(file, pair[0]) : extractTextFromPdf(file, pair[0]);
         extractPromise
           .then(function (extracted) {
@@ -453,25 +480,44 @@
             sourceInput.value = extracted;
             if (textSrcLang) textSrcLang.value = pair[0];
             if (textDstLang) textDstLang.value = pair[1];
-            if (ocrProgressText) ocrProgressText.textContent = 'Đã trích xuất chữ thành công, đang dịch…';
-            return fetch('/api/translate/text', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                text: extracted,
-                sourceLang: pair[0],
-                targetLang: pair[1],
-                tone: textToneSelect ? textToneSelect.value : 'polite',
-                glossary: glossaryInput.value || ''
-              })
-            }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
+            var chunks = splitChunks(extracted);
+            var translatedParts = [];
+            var totalHits = 0;
+            var finalTargetLang = pair[1];
+            var seq = Promise.resolve();
+            chunks.forEach(function (chunkText, idx) {
+              seq = seq.then(function () {
+                if (ocrProgressText) ocrProgressText.textContent = 'Đang dịch phần ' + (idx + 1) + ' / ' + chunks.length + '…';
+                return fetch('/api/translate/text', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    text: chunkText,
+                    sourceLang: pair[0],
+                    targetLang: pair[1],
+                    tone: textToneSelect ? textToneSelect.value : 'polite',
+                    glossary: glossaryInput.value || ''
+                  })
+                })
+                  .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+                  .then(function (res) {
+                    if (!res.ok) throw new Error((res.data && res.data.error) || 'Dịch thất bại.');
+                    translatedParts.push(res.data.translatedText || '');
+                    totalHits += Number(res.data.glossaryHits) || 0;
+                    if (res.data.targetLang) finalTargetLang = res.data.targetLang;
+                  });
+              });
+            });
+            return seq.then(function () {
+              return { ok: true, data: { translatedText: translatedParts.join('\n\n'), targetLang: finalTargetLang, glossaryHits: totalHits } };
+            });
           })
           .then(function (res) {
             if (!res.ok) { showErr(res.data.error || 'Dịch thất bại.'); return; }
             var translated = res.data.translatedText || '';
             targetOutput.value = translated;
             lastTargetLang = res.data.targetLang || pair[1];
-            targetLabel.textContent = 'Bản dịch (' + (lastTargetLang === 'ja' ? '日本語' : 'Tiếng Việt') + ')';
+            targetLabel.textContent = 'Bản dịch (' + (LANG_NAMES[lastTargetLang] || lastTargetLang) + ')';
             var dot = file.name.lastIndexOf('.');
             var outName = (dot > 0 ? file.name.slice(0, dot) : file.name) + '_' + lastTargetLang + '.txt';
             lastOutput = { outputFilename: outName, content: translated };

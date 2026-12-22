@@ -9,13 +9,24 @@ import {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+export function effectivePlanForUser(u, now = Date.now()) {
+  if (!u) return 'free';
+  const base = normalizePlan(u.plan);
+  if (base !== 'free' && u.planExpiresAt && Number(u.planExpiresAt) < now) {
+    return 'free';
+  }
+  return base;
+}
+
 function publicUser(u) {
   if (!u) return null;
+  const plan = effectivePlanForUser(u);
   return {
     email: u.email,
     name: u.name,
-    plan: normalizePlan(u.plan),
-    maxMinutes: PLAN_LIMITS[normalizePlan(u.plan)],
+    plan,
+    maxMinutes: PLAN_LIMITS[plan],
+    planExpiresAt: plan !== 'free' ? (u.planExpiresAt || null) : null,
     createdAt: u.createdAt,
   };
 }
@@ -100,15 +111,21 @@ export async function handleAccountStore(hub, request, path) {
     const list = (await storage.get(key)) || [];
     const item = body.item || {};
     if (!item.code) return jsonResponse({ ok: false }, 400);
+    const existing = list.find((x) => x.code === item.code) || null;
     const filtered = list.filter((x) => x.code !== item.code);
+    const incomingSummary = String(item.summaryVi || '').trim();
+    const incomingMarkdown = String(item.markdown || '').trim();
+    const incomingTitle = String(item.title || '').trim();
     filtered.unshift({
       code: item.code,
-      title: String(item.title || `Phòng ${item.code}`),
-      language: String(item.language || 'Tiếng Việt'),
-      durationSeconds: Number(item.durationSeconds) || 0,
-      transcriptCount: Number(item.transcriptCount) || 0,
-      summaryVi: String(item.summaryVi || ''),
-      markdown: String(item.markdown || ''),
+      title: (incomingMarkdown || !existing?.markdown)
+        ? (incomingTitle || existing?.title || `Phòng ${item.code}`)
+        : (existing.title || incomingTitle || `Phòng ${item.code}`),
+      language: String(item.language || existing?.language || 'Tiếng Việt'),
+      durationSeconds: Math.max(Number(item.durationSeconds) || 0, Number(existing?.durationSeconds) || 0),
+      transcriptCount: Math.max(Number(item.transcriptCount) || 0, Number(existing?.transcriptCount) || 0),
+      summaryVi: incomingSummary || existing?.summaryVi || '',
+      markdown: incomingMarkdown || existing?.markdown || '',
       savedAt: Date.now(),
     });
     await storage.put(key, filtered.slice(0, 30));
@@ -171,8 +188,10 @@ export async function handleAccountStore(hub, request, path) {
     const map = await storage.list({ prefix: 'user:' });
     let freeCount = 0;
     let paidCount = 0;
+    const now = Date.now();
     for (const u of map.values()) {
-      if (u && (u.plan === 'pro' || u.plan === 'business')) paidCount++;
+      const p = effectivePlanForUser(u, now);
+      if (p === 'pro' || p === 'business') paidCount++;
       else freeCount++;
     }
     return jsonResponse({ totalUsers: map.size, freeUsers: freeCount, paidUsers: paidCount });
@@ -241,13 +260,11 @@ export async function handleAuthRoutes(request, env, path) {
   }
 
   if (action === 'google' && request.method === 'GET') {
+    const urlObj = new URL(request.url);
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-      return jsonResponse({
-        error: 'Chưa cấu hình GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET trong Cloudflare Secrets. Hãy dùng đăng nhập Email bên cạnh.',
-      }, 501);
+      return Response.redirect(`${urlObj.origin}/?authError=google_unconfigured`, 302);
     }
     const state = randomToken(16);
-    const urlObj = new URL(request.url);
     const redirectUri = `${urlObj.origin}/api/auth/google/callback`;
     const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth'
       + `?client_id=${encodeURIComponent(env.GOOGLE_CLIENT_ID)}`
@@ -288,6 +305,7 @@ export async function handleAuthRoutes(request, env, path) {
       const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        signal: AbortSignal.timeout(12000),
         body: new URLSearchParams({
           code,
           client_id: env.GOOGLE_CLIENT_ID,
@@ -296,12 +314,31 @@ export async function handleAuthRoutes(request, env, path) {
           grant_type: 'authorization_code',
         }),
       });
+      if (!tokenRes.ok) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${url.origin}/?authError=google_token`, 'set-cookie': clearStateCookie },
+        });
+      }
       const tokData = await tokenRes.json();
+      if (!tokData?.access_token) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${url.origin}/?authError=google_token`, 'set-cookie': clearStateCookie },
+        });
+      }
       const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
         headers: { authorization: `Bearer ${tokData.access_token}` },
+        signal: AbortSignal.timeout(12000),
       });
+      if (!userRes.ok) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${url.origin}/?authError=google_userinfo`, 'set-cookie': clearStateCookie },
+        });
+      }
       const gUser = await userRes.json();
-      if (gUser.verified_email === false) {
+      if (gUser.verified_email !== true) {
         return new Response(null, {
           status: 302,
           headers: { location: `${url.origin}/?authError=google_unverified`, 'set-cookie': clearStateCookie },
@@ -334,7 +371,7 @@ export async function handleAuthRoutes(request, env, path) {
     const body = await request.json().catch(() => ({}));
     const { status, data } = await callStore(env, 'plan', { token, plan: body.plan });
     if (status !== 200) return jsonResponse({ error: data.error || 'Không thể nâng cấp gói.' }, status);
-    return jsonResponse({ user: data.user });
+    return jsonResponse({ user: attachAdminFlag(data.user, env) });
   }
 
   return jsonResponse({ error: 'Not found' }, 404);

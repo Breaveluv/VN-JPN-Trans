@@ -10,6 +10,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import vn.jpvn.translate.config.JpVnProperties;
@@ -26,13 +27,18 @@ public class DailyService {
 
     public record DailySession(boolean enabled, String roomUrl, String token, String message) {}
 
+    private record CachedRoom(String url, long expiresAtEpochSec) {}
+
     private final JpVnProperties properties;
     private final RestTemplate restTemplate;
-    private final Map<String, String> roomUrls = new ConcurrentHashMap<>();
+    private final Map<String, CachedRoom> roomUrls = new ConcurrentHashMap<>();
 
     public DailyService(JpVnProperties properties) {
         this.properties = properties;
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
+        rf.setConnectTimeout(4000);
+        rf.setReadTimeout(12000);
+        this.restTemplate = new RestTemplate(rf);
     }
 
     public boolean isEnabled() {
@@ -42,19 +48,21 @@ public class DailyService {
     public DailySession createSession(String roomCode) {
         if (!isEnabled()) {
             return new DailySession(false, "", "",
-                    "Chưa cấu hình DAILY_API_KEY. Thêm jpvn.daily.api-key trong application-local.properties để bật gọi video 2 người qua Daily.");
+                    "Chưa cấu hình DAILY_API_KEY. Thêm jpvn.daily.api-key trong application-local.properties để bật gọi video qua Daily.");
         }
 
         String normalized = RoomService.normalize(roomCode);
         String dailyRoomName = "jpvn-" + normalized.toLowerCase();
-        long exp = Instant.now().plusSeconds(7200).getEpochSecond();
+        long nowSec = Instant.now().getEpochSecond();
+        long exp = nowSec + 14400; // 4 giờ tương thích gói Business
 
         try {
-            String roomUrl = roomUrls.get(normalized);
+            CachedRoom cached = roomUrls.get(normalized);
+            String roomUrl = (cached != null && cached.expiresAtEpochSec() > nowSec + 300) ? cached.url() : null;
             if (roomUrl == null) {
                 roomUrl = ensureDailyRoom(dailyRoomName, exp);
                 if (roomUrl != null && !roomUrl.isBlank()) {
-                    roomUrls.put(normalized, roomUrl);
+                    roomUrls.put(normalized, new CachedRoom(roomUrl, exp));
                 }
             }
             if (roomUrl == null || roomUrl.isBlank()) {
@@ -64,7 +72,7 @@ public class DailyService {
             return new DailySession(true, roomUrl, token, "Sẵn sàng kết nối Daily.");
         } catch (Exception e) {
             log.warn("Daily API error for room {}: {}", normalized, e.getMessage());
-            return new DailySession(false, "", "", "Lỗi gọi Daily API: " + e.getMessage());
+            return new DailySession(false, "", "", "Không thể kết nối dịch vụ video Daily lúc này.");
         }
     }
 

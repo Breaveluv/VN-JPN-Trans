@@ -12,6 +12,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import vn.jpvn.translate.config.JpVnProperties;
@@ -41,10 +42,14 @@ public class TranslationService {
     private final JpVnProperties properties;
     private final RestTemplate restTemplate;
     private volatile boolean openAiAuthFailed = false;
+    private volatile long openAiRateLimitedUntilMs = 0L;
 
     public TranslationService(JpVnProperties properties) {
         this.properties = properties;
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
+        rf.setConnectTimeout(4000);
+        rf.setReadTimeout(15000);
+        this.restTemplate = new RestTemplate(rf);
     }
 
     public TranslationResult translate(String text, String sourceLang, String targetLang) {
@@ -63,7 +68,7 @@ public class TranslationService {
             return new TranslationResult("", src, dst, "empty", 0);
         }
 
-        if (properties.hasOpenAiKey() && !openAiAuthFailed) {
+        if (properties.hasOpenAiKey() && !openAiAuthFailed && System.currentTimeMillis() >= openAiRateLimitedUntilMs) {
             try {
                 String out = translateWithOpenAi(text, src, dst, safeTone);
                 if (!out.isBlank()) {
@@ -73,10 +78,12 @@ public class TranslationService {
                 }
             } catch (Exception e) {
                 String msg = e.getMessage() != null ? e.getMessage() : "";
-                if (msg.contains("401") || msg.contains("403") || msg.contains("429")) {
+                if (msg.contains("401") || msg.contains("403")) {
                     openAiAuthFailed = true;
+                } else if (msg.contains("429")) {
+                    openAiRateLimitedUntilMs = System.currentTimeMillis() + 60_000L;
                 }
-                log.warn("OpenAI translation failed, falling back to MyMemory: {}", msg);
+                log.warn("OpenAI translation failed, falling back: {}", msg);
             }
         }
 

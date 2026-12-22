@@ -3,8 +3,8 @@
   "short_name": "JP-VN AI",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0E1116",
-  "theme_color": "#0E1116",
+  "background_color": "#FDF8FA",
+  "theme_color": "#BE185D",
   "orientation": "portrait-primary",
   "description": "Phiên dịch hội thoại video thời gian thực 5 ngôn ngữ (Việt, Nhật, Anh, Hàn, Trung), luyện nói AI và dịch tài liệu."
 }

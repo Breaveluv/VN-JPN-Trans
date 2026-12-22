@@ -220,9 +220,17 @@
         card.querySelector('strong').textContent = g.name;
         card.querySelector('pre').textContent = g.content;
         card.querySelector('button').addEventListener('click', function () {
+          if (!confirm('Xóa bộ Glossary "' + g.name + '"?')) return;
           fetch('/api/me/glossaries?id=' + encodeURIComponent(g.id), { method: 'DELETE' })
-            .then(function (r) { return r.json(); })
-            .then(function (d) { renderGlossaries(d.glossaries || []); });
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+            .then(function (res) {
+              if (!res.ok) {
+                if (glossStatusMsg) glossStatusMsg.textContent = (res.data && res.data.error) || 'Không xóa được bộ Glossary.';
+                return;
+              }
+              renderGlossaries(res.data.glossaries || []);
+            })
+            .catch(function () { if (glossStatusMsg) glossStatusMsg.textContent = 'Lỗi kết nối khi xóa Glossary.'; });
         });
         glossaryListEl.appendChild(card);
       });
@@ -236,8 +244,10 @@
     }
 
     if (glossForm) {
+      var glossSaveBtn = document.getElementById('glossSaveBtn');
       glossForm.addEventListener('submit', function (e) {
         e.preventDefault();
+        if (glossSaveBtn) glossSaveBtn.disabled = true;
         fetch('/api/me/glossaries', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -253,7 +263,9 @@
             glossContentInput.value = '';
             if (glossStatusMsg) glossStatusMsg.textContent = '✓ Đã lưu bộ Glossary!';
             renderGlossaries(res.data.glossaries || []);
-          });
+          })
+          .catch(function () { if (glossStatusMsg) glossStatusMsg.textContent = 'Lỗi kết nối khi lưu Glossary.'; })
+          .finally(function () { if (glossSaveBtn) glossSaveBtn.disabled = false; });
       });
     }
     var historyPdfBtn = document.getElementById('historyModalPdfBtn');

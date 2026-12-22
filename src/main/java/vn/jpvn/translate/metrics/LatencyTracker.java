@@ -31,10 +31,12 @@ public class LatencyTracker {
     public void record(String roomCode, boolean provisional, long latencyMs) {
         if (roomCode == null || latencyMs < 0) return;
         Map<String, List<Long>> store = provisional ? provisionalByRoom : finalByRoom;
-        store.computeIfAbsent(roomCode, k -> new ArrayList<>());
-        List<Long> list = store.get(roomCode);
+        List<Long> list = store.computeIfAbsent(roomCode, k -> new ArrayList<>());
         synchronized (list) {
             list.add(latencyMs);
+            if (list.size() > 500) {
+                list.remove(0);
+            }
         }
     }
 

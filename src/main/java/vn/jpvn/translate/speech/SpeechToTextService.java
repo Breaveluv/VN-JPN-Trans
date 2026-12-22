@@ -9,6 +9,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
@@ -29,14 +30,18 @@ public class SpeechToTextService {
     private final JpVnProperties properties;
     private final RestTemplate restTemplate;
     private volatile boolean authFailed = false;
+    private volatile long rateLimitedUntilMs = 0L;
 
     public SpeechToTextService(JpVnProperties properties) {
         this.properties = properties;
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
+        rf.setConnectTimeout(4000);
+        rf.setReadTimeout(20000);
+        this.restTemplate = new RestTemplate(rf);
     }
 
     public boolean isCloudAsrConfigured() {
-        return properties.hasOpenAiKey() && !authFailed;
+        return properties.hasOpenAiKey() && !authFailed && System.currentTimeMillis() >= rateLimitedUntilMs;
     }
 
     public TranscriptResult transcribe(byte[] audioBytes, String filename, String langHint) throws IOException {
@@ -90,13 +95,16 @@ public class SpeechToTextService {
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - start;
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            if (msg.contains("401") || msg.contains("403") || msg.contains("429")) {
+            if (msg.contains("401") || msg.contains("403")) {
                 authFailed = true;
-                log.warn("Whisper ASR auth/quota failed ({}ms): {} -> disabling cloud ASR and falling back to browser Speech API", elapsed, msg);
+                log.warn("Whisper ASR auth failed ({}ms): {} -> disabling cloud ASR", elapsed, msg);
+            } else if (msg.contains("429")) {
+                rateLimitedUntilMs = System.currentTimeMillis() + 60_000L;
+                log.warn("Whisper ASR rate-limited ({}ms): pausing cloud ASR for 60s", elapsed);
             } else {
                 log.warn("Whisper ASR failed after {}ms: {}", elapsed, msg);
             }
-            throw new IOException("Lỗi gọi API nhận dạng giọng nói: " + msg, e);
+            throw new IOException("Dịch vụ nhận dạng giọng nói tạm thời không khả dụng.", e);
         }
     }
 }

@@ -94,7 +94,8 @@
             return;
           }
           fetchOverview();
-        });
+        })
+        .catch(function () { alert('Lỗi kết nối máy chủ khi đóng phòng.'); });
     }
 
     function fetchOverview() {
@@ -103,6 +104,8 @@
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
         .then(function (res) {
           if (!res.ok) {
+            board.classList.add('hidden');
+            form.classList.remove('hidden');
             errEl.textContent = (res.data && res.data.error) || 'Sai ADMIN_KEY hoặc chưa đăng nhập tài khoản Admin.';
             errEl.classList.remove('hidden');
             sessionStorage.removeItem('jpvn.adminKey');
@@ -144,6 +147,9 @@
             card.querySelector('button').addEventListener('click', function () { closeRoomAsAdmin(rm.code); });
             roomsList.appendChild(card);
           });
+        })
+        .catch(function () {
+          statUpdated.textContent = 'Mất kết nối tạm thời…';
         });
     }
 

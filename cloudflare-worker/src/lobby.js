@@ -53,6 +53,7 @@ export async function handleLobby(hub, request, path) {
     if (entry) {
       entry.plan = body.plan || entry.plan;
       entry.durationLimitMinutes = body.durationLimitMinutes || entry.durationLimitMinutes;
+      if (body.maxParticipants) entry.maxParticipants = Number(body.maxParticipants) || entry.maxParticipants;
       await storage.put('lobbyRooms', map);
     }
     return jsonResponse({ ok: true });

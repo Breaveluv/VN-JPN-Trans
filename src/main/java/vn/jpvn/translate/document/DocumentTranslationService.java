@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.openxml4j.util.ZipSecureFile;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
@@ -44,6 +47,13 @@ public class DocumentTranslationService {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentTranslationService.class);
     public static final long RETENTION_MINUTES = 15L;
+    private static final int MAX_SEGMENTS = 1000;
+    private static final int MAX_TEMP_FILES = 100;
+
+    static {
+        // Chặn zip-bomb trên file Office (.docx / .xlsx)
+        ZipSecureFile.setMinInflateRatio(0.05);
+    }
 
     public record TranslatedFile(
             String id,
@@ -77,6 +87,16 @@ public class DocumentTranslationService {
             String sourceLang,
             String targetLang,
             String glossaryText) throws IOException {
+        return translateDocument(inputBytes, filename, sourceLang, targetLang, glossaryText, "polite");
+    }
+
+    public TranslationSummary translateDocument(
+            byte[] inputBytes,
+            String filename,
+            String sourceLang,
+            String targetLang,
+            String glossaryText,
+            String tone) throws IOException {
         if (inputBytes == null || inputBytes.length == 0) {
             throw new IllegalArgumentException("File tải lên bị rỗng.");
         }
@@ -86,6 +106,7 @@ public class DocumentTranslationService {
         String dst = (targetLang == null || targetLang.isBlank())
                 ? LanguageDetector.opposite(src)
                 : LanguageDetector.normalize(targetLang);
+        String safeTone = TranslationService.normalizeTone(tone);
 
         Map<String, String> glossary = parseGlossary(glossaryText);
         int[] counters = new int[]{0, 0}; // [translatedSegments, glossaryHits]
@@ -95,20 +116,20 @@ public class DocumentTranslationService {
         String contentType;
 
         if (lower.endsWith(".docx")) {
-            outputBytes = translateDocx(inputBytes, src, dst, glossary, counters);
+            outputBytes = translateDocx(inputBytes, src, dst, safeTone, glossary, counters);
             outputName = appendSuffix(safeName, "_" + dst);
             contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         } else if (lower.endsWith(".xlsx")) {
-            outputBytes = translateXlsx(inputBytes, src, dst, glossary, counters);
+            outputBytes = translateXlsx(inputBytes, src, dst, safeTone, glossary, counters);
             outputName = appendSuffix(safeName, "_" + dst);
             contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         } else if (lower.endsWith(".pdf")) {
-            outputBytes = translatePdfToDocx(inputBytes, src, dst, glossary, counters);
+            outputBytes = translatePdfToDocx(inputBytes, src, dst, safeTone, glossary, counters);
             outputName = replaceExtension(safeName, "_" + dst + ".docx");
             contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         } else if (lower.endsWith(".txt")) {
             String raw = new String(inputBytes, StandardCharsets.UTF_8);
-            String translated = translateLines(raw, src, dst, glossary, counters);
+            String translated = translateLines(raw, src, dst, safeTone, glossary, counters);
             outputBytes = translated.getBytes(StandardCharsets.UTF_8);
             outputName = appendSuffix(safeName, "_" + dst);
             contentType = "text/plain; charset=UTF-8";
@@ -116,6 +137,9 @@ public class DocumentTranslationService {
             throw new IllegalArgumentException("Định dạng chưa hỗ trợ. Vui lòng tải lên .docx, .xlsx, .pdf hoặc .txt.");
         }
 
+        if (tempStore.size() >= MAX_TEMP_FILES) {
+            purgeExpiredFiles();
+        }
         String id = UUID.randomUUID().toString();
         Instant now = Instant.now();
         Instant expires = now.plus(Duration.ofMinutes(RETENTION_MINUTES));
@@ -176,17 +200,17 @@ public class DocumentTranslationService {
     }
 
     private byte[] translateDocx(
-            byte[] bytes, String src, String dst, Map<String, String> glossary, int[] counters) throws IOException {
+            byte[] bytes, String src, String dst, String tone, Map<String, String> glossary, int[] counters) throws IOException {
         try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(bytes));
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (XWPFParagraph p : doc.getParagraphs()) {
-                translateParagraphInPlace(p, src, dst, glossary, counters);
+                translateParagraphInPlace(p, src, dst, tone, glossary, counters);
             }
             for (XWPFTable table : doc.getTables()) {
                 for (XWPFTableRow row : table.getRows()) {
                     for (XWPFTableCell cell : row.getTableCells()) {
                         for (XWPFParagraph p : cell.getParagraphs()) {
-                            translateParagraphInPlace(p, src, dst, glossary, counters);
+                            translateParagraphInPlace(p, src, dst, tone, glossary, counters);
                         }
                     }
                 }
@@ -197,24 +221,36 @@ public class DocumentTranslationService {
     }
 
     private void translateParagraphInPlace(
-            XWPFParagraph paragraph, String src, String dst, Map<String, String> glossary, int[] counters) {
+            XWPFParagraph paragraph, String src, String dst, String tone, Map<String, String> glossary, int[] counters) {
         String text = paragraph.getText();
         if (text == null || text.isBlank()) return;
-        String translated = translateSegmentWithGlossary(text, src, dst, glossary, counters);
+        String translated = translateSegmentWithGlossary(text, src, dst, tone, glossary, counters);
         List<XWPFRun> runs = paragraph.getRuns();
         if (runs == null || runs.isEmpty()) {
             paragraph.createRun().setText(translated);
             return;
         }
-        // Giữ nguyên định dạng của run đầu tiên và xóa phần thừa để không vỡ bố cục
-        runs.get(0).setText(translated, 0);
-        for (int i = runs.size() - 1; i >= 1; i--) {
-            paragraph.removeRun(i);
+        // Chỉ thay thế nội dung các run văn bản, giữ nguyên các run chứa ảnh/hình vẽ nhúng
+        boolean placed = false;
+        for (int i = runs.size() - 1; i >= 0; i--) {
+            XWPFRun run = runs.get(i);
+            boolean hasMedia = !run.getEmbeddedPictures().isEmpty()
+                    || (run.getCTR() != null && run.getCTR().sizeOfDrawingArray() > 0);
+            if (hasMedia) continue;
+            if (!placed) {
+                run.setText(translated, 0);
+                placed = true;
+            } else {
+                paragraph.removeRun(i);
+            }
+        }
+        if (!placed) {
+            paragraph.createRun().setText(translated);
         }
     }
 
     private byte[] translateXlsx(
-            byte[] bytes, String src, String dst, Map<String, String> glossary, int[] counters) throws IOException {
+            byte[] bytes, String src, String dst, String tone, Map<String, String> glossary, int[] counters) throws IOException {
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes));
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (int s = 0; s < wb.getNumberOfSheets(); s++) {
@@ -224,7 +260,7 @@ public class DocumentTranslationService {
                         if (cell.getCellType() == CellType.STRING) {
                             String val = cell.getStringCellValue();
                             if (val != null && !val.isBlank()) {
-                                cell.setCellValue(translateSegmentWithGlossary(val, src, dst, glossary, counters));
+                                cell.setCellValue(translateSegmentWithGlossary(val, src, dst, tone, glossary, counters));
                             }
                         }
                     }
@@ -236,12 +272,12 @@ public class DocumentTranslationService {
     }
 
     private byte[] translatePdfToDocx(
-            byte[] bytes, String src, String dst, Map<String, String> glossary, int[] counters) throws IOException {
+            byte[] bytes, String src, String dst, String tone, Map<String, String> glossary, int[] counters) throws IOException {
         try (PDDocument pdf = Loader.loadPDF(bytes);
              XWPFDocument doc = new XWPFDocument();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             PDFTextStripper stripper = new PDFTextStripper();
-            int pages = pdf.getNumberOfPages();
+            int pages = Math.min(pdf.getNumberOfPages(), 50);
             for (int page = 1; page <= pages; page++) {
                 stripper.setStartPage(page);
                 stripper.setEndPage(page);
@@ -255,7 +291,7 @@ public class DocumentTranslationService {
                 for (String line : pageText.split("\\r?\\n")) {
                     if (line.isBlank()) continue;
                     XWPFParagraph p = doc.createParagraph();
-                    p.createRun().setText(translateSegmentWithGlossary(line.trim(), src, dst, glossary, counters));
+                    p.createRun().setText(translateSegmentWithGlossary(line.trim(), src, dst, tone, glossary, counters));
                 }
             }
             doc.write(out);
@@ -264,13 +300,13 @@ public class DocumentTranslationService {
     }
 
     private String translateLines(
-            String raw, String src, String dst, Map<String, String> glossary, int[] counters) {
+            String raw, String src, String dst, String tone, Map<String, String> glossary, int[] counters) {
         StringBuilder sb = new StringBuilder();
         String[] lines = raw.split("\\r?\\n", -1);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             if (!line.isBlank()) {
-                sb.append(translateSegmentWithGlossary(line, src, dst, glossary, counters));
+                sb.append(translateSegmentWithGlossary(line, src, dst, tone, glossary, counters));
             }
             if (i < lines.length - 1) sb.append("\n");
         }
@@ -278,21 +314,30 @@ public class DocumentTranslationService {
     }
 
     private String translateSegmentWithGlossary(
-            String text, String src, String dst, Map<String, String> glossary, int[] counters) {
+            String text, String src, String dst, String tone, Map<String, String> glossary, int[] counters) {
+        if (counters[0] >= MAX_SEGMENTS) {
+            throw new IllegalArgumentException("Tài liệu vượt quá giới hạn " + MAX_SEGMENTS + " đoạn/ô mỗi lần dịch. Vui lòng chia nhỏ file.");
+        }
         counters[0]++;
         String working = text;
         Map<String, String> placeholders = new LinkedHashMap<>();
         int idx = 0;
-        for (Map.Entry<String, String> entry : glossary.entrySet()) {
+        List<Map.Entry<String, String>> entries = new ArrayList<>(glossary.entrySet());
+        entries.sort(Comparator.comparingInt((Map.Entry<String, String> e) -> e.getKey().length()).reversed());
+        for (Map.Entry<String, String> entry : entries) {
             String term = entry.getKey();
-            if (working.toLowerCase().contains(term.toLowerCase())) {
+            java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                    java.util.regex.Pattern.quote(term),
+                    java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+            java.util.regex.Matcher matcher = p.matcher(working);
+            if (matcher.find()) {
                 String token = "__GLOSS_" + (idx++) + "__";
-                working = working.replaceAll("(?i)" + java.util.regex.Pattern.quote(term), token);
+                working = matcher.replaceAll(java.util.regex.Matcher.quoteReplacement(token));
                 placeholders.put(token, entry.getValue());
                 counters[1]++;
             }
         }
-        String translated = translationService.translate(working, src, dst).translatedText();
+        String translated = translationService.translate(working, src, dst, tone).translatedText();
         for (Map.Entry<String, String> ph : placeholders.entrySet()) {
             translated = translated.replace(ph.getKey(), ph.getValue());
         }

@@ -80,7 +80,19 @@ class SecurityAndAccountTest {
         assertFalse(rooms.isValidJoinToken(r.code(), "fake-token"));
         String token = rooms.issueJoinToken(r.code());
         assertTrue(rooms.isValidJoinToken(r.code(), token));
+        String readToken = rooms.issuePostMeetingReadToken(r.code());
         rooms.end(r.code());
         assertFalse(rooms.isValidJoinToken(r.code(), token));
+        assertTrue(rooms.isValidTranscriptReadToken(r.code(), readToken));
+        assertFalse(rooms.isValidTranscriptReadToken(r.code(), "invalid"));
+    }
+
+    @Test
+    void rejectsBlankClientIdOnParticipantEntry() {
+        RoomService rooms = new RoomService();
+        Room r = rooms.create("Tiếng Việt", "Nam", "", "free", 15);
+        assertFalse(rooms.tryEnterParticipant(r.code(), null));
+        assertFalse(rooms.tryEnterParticipant(r.code(), "   "));
+        assertEquals(0, rooms.participantCount(r.code()));
     }
 }

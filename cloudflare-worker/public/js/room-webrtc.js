@@ -6,6 +6,7 @@ window.createRoomRtcController = function (opts) {
   var sendSignal = opts.sendSignal;
   var getLocalStreams = opts.getLocalStreams;
   var stopCam = opts.stopCam;
+  var stopMic = opts.stopMic;
   var showAlert = opts.showAlert;
   var clearAlert = opts.clearAlert;
 
@@ -112,6 +113,15 @@ window.createRoomRtcController = function (opts) {
     return rtcPc;
   }
 
+  function clearVideoTrack() {
+    if (!rtcPc) return;
+    rtcPc.getSenders().forEach(function (s) {
+      if (s.track && s.track.kind === 'video') {
+        s.replaceTrack(null).catch(function () {});
+      }
+    });
+  }
+
   function startOfferNegotiation() {
     if (isMakingOffer) return;
     var pc = ensurePeerConnection();
@@ -210,7 +220,9 @@ window.createRoomRtcController = function (opts) {
             return;
           }
           return loadDailyScript().then(function () {
+            closeRtc();
             if (stopCam) stopCam();
+            if (stopMic) stopMic();
             localStage.classList.add('hidden');
             dailyStage.classList.remove('hidden');
             dailyFrame = window.DailyIframe.createFrame(dailyStage, {
@@ -233,6 +245,7 @@ window.createRoomRtcController = function (opts) {
   return {
     startOfferNegotiation: startOfferNegotiation,
     handleSignal: handleSignal,
+    clearVideoTrack: clearVideoTrack,
     closeRtc: closeRtc,
     stopDaily: stopDaily
   };

@@ -202,10 +202,11 @@
           history: history
         })
       })
-        .then(function (r) { return r.json(); })
-        .then(function (res) {
-          if (res.error) {
-            statusEl.textContent = res.error;
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (resp) {
+          var res = resp.data || {};
+          if (!resp.ok || res.error) {
+            statusEl.textContent = res.error || 'AI không phản hồi được lúc này.';
             return;
           }
           var outText = res.replyTarget || res.replyJa || '';
@@ -229,6 +230,8 @@
     });
 
     resetBtn.addEventListener('click', function () {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (listening && recognition) { try { recognition.stop(); } catch (_) {} }
       history = [];
       logEl.innerHTML = '<div class="cap-empty" style="padding:20px">Đã làm mới cuộc trò chuyện. Hãy nói hoặc nhập câu chào để bắt đầu!</div>';
       statusEl.textContent = 'Đã làm mới';
@@ -244,6 +247,7 @@
         recognition.stop();
         return;
       }
+      var sentFromSpeech = false;
       recognition = new SpeechRec();
       recognition.lang = micLangSelect.value || 'vi-VN';
       recognition.interimResults = true;
@@ -264,6 +268,7 @@
         }
         textInput.value = transcript;
         if (isFinal && transcript.trim()) {
+          sentFromSpeech = true;
           textInput.value = '';
           sendMessage(transcript.trim());
         }
@@ -273,6 +278,11 @@
         listening = false;
         micBtn.classList.remove('live-on');
         micText.textContent = '🎤 Bấm để nói với AI';
+        if (!sentFromSpeech && textInput.value.trim()) {
+          var pending = textInput.value.trim();
+          textInput.value = '';
+          sendMessage(pending);
+        }
       };
       recognition.start();
     });

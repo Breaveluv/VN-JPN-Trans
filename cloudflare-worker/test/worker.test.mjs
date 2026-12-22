@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeCode, normalizeLang, detectLang, parseGlossary,
+  normalizeCode, isValidRoomCode, normalizeLang, detectLang, parseGlossary,
   normalizePlan, resolveDurationMinutes, hashRoomPassword,
   hashUserPassword, safeEqual, readCookie, validateAiText,
 } from '../src/utils.js';
 import { RoomHub } from '../src/room-hub.js';
 import { normalizeTone, translateText, converseWithAi } from '../src/ai.js';
-import { isAdminEmail } from '../src/accounts.js';
+import { isAdminEmail, effectivePlanForUser } from '../src/accounts.js';
 
 function createMockHub() {
   const store = new Map();
@@ -413,4 +413,115 @@ test('Kiểm tra bảo mật: /upgrade cần hostToken, /leave & /metrics cần 
     method: 'POST',
     body: JSON.stringify({ orderId: bill.order.orderId, expectedEmail: 'owner@example.com' }),
   }))).status, 200);
+});
+
+test('Regression: Khách rời phòng không đóng phòng của chủ, kick thu hồi joinTokens, history giữ biên bản', async () => {
+  const { hub, store, sockets } = createMockHub();
+  const init = await (await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'REG1-0001', language: 'Tiếng Việt', hostName: 'Host', password: '', plan: 'pro', durationLimitMinutes: 60 }),
+  }))).json();
+
+  // Giả lập có 1 socket chủ phòng vẫn đang mở
+  const hostWs = { send() {}, close() {}, deserializeAttachment: () => ({ role: 'host' }) };
+  const guestWs = { closed: false, send() {}, close() { this.closed = true; }, deserializeAttachment: () => ({ role: 'guest' }) };
+  sockets.push(hostWs, guestWs);
+
+  const guestVerify = await (await hub.fetch(new Request('https://room/verify', { method: 'POST', body: '{}' }))).json();
+  assert.ok(guestVerify.token);
+
+  // Khách bấm rời phòng (không có closeRoom) khi chủ phòng vẫn còn socket -> KHÔNG được đóng phòng
+  const guestLeave = await (await hub.fetch(new Request(`https://room/leave?token=${guestVerify.token}`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  }))).json();
+  assert.equal(guestLeave.closed, false);
+  assert.equal(store.get('roomInfo').active, true);
+
+  // Chủ phòng bấm Kick -> đóng socket khách và thu hồi joinTokens của khách
+  const kickRes = await hub.fetch(new Request(`https://room/moderate?token=${init.hostToken}`, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'kick' }),
+  }));
+  assert.equal(kickRes.status, 200);
+  assert.equal(guestWs.closed, true);
+  // Token khách cũ phải bị từ chối 401 ngay sau khi kick
+  const kickedTranscript = await hub.fetch(new Request(`https://room/transcript.txt?token=${guestVerify.token}`));
+  assert.equal(kickedTranscript.status, 401);
+
+  // /acct-history-add không được ghi đè mất biên bản AI khi /leave gọi lại sau đó
+  const reg = await (await hub.fetch(new Request('https://room/acct-register', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'keephist@example.com', name: 'Nam', password: 'password123' }),
+  }))).json();
+  await hub.fetch(new Request('https://room/acct-history-add', {
+    method: 'POST',
+    body: JSON.stringify({
+      token: reg.token,
+      item: { code: 'REG1-0001', title: 'Họp kế hoạch', summaryVi: 'Tóm tắt AI', markdown: '# Biên bản', transcriptCount: 5 },
+    }),
+  }));
+  await hub.fetch(new Request('https://room/acct-history-add', {
+    method: 'POST',
+    body: JSON.stringify({
+      token: reg.token,
+      item: { code: 'REG1-0001', durationSeconds: 420, transcriptCount: 6 },
+    }),
+  }));
+  const listData = await (await hub.fetch(new Request('https://room/acct-history-list', {
+    method: 'POST',
+    body: JSON.stringify({ token: reg.token }),
+  }))).json();
+  assert.equal(listData.history.length, 1);
+  assert.equal(listData.history[0].summaryVi, 'Tóm tắt AI');
+  assert.equal(listData.history[0].markdown, '# Biên bản');
+  assert.equal(listData.history[0].durationSeconds, 420);
+  assert.equal(listData.history[0].transcriptCount, 6);
+});
+
+test('Regression: Thanh toán kiểm tra số tiền + idempotency, hết hạn gói, isValidRoomCode và readCookie an toàn', async () => {
+  assert.equal(isValidRoomCode('ABCD-1234'), true);
+  assert.equal(isValidRoomCode('__USERS__'), false);
+  assert.equal(isValidRoomCode('__LOBBY__'), false);
+  assert.equal(isValidRoomCode('bad'), false);
+
+  // Cookie hỏng URI không được ném lỗi
+  const badCookieReq = { headers: new Headers({ cookie: 'jpvn_session=%E0%A4%A' }) };
+  assert.equal(readCookie(badCookieReq, 'jpvn_session'), '');
+
+  // Gói hết hạn tự động hạ về free
+  assert.equal(effectivePlanForUser({ plan: 'pro', planExpiresAt: Date.now() - 1000 }), 'free');
+  assert.equal(effectivePlanForUser({ plan: 'pro', planExpiresAt: Date.now() + 60000 }), 'pro');
+
+  // Webhook verifyAmount chặn chuyển thiếu tiền và chặn replay cộng thêm 30 ngày
+  const { hub, store } = createMockHub();
+  await hub.fetch(new Request('https://room/acct-oauth-upsert', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'pay@example.com', name: 'Payer' }),
+  }));
+  const bill = await (await hub.fetch(new Request('https://room/bill-create', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'pay@example.com', plan: 'pro' }),
+  }))).json();
+
+  const underpaid = await hub.fetch(new Request('https://room/bill-complete', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: bill.order.orderId, verifyAmount: true, paidAmount: 1000 }),
+  }));
+  assert.equal(underpaid.status, 400);
+
+  const okPay = await hub.fetch(new Request('https://room/bill-complete', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: bill.order.orderId, verifyAmount: true, paidAmount: bill.order.amount }),
+  }));
+  assert.equal(okPay.status, 200);
+  const firstExp = store.get('user:pay@example.com').planExpiresAt;
+
+  // Replay webhook cùng mã đơn không được kéo dài thêm hạn
+  const replay = await (await hub.fetch(new Request('https://room/bill-complete', {
+    method: 'POST',
+    body: JSON.stringify({ orderId: bill.order.orderId, verifyAmount: true, paidAmount: bill.order.amount }),
+  }))).json();
+  assert.equal(replay.alreadyPaid, true);
+  assert.equal(store.get('user:pay@example.com').planExpiresAt, firstExp);
 });

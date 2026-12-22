@@ -14,18 +14,26 @@
   }
 
   var selfIsJp = roomRoot.getAttribute('data-self-jp') === 'true';
-  var selfLangCode = selfIsJp ? 'ja' : 'vi';
-  var targetLangCode = selfIsJp ? 'vi' : 'ja';
+  var selfLangCode = roomRoot.getAttribute('data-self-lang-code') || (selfIsJp ? 'ja' : 'vi');
+  var targetLangCode = roomRoot.getAttribute('data-target-lang-code') || (selfLangCode === 'vi' ? 'ja' : 'vi');
   var selfLangSelect = document.getElementById('selfLangSelect');
   var targetLangSelect = document.getElementById('targetLangSelect');
+  var toneSelect = document.getElementById('toneSelect');
   var roomFullModal = document.getElementById('roomFullModal');
   if (selfLangSelect) {
     selfLangSelect.value = selfLangCode;
     selfLangSelect.addEventListener('change', function () {
       selfLangCode = selfLangSelect.value || 'vi';
+      selfIsJp = selfLangCode === 'ja';
       if (targetLangCode === selfLangCode) {
         targetLangCode = selfLangCode === 'vi' ? 'ja' : 'vi';
         if (targetLangSelect) targetLangSelect.value = targetLangCode;
+      }
+      if (recognition) {
+        var oldRec = recognition;
+        recognition = null;
+        try { oldRec.stop(); } catch (e) {}
+        setTimeout(function () { if (audioStream) startBrowserSpeechRecognition(); }, 250);
       }
     });
   }
@@ -233,16 +241,19 @@
           var base = a.getAttribute('href').split('?')[0];
           a.setAttribute('href', base + '?token=' + encodeURIComponent(roomToken));
         });
+        connectStomp();
       }
     })
     .catch(function () {});
 
   window.addEventListener('beforeunload', function () {
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(
-        '/api/rooms/' + encodeURIComponent(roomCode) + '/presence',
-        new Blob([JSON.stringify({ clientId: clientId, leaving: true })], { type: 'application/json' })
-      );
+    if (roomToken) {
+      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/presence', {
+        method: 'POST',
+        headers: roomHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ clientId: clientId, leaving: true }),
+        keepalive: true
+      }).catch(function () {});
     }
   });
   var rtcPc = null;
@@ -367,7 +378,8 @@
     }
 
     stompSocket.onopen = function () {
-      stompSocket.send('CONNECT\naccept-version:1.2\nhost:' + window.location.host + '\n\n\0');
+      var tokHeader = roomToken ? ('X-Room-Token:' + roomToken + '\n') : '';
+      stompSocket.send('CONNECT\naccept-version:1.2\nhost:' + window.location.host + '\n' + tokHeader + '\n\0');
     };
 
     stompSocket.onmessage = function (ev) {
@@ -380,8 +392,9 @@
             wsStatus.textContent = 'WS: Đã kết nối';
             wsStatus.classList.add('ok');
           }
-          stompSocket.send('SUBSCRIBE\nid:sub-room\ndestination:/topic/rooms/' + roomCode + '/subtitles\n\n\0');
-          stompSocket.send('SUBSCRIBE\nid:sub-rtc\ndestination:/topic/rooms/' + roomCode + '/rtc\n\n\0');
+          var tokHeader = roomToken ? ('X-Room-Token:' + roomToken + '\n') : '';
+          stompSocket.send('SUBSCRIBE\nid:sub-room\ndestination:/topic/rooms/' + roomCode + '/subtitles\n' + tokHeader + '\n\0');
+          stompSocket.send('SUBSCRIBE\nid:sub-rtc\ndestination:/topic/rooms/' + roomCode + '/rtc\n' + tokHeader + '\n\0');
           sendRtcSignal({ type: 'rtc-ready' });
         } else if (frame.indexOf('MESSAGE') === 0) {
           var bodyIdx = frame.indexOf('\n\n');
@@ -409,7 +422,7 @@
     };
   }
 
-  connectStomp();
+  if (roomToken) connectStomp();
 
   // Sao chép mã phòng
   if (copyCodeBtn) {
@@ -551,7 +564,8 @@
     if (!stompSocket || stompSocket.readyState !== WebSocket.OPEN) return;
     msg.senderId = clientId;
     var payload = JSON.stringify(msg);
-    stompSocket.send('SEND\ndestination:/app/rooms/' + roomCode + '/rtc\ncontent-type:application/json\n\n' + payload + '\0');
+    var tokHeader = roomToken ? ('X-Room-Token:' + roomToken + '\n') : '';
+    stompSocket.send('SEND\ndestination:/app/rooms/' + roomCode + '/rtc\ncontent-type:application/json\n' + tokHeader + '\n' + payload + '\0');
   }
 
   function clearRemoteVideo() {
@@ -695,8 +709,10 @@
     var empty = captionsList.querySelector('.cap-empty');
     if (empty) empty.remove();
 
-    var row = ev.utteranceId
-      ? captionsList.querySelector('.cap-row[data-utterance-id="' + ev.utteranceId + '"]')
+    var safeId = ev.utteranceId ? String(ev.utteranceId) : '';
+    var escId = (safeId && window.CSS && CSS.escape) ? CSS.escape(safeId) : safeId.replace(/["\\]/g, '\\$&');
+    var row = safeId
+      ? captionsList.querySelector('.cap-row[data-utterance-id="' + escId + '"]')
       : null;
 
     if (!row) {
@@ -762,6 +778,7 @@
         speaker: displayName || 'Bạn',
         langHint: selfLangCode,
         targetLang: targetLangCode,
+        tone: toneSelect ? toneSelect.value : 'polite',
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
       })
@@ -917,6 +934,8 @@
     form.append('audio', blob, 'chunk-' + Date.now() + '.webm');
     form.append('speaker', displayName || 'Bạn');
     form.append('langHint', selfLangCode);
+    form.append('targetLang', targetLangCode);
+    form.append('tone', toneSelect ? toneSelect.value : 'polite');
     form.append('utteranceId', genId());
 
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', {
@@ -926,16 +945,20 @@
     })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
+        if (!data) return;
         chunksSent++;
         updateChunkCount();
-        if (data && data.fallbackToBrowserAsr) {
+        if (data.fallbackToBrowserAsr) {
           cloudAsrEnabled = false;
+          if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
+          if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (e) {}
+          mediaRecorder = null;
           if (data.warning) {
             showAlert(data.warning);
           }
           if (audioStream && !recognition) {
             startBrowserSpeechRecognition();
-            if (micStateLabel) micStateLabel.textContent = 'Đang nghe (' + (selfIsJp ? 'ja-JP' : 'vi-VN') + ')';
+            if (micStateLabel) micStateLabel.textContent = 'Đang nghe (' + (SPEECH_LOCALE[selfLangCode] || 'vi-VN') + ')';
           }
         }
       })
@@ -996,7 +1019,7 @@
           // Hiện ngay câu đang nói (0ms) để người dùng thấy micro đã bắt giọng nói
           renderSubtitleEvent({
             utteranceId: activeUtteranceId,
-            speaker: 'Bạn',
+            speaker: displayName || 'Bạn',
             sourceLang: selfLangCode,
             targetLang: targetLangCode,
             originalText: interim.trim(),
@@ -1015,7 +1038,7 @@
           activeUtteranceId = null;
           renderSubtitleEvent({
             utteranceId: id,
-            speaker: 'Bạn',
+            speaker: displayName || 'Bạn',
             sourceLang: selfLangCode,
             targetLang: targetLangCode,
             originalText: finalText.trim(),
@@ -1135,8 +1158,11 @@
             src.connect(analyser);
             animateWave();
           }
-          startChunkRecording(stream);
-          startBrowserSpeechRecognition();
+          if (cloudAsrEnabled) {
+            startChunkRecording(stream);
+          } else {
+            startBrowserSpeechRecognition();
+          }
           startOfferNegotiation();
 
           if (liveBadge) liveBadge.classList.add('is-live');
@@ -1157,6 +1183,11 @@
     if (videoStream) {
       videoStream.getTracks().forEach(function (t) { t.stop(); });
       videoStream = null;
+    }
+    if (rtcPc) {
+      rtcPc.getSenders().forEach(function (s) {
+        if (s.track && s.track.kind === 'video') s.replaceTrack(null).catch(function () {});
+      });
     }
     if (localVideo) {
       localVideo.srcObject = null;

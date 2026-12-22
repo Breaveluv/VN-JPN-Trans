@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -24,11 +25,15 @@ public class RoomService {
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     public static final int MAX_PARTICIPANTS = 2;
+    private static final long POST_MEETING_READ_TTL_MS = 15L * 60 * 1000;
+
+    private record ExpiringToken(String token, long expiresAtMs) {}
 
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> roomParticipants = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> roomTokens = new ConcurrentHashMap<>();
+    private final Map<String, ExpiringToken> endedTranscriptTokens = new ConcurrentHashMap<>();
     private final RoomRepository roomRepository;
 
     public RoomService() {
@@ -117,7 +122,9 @@ public class RoomService {
 
     public List<Room> listActive() {
         return rooms.values().stream()
-                .sorted(Comparator.comparing(Room::createdAt).reversed())
+                .filter(r -> !r.isExpired())
+                .sorted(Comparator.comparing(
+                        (Room r) -> r.createdAt() != null ? r.createdAt() : Instant.EPOCH).reversed())
                 .toList();
     }
 
@@ -133,7 +140,7 @@ public class RoomService {
 
     public boolean tryEnterParticipant(String code, String clientId) {
         String normalized = normalize(code);
-        if (clientId == null || clientId.isBlank()) return true;
+        if (clientId == null || clientId.isBlank()) return false;
         Set<String> set = roomParticipants.computeIfAbsent(normalized, k -> ConcurrentHashMap.newKeySet());
         synchronized (set) {
             if (set.contains(clientId)) return true;
@@ -169,6 +176,45 @@ public class RoomService {
         if (token == null || token.isBlank()) return false;
         Set<String> set = roomTokens.get(normalize(code));
         return set != null && set.contains(token);
+    }
+
+    /** Cấp token chỉ đọc transcript tạm thời (15 phút) sau khi phòng đóng để màn hình ended.html tải được .txt. */
+    public String issuePostMeetingReadToken(String code) {
+        String normalized = normalize(code);
+        byte[] bytes = new byte[18];
+        random.nextBytes(bytes);
+        String token = HexFormat.of().formatHex(bytes);
+        endedTranscriptTokens.put(normalized, new ExpiringToken(token, System.currentTimeMillis() + POST_MEETING_READ_TTL_MS));
+        return token;
+    }
+
+    public boolean isValidTranscriptReadToken(String code, String token) {
+        if (isValidJoinToken(code, token)) return true;
+        if (token == null || token.isBlank()) return false;
+        String normalized = normalize(code);
+        ExpiringToken entry = endedTranscriptTokens.get(normalized);
+        if (entry == null) return false;
+        if (entry.expiresAtMs() < System.currentTimeMillis()) {
+            endedTranscriptTokens.remove(normalized);
+            return false;
+        }
+        return MessageDigest.isEqual(
+                entry.token().getBytes(StandardCharsets.UTF_8),
+                token.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Scheduled(fixedRate = 300_000)
+    public void evictExpiredState() {
+        long now = System.currentTimeMillis();
+        endedTranscriptTokens.entrySet().removeIf(e -> e.getValue().expiresAtMs() < now);
+        rooms.entrySet().removeIf(e -> {
+            if (e.getValue().isExpired()) {
+                roomParticipants.remove(e.getKey());
+                roomTokens.remove(e.getKey());
+                return true;
+            }
+            return false;
+        });
     }
 
     private String hashPasswordIfPresent(String password) {

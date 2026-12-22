@@ -111,10 +111,21 @@ public class SubtitleApiController {
         if (roomOpt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
-        String cid = req != null ? req.clientId() : "";
+        String cid = (req != null && req.clientId() != null) ? req.clientId().trim() : "";
+        if (cid.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("ok", false, "error", "Thiếu mã định danh clientId."));
+        }
         if (req != null && req.leaving()) {
+            if (!hasRoomToken(normalized, null, httpReq)) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of("ok", false, "error", "Cần xác thực phòng khi rời tham gia."));
+            }
             rooms.leaveParticipant(normalized, cid);
             return ResponseEntity.ok(Map.of("ok", true, "participants", rooms.participantCount(normalized)));
+        }
+        if (roomOpt.get().isExpired()) {
+            return ResponseEntity.status(HttpStatus.GONE)
+                    .body(Map.of("ok", false, "expired", true, "error", "Phòng này đã hết thời lượng họp."));
         }
         if (roomOpt.get().hasPassword()) {
             var httpSession = httpReq.getSession(false);
@@ -165,9 +176,12 @@ public class SubtitleApiController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("ok", false, "requireLogin", true, "error", "Vui lòng đăng nhập tài khoản để nâng cấp gói phòng họp."));
         }
-        int requested = (req != null && req.durationLimitMinutes() != null) ? req.durationLimitMinutes() : 60;
-        String newPlan = (req != null && req.plan() != null) ? req.plan() : userOpt.get().plan();
-        return rooms.upgradePlan(normalized, newPlan, requested)
+        // Luôn áp dụng đúng gói thực tế trên tài khoản người dùng, không tin plan gửi lên từ client
+        String accountPlan = userOpt.get().plan();
+        int requested = (req != null && req.durationLimitMinutes() != null)
+                ? req.durationLimitMinutes()
+                : RoomService.maxMinutesForPlan(accountPlan);
+        return rooms.upgradePlan(normalized, accountPlan, requested)
                 .<ResponseEntity<?>>map(r -> ResponseEntity.ok(Map.of(
                         "ok", true,
                         "plan", r.plan(),
@@ -182,8 +196,13 @@ public class SubtitleApiController {
             @RequestParam(required = false) String token,
             HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
-        if (rooms.find(normalized).isEmpty()) {
+        var roomOpt = rooms.find(normalized);
+        if (roomOpt.isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (roomOpt.get().isExpired()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("enabled", false, "expired", true, "error", "Phòng đã hết thời lượng họp."));
         }
         if (!hasRoomToken(normalized, token, httpReq)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -215,16 +234,27 @@ public class SubtitleApiController {
             @RequestParam("audio") MultipartFile audio,
             @RequestParam(defaultValue = "Bạn") String speaker,
             @RequestParam(defaultValue = "vi") String langHint,
+            @RequestParam(required = false) String targetLang,
+            @RequestParam(defaultValue = "polite") String tone,
             @RequestParam(required = false) String utteranceId,
             @RequestParam(required = false) String token,
             HttpServletRequest httpReq) throws IOException {
+        if (!rateLimit.allow(httpReq.getRemoteAddr(), "audio", 60)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Bạn gửi audio quá nhanh, vui lòng thử lại sau ít giây."));
+        }
         String normalized = RoomService.normalize(code);
-        if (rooms.find(normalized).isEmpty()) {
+        var roomOpt = rooms.find(normalized);
+        if (roomOpt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
         if (!hasRoomToken(normalized, token, httpReq)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("error", "Cần xác thực người tham gia phòng để gửi âm thanh."));
+        }
+        if (roomOpt.get().isExpired()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("expired", true, "error", "Phòng đã hết thời lượng họp."));
         }
         if (audio == null || audio.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Đoạn audio rỗng"));
@@ -247,6 +277,8 @@ public class SubtitleApiController {
                     audio.getOriginalFilename(),
                     speaker,
                     langHint,
+                    targetLang,
+                    tone,
                     utteranceId);
 
             return result.<ResponseEntity<?>>map(ResponseEntity::ok)
@@ -256,7 +288,7 @@ public class SubtitleApiController {
                     "receivedBytes", audio.getSize(),
                     "cloudAsrEnabled", pipeline.isCloudAsrEnabled(),
                     "fallbackToBrowserAsr", true,
-                    "warning", "Whisper API không khả dụng (" + e.getMessage() + "). Đã tự chuyển sang nhận dạng giọng nói trên trình duyệt."
+                    "warning", "Whisper API tạm thời không khả dụng. Đã tự chuyển sang nhận dạng giọng nói trên trình duyệt."
             ));
         }
     }
@@ -308,7 +340,7 @@ public class SubtitleApiController {
             HttpServletRequest req) {
         String normalized = RoomService.normalize(code);
         String resolved = (token != null && !token.isBlank()) ? token : req.getHeader("X-Room-Token");
-        if (!rooms.isValidJoinToken(normalized, resolved)) {
+        if (!rooms.isValidTranscriptReadToken(normalized, resolved)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("error", "Cần xác thực người tham gia phòng (token hợp lệ) để đọc bản ghi."));
         }
@@ -318,7 +350,7 @@ public class SubtitleApiController {
         ));
     }
 
-    /** F07: Xuất bản ghi hội thoại song ngữ ra file .txt (yêu cầu token người tham gia) */
+    /** F07: Xuất bản ghi hội thoại song ngữ ra file .txt (hỗ trợ cả token phòng & token đọc sau khi kết thúc) */
     @GetMapping("/transcript.txt")
     public ResponseEntity<byte[]> exportTranscriptTxt(
             @PathVariable String code,
@@ -326,7 +358,7 @@ public class SubtitleApiController {
             HttpServletRequest req) {
         String normalized = RoomService.normalize(code);
         String resolved = (token != null && !token.isBlank()) ? token : req.getHeader("X-Room-Token");
-        if (!rooms.isValidJoinToken(normalized, resolved)) {
+        if (!rooms.isValidTranscriptReadToken(normalized, resolved)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
                     .body("401 Unauthorized: Cần xác thực người tham gia phòng để tải bản ghi.".getBytes(StandardCharsets.UTF_8));
@@ -345,8 +377,19 @@ public class SubtitleApiController {
             @RequestBody ChatRequest request,
             HttpServletRequest httpReq) {
         String normalized = RoomService.normalize(code);
-        if (rooms.find(normalized).isEmpty()) {
+        var roomOpt = rooms.find(normalized);
+        if (roomOpt.isEmpty()) {
             return ResponseEntity.notFound().build();
+        }
+        if (roomOpt.get().isExpired()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ChatbotService.ChatResponse(
+                    false,
+                    "Phòng đã hết thời lượng họp nên trợ lý tạm dừng.",
+                    "ミーティング時間が終了したため、アシスタントは停止しています。",
+                    0,
+                    0,
+                    "time-limit",
+                    "Hết thời lượng phòng"));
         }
         if (!hasRoomToken(normalized, null, httpReq)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ChatbotService.ChatResponse(

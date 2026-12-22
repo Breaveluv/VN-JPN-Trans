@@ -12,6 +12,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import vn.jpvn.translate.config.JpVnProperties;
@@ -59,7 +60,10 @@ public class ChatbotService {
         this.properties = properties;
         this.transcriptService = transcriptService;
         this.translationService = translationService;
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
+        rf.setConnectTimeout(4000);
+        rf.setReadTimeout(15000);
+        this.restTemplate = new RestTemplate(rf);
     }
 
     public ChatResponse ask(String roomCode, String question, String focusSentence) {
@@ -82,15 +86,15 @@ public class ChatbotService {
                     used, Math.max(0, MAX_TURNS_PER_ROOM - used), "content-filter", "Đã chặn bởi bộ lọc nội dung");
         }
 
-        // Giới hạn số lượt hỏi mỗi phòng
-        if (counter.get() >= MAX_TURNS_PER_ROOM) {
+        // Giới hạn số lượt hỏi mỗi phòng (kiểm tra nguyên tử tránh race condition)
+        int used = counter.incrementAndGet();
+        if (used > MAX_TURNS_PER_ROOM) {
+            counter.decrementAndGet();
             return new ChatResponse(false,
                     "Phòng này đã dùng hết " + MAX_TURNS_PER_ROOM + " lượt hỏi đáp trợ lý.",
                     "このルームのチャットボット利用回数上限（" + MAX_TURNS_PER_ROOM + "回）に達しました。",
                     MAX_TURNS_PER_ROOM, 0, "rate-limit", "Đã đạt giới hạn lượt sử dụng");
         }
-
-        int used = counter.incrementAndGet();
         int remaining = Math.max(0, MAX_TURNS_PER_ROOM - used);
 
         List<TranscriptService.Entry> recent = transcriptService.getRecentEntries(code, 8);

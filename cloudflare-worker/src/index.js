@@ -2,9 +2,10 @@
 // Export RoomHub Durable Object và định tuyến toàn bộ API + Assets
 
 import {
-  RATE_LIMITS, INPUT_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT, SESSION_COOKIE,
-  normalizeCode, randomRoomCode, normalizeLang, detectLang, oppositeLang,
+  RATE_LIMITS, INPUT_LIMITS, MAX_CHAT_DAILY_GUEST, MAX_CHAT_DAILY_USER, BLOCKED_CONTENT, SESSION_COOKIE, PLAN_LIMITS,
+  normalizeCode, isValidRoomCode, randomRoomCode, normalizeLang, detectLang, oppositeLang,
   nowTimeStr, jsonResponse, parseGlossary, clientIp, normalizePlan, readCookie, safeEqual, validateAiText,
+  readJsonBody,
 } from './utils.js';
 import {
   translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi,
@@ -129,6 +130,8 @@ export default {
     }
 
     if (path === '/api/admin/overview' && request.method === 'GET') {
+      const limited = await checkRate(request, env, 'admin');
+      if (limited) return limited;
       const auth = await checkAdminAuth();
       if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
       const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
@@ -148,9 +151,16 @@ export default {
 
     const adminCloseMatch = path.match(/^\/api\/admin\/rooms\/([^/]+)\/close$/);
     if (adminCloseMatch && request.method === 'POST') {
+      const limited = await checkRate(request, env, 'admin');
+      if (limited) return limited;
       const auth = await checkAdminAuth();
       if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
-      const code = normalizeCode(decodeURIComponent(adminCloseMatch[1]));
+      let decodedCode = '';
+      try { decodedCode = decodeURIComponent(adminCloseMatch[1]); } catch (_) {
+        return jsonResponse({ error: 'Mã phòng không hợp lệ.' }, 400);
+      }
+      const code = normalizeCode(decodedCode);
+      if (!isValidRoomCode(code)) return jsonResponse({ error: 'Mã phòng không hợp lệ.' }, 400);
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
       await stub.fetch('https://room/admin-close', { method: 'POST' });
       const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
@@ -211,20 +221,33 @@ export default {
       if (limited) return limited;
       const dailyBlocked = await checkDailyQuota(request, env, 'converse', 60, 200);
       if (dailyBlocked) return dailyBlocked;
-      const body = await request.json().catch(() => ({}));
+      const parsedBody = await readJsonBody(request);
+      if (!parsedBody.ok) return jsonResponse({ error: parsedBody.error }, parsedBody.status);
+      const body = parsedBody.data;
       const vMsg = validateAiText(body.message, INPUT_LIMITS.MAX_CONVERSE_CHARS, 'Tin nhắn');
       if (!vMsg.ok) return jsonResponse({ error: vMsg.error }, 400);
       const msg = vMsg.text;
+      const targetLang = normalizeLang(body.targetLang || 'ja');
       if (BLOCKED_CONTENT.test(msg)) {
+        const blockedReplies = {
+          ja: '申し訳ありませんが、その内容にはお答えできません。会話練習を続けましょう。',
+          en: 'Sorry, I cannot respond to that content. Let us continue practicing conversation.',
+          ko: '죄송하지만 해당 내용에는 답변할 수 없습니다. 회화 연습을 계속해 볼까요?',
+          zh: '抱歉，我无法回答该内容。让我们继续练习对话吧。',
+          vi: 'Xin lỗi, nội dung này không phù hợp. Chúng ta hãy tiếp tục luyện hội thoại nhé.',
+        };
+        const replyTarget = blockedReplies[targetLang] || blockedReplies.ja;
         return jsonResponse({
-          replyJa: '申し訳ありませんが、その内容にはお答えできません。日本語の会話練習を続けましょう。',
-          replyVi: 'Xin lỗi, nội dung này không phù hợp. Chúng ta hãy tiếp tục luyện hội thoại tiếng Nhật nhé.',
+          replyTarget,
+          replyJa: replyTarget,
+          replyVi: 'Xin lỗi, nội dung này không phù hợp. Chúng ta hãy tiếp tục luyện hội thoại nhé.',
           tipVi: 'Đã áp dụng bộ lọc nội dung.',
+          targetLang,
           provider: 'content-filter',
         });
       }
       const safeHistory = Array.isArray(body.history) ? body.history.slice(-INPUT_LIMITS.MAX_CONVERSE_HISTORY) : [];
-      const reply = await converseWithAi(msg, body.scenario, body.userName, safeHistory, env, body.targetLang);
+      const reply = await converseWithAi(msg, body.scenario, body.userName, safeHistory, env, targetLang);
       return jsonResponse(reply);
     }
 
@@ -234,7 +257,9 @@ export default {
       if (limited) return limited;
       const dailyBlocked = await checkDailyQuota(request, env, 'translate', 120, 500);
       if (dailyBlocked) return dailyBlocked;
-      const body = await request.json().catch(() => ({}));
+      const parsedBody = await readJsonBody(request);
+      if (!parsedBody.ok) return jsonResponse({ error: parsedBody.error }, parsedBody.status);
+      const body = parsedBody.data;
       const vText = validateAiText(body.text, INPUT_LIMITS.MAX_TRANSLATE_CHARS, 'Văn bản cần dịch');
       if (!vText.ok) return jsonResponse({ error: vText.error }, 400);
       const rawText = vText.text;
@@ -286,7 +311,10 @@ export default {
       if (limited) return limited;
       const dailyBlocked = await checkDailyQuota(request, env, 'document', 15, 60);
       if (dailyBlocked) return dailyBlocked;
-      const form = await request.formData();
+      let form;
+      try { form = await request.formData(); } catch (_) {
+        return jsonResponse({ error: 'Dữ liệu biểu mẫu không hợp lệ (cần multipart/form-data).' }, 400);
+      }
       const file = form.get('file');
       const src = normalizeLang(form.get('sourceLang') || 'vi');
       const dst = normalizeLang(form.get('targetLang') || oppositeLang(src));
@@ -318,6 +346,7 @@ export default {
       const outLines = [];
       let translatedSegments = 0;
       let glossaryHits = 0;
+      const MAX_CSV_CELLS = 300;
 
       for (const line of lines) {
         if (!line.trim()) {
@@ -331,7 +360,10 @@ export default {
             if (!c.trim() || /^\d+([.,]\d+)?$/.test(c.trim())) {
               translatedCells.push(c);
             } else {
-              const r = await translateSegmentWithGlossary(c.trim(), src, dst, glossary, env, tone);
+              if (translatedSegments >= MAX_CSV_CELLS) {
+                return jsonResponse({ error: `File CSV vượt quá giới hạn ${MAX_CSV_CELLS} ô dịch/lần trên bản Cloudflare Workers. Hãy chia nhỏ file hoặc dùng bản Spring Boot.` }, 400);
+              }
+              const r = await translateSegmentWithGlossary(c.trim().slice(0, 600), src, dst, glossary, env, tone);
               translatedSegments++;
               glossaryHits += r.hits;
               translatedCells.push(r.text);
@@ -339,7 +371,7 @@ export default {
           }
           outLines.push(translatedCells.join(','));
         } else {
-          const r = await translateSegmentWithGlossary(line, src, dst, glossary, env, tone);
+          const r = await translateSegmentWithGlossary(line.slice(0, 1500), src, dst, glossary, env, tone);
           translatedSegments++;
           glossaryHits += r.hits;
           outLines.push(r.text);
@@ -359,7 +391,7 @@ export default {
     // 3. WebSocket kết nối phòng (kèm kiểm tra token mật khẩu trong RoomHub)
     if (path === '/ws') {
       const code = normalizeCode(url.searchParams.get('room'));
-      if (!code) return new Response('Missing room code', { status: 400 });
+      if (!isValidRoomCode(code)) return new Response('Invalid room code', { status: 400 });
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
       return stub.fetch(request);
     }
@@ -367,13 +399,18 @@ export default {
     // 4. API theo phòng: /api/rooms/{code}/{action}
     const match = path.match(/^\/api\/rooms\/([^/]+)\/([^/]+)$/);
     if (match) {
-      const code = normalizeCode(decodeURIComponent(match[1]));
+      let rawCode = '';
+      try { rawCode = decodeURIComponent(match[1]); } catch (_) {
+        return jsonResponse({ error: 'Mã phòng không hợp lệ.' }, 400);
+      }
+      const code = normalizeCode(rawCode);
+      if (!isValidRoomCode(code)) return jsonResponse({ error: 'Mã phòng không hợp lệ (định dạng XXXX-XXXX).' }, 400);
       const action = match[2];
       const stub = env.ROOM_HUB.get(env.ROOM_HUB.idFromName(code));
       const token = readRoomToken(request, url);
       const tokenQs = token ? `?token=${encodeURIComponent(token)}` : '';
 
-      if (action === 'status' && request.method === 'GET') return stub.fetch('https://room/status');
+      if (action === 'status' && request.method === 'GET') return stub.fetch(`https://room/status${tokenQs}`);
       if (action === 'verify' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'verify');
         if (limited) return limited;
@@ -384,8 +421,19 @@ export default {
         if (!user) {
           return jsonResponse({ ok: false, requireLogin: true, error: 'Vui lòng đăng nhập tài khoản để nâng cấp gói phòng họp.' }, 401);
         }
-        const body = await request.json().catch(() => ({}));
-        const targetPlan = env.BILLING_WEBHOOK_SECRET ? normalizePlan(user.plan) : normalizePlan(body.plan || user.plan);
+        const parsedUp = await readJsonBody(request);
+        if (!parsedUp.ok) return jsonResponse({ ok: false, error: parsedUp.error }, parsedUp.status);
+        const body = parsedUp.data;
+        const requestedPlan = normalizePlan(body.plan || user.plan);
+        const userPlan = normalizePlan(user.plan);
+        if (env.BILLING_WEBHOOK_SECRET && PLAN_LIMITS[requestedPlan] > PLAN_LIMITS[userPlan]) {
+          return jsonResponse({
+            ok: false,
+            requirePayment: true,
+            error: `Tài khoản hiện đang ở gói ${userPlan.toUpperCase()}. Vui lòng thanh toán nâng cấp gói ${requestedPlan.toUpperCase()} qua VietQR ở trang chủ trước khi gia hạn phòng.`,
+          }, 402);
+        }
+        const targetPlan = env.BILLING_WEBHOOK_SECRET ? userPlan : requestedPlan;
         // Chỉ cho phép nâng gói tài khoản trực tiếp ở chế độ demo (chưa cấu hình BILLING_WEBHOOK_SECRET)
         if (!env.BILLING_WEBHOOK_SECRET) {
           const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
@@ -403,7 +451,12 @@ export default {
           const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
           await lobby.fetch('https://room/lobby-upgrade', {
             method: 'POST',
-            body: JSON.stringify({ code, plan: upData.plan, durationLimitMinutes: upData.durationLimitMinutes }),
+            body: JSON.stringify({
+              code,
+              plan: upData.plan,
+              durationLimitMinutes: upData.durationLimitMinutes,
+              maxParticipants: upData.maxParticipants,
+            }),
           });
         }
         return upRes;
@@ -417,7 +470,8 @@ export default {
       if (action === 'daily' && request.method === 'GET') {
         const guard = await stub.fetch(`https://room/guard${tokenQs}`);
         if (!guard.ok) return guard;
-        return jsonResponse(await createDailySession(code, env));
+        const st = await (await stub.fetch('https://room/status')).json().catch(() => ({}));
+        return jsonResponse(await createDailySession(code, env, st.maxParticipants || 2, st.durationLimitMinutes || 120));
       }
       if (action === 'summary' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'converse');
@@ -489,6 +543,8 @@ export default {
       if (action === 'chat' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'chat');
         if (limited) return limited;
+        const guard = await stub.fetch(`https://room/guard${tokenQs}`);
+        if (!guard.ok) return guard;
         // Giới hạn tổng lượt chatbot theo ngày theo tài khoản (hoặc theo IP nếu là khách) để tránh tạo nhiều phòng vượt quota
         const user = await getSessionUser(request, env);
         const quotaId = user ? `user:${user.email}` : `ip:${clientIp(request)}`;
@@ -511,7 +567,9 @@ export default {
               notice: 'Đã đạt giới hạn ngày',
             }, 429);
           }
-        } catch (_) {}
+        } catch (err) {
+          console.warn('chat daily quota error:', err?.message || err);
+        }
         return stub.fetch(`https://room/chat${tokenQs}`, { method: 'POST', body: await request.text() });
       }
 
@@ -524,7 +582,9 @@ export default {
         if (!guard.ok) return guard;
 
         const start = Date.now();
-        const req = await request.json().catch(() => ({}));
+        const parsedUtt = await readJsonBody(request);
+        if (!parsedUtt.ok) return jsonResponse({ error: parsedUtt.error }, parsedUtt.status);
+        const req = parsedUtt.data;
         const vUtt = validateAiText(req.text, INPUT_LIMITS.MAX_UTTERANCE_CHARS, 'Câu hội thoại');
         if (!vUtt.ok) return jsonResponse({ error: vUtt.error }, 400);
         const text = vUtt.text;
@@ -535,7 +595,7 @@ export default {
 
         const src = detectLang(text, req.langHint);
         const requestedDst = req.targetLang ? normalizeLang(req.targetLang) : '';
-        const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src);
+        const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src, req.langHint);
         const glossary = parseGlossary(rawGloss);
         const tone = String(req.tone || 'polite');
         const tr = glossary.length
@@ -568,13 +628,17 @@ export default {
         if (!guard.ok) return guard;
 
         const start = Date.now();
-        const form = await request.formData();
+        let form;
+        try { form = await request.formData(); } catch (_) {
+          return jsonResponse({ error: 'Dữ liệu audio không hợp lệ (cần multipart/form-data).' }, 400);
+        }
         const audio = form.get('audio');
         const speaker = form.get('speaker') || 'Bạn';
         const senderId = form.get('senderId') || '';
         const langHint = form.get('langHint') || 'vi';
         const requestedDst = form.get('targetLang') ? normalizeLang(form.get('targetLang')) : '';
         const tone = String(form.get('tone') || 'polite');
+        const rawGloss = String(form.get('glossary') || '').slice(0, INPUT_LIMITS.MAX_GLOSSARY_CHARS);
         const utteranceId = form.get('utteranceId') || crypto.randomUUID();
 
         if (!audio || typeof audio === 'string') return jsonResponse({ error: 'Đoạn audio rỗng' }, 400);
@@ -584,8 +648,11 @@ export default {
         if (!stt.ok) return jsonResponse({ receivedBytes: audio.size, cloudAsrEnabled: false, ...stt });
         if (!stt.text) return jsonResponse({ status: 'silence' });
 
-        const dst = (requestedDst && requestedDst !== stt.detectedLang) ? requestedDst : oppositeLang(stt.detectedLang);
-        const tr = await translateText(stt.text, stt.detectedLang, dst, env, tone);
+        const dst = (requestedDst && requestedDst !== stt.detectedLang) ? requestedDst : oppositeLang(stt.detectedLang, langHint);
+        const glossary = parseGlossary(rawGloss);
+        const tr = glossary.length
+          ? await translateSegmentWithGlossary(stt.text, stt.detectedLang, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
+          : await translateText(stt.text, stt.detectedLang, dst, env, tone);
         const event = {
           utteranceId,
           senderId,

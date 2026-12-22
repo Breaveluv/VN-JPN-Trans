@@ -16,6 +16,7 @@ import vn.jpvn.translate.chat.ChatbotService;
 import vn.jpvn.translate.metrics.LatencyTracker;
 import vn.jpvn.translate.room.Room;
 import vn.jpvn.translate.room.RoomService;
+import vn.jpvn.translate.speech.LanguageDetector;
 import vn.jpvn.translate.transcript.TranscriptService;
 import vn.jpvn.translate.video.DailyService;
 
@@ -73,8 +74,10 @@ public class RoomController {
                 .map(UserAccountService.UserProfile::plan)
                 .orElse("free");
         Room room = rooms.create(language, name, password, effectivePlan, durationLimitMinutes);
+        var session = req.getSession(true);
+        session.setAttribute("jpvn.host." + room.code(), Boolean.TRUE);
         if (room.hasPassword()) {
-            req.getSession(true).setAttribute("jpvn.verified." + room.code(), Boolean.TRUE);
+            session.setAttribute("jpvn.verified." + room.code(), Boolean.TRUE);
         }
         return "redirect:/rooms/" + room.code() + "?host=1";
     }
@@ -115,6 +118,10 @@ public class RoomController {
     public String room(@PathVariable String code, HttpServletRequest req, RedirectAttributes redirectAttributes, Model model) {
         return rooms.find(code)
                 .map(room -> {
+                    if (room.isExpired()) {
+                        redirectAttributes.addFlashAttribute("joinError", "Phòng " + room.code() + " đã hết thời lượng họp.");
+                        return "redirect:/join";
+                    }
                     if (room.hasPassword()) {
                         var httpSession = req.getSession(false);
                         boolean verified = httpSession != null
@@ -125,10 +132,14 @@ public class RoomController {
                             return "redirect:/join";
                         }
                     }
-                    boolean isJapanese = "日本語".equals(room.language());
+                    String selfLangCode = LanguageDetector.normalize(room.language());
+                    String partnerLangCode = LanguageDetector.opposite(selfLangCode);
+                    boolean isJapanese = "ja".equals(selfLangCode);
                     model.addAttribute("room", room);
-                    model.addAttribute("selfLang", room.language());
-                    model.addAttribute("partnerLang", isJapanese ? "Tiếng Việt" : "日本語");
+                    model.addAttribute("selfLang", LanguageDetector.displayName(selfLangCode));
+                    model.addAttribute("partnerLang", LanguageDetector.displayName(partnerLangCode));
+                    model.addAttribute("selfLangCode", selfLangCode);
+                    model.addAttribute("targetLangCode", partnerLangCode);
                     model.addAttribute("selfIsJp", isJapanese);
                     return "room";
                 })
@@ -139,13 +150,36 @@ public class RoomController {
     }
 
     @PostMapping("/rooms/{code}/leave")
-    public String leave(@PathVariable String code, RedirectAttributes redirectAttributes) {
+    public String leave(@PathVariable String code, HttpServletRequest req, RedirectAttributes redirectAttributes) {
         String normalized = RoomService.normalize(code);
+        var httpSession = req.getSession(false);
+        boolean isHostSession = httpSession != null
+                && Boolean.TRUE.equals(httpSession.getAttribute("jpvn.host." + normalized));
+        boolean isVerifiedSession = httpSession != null
+                && Boolean.TRUE.equals(httpSession.getAttribute("jpvn.verified." + normalized));
+
+        var found = rooms.find(normalized);
+        if (found.isEmpty()) {
+            return "redirect:/join";
+        }
+        // Chỉ chủ phòng (hoặc người cuối cùng trong phòng không còn ai) mới được đóng phòng hoàn toàn
+        boolean canEndRoom = isHostSession || (!found.get().hasPassword() && rooms.participantCount(normalized) <= 1);
+        if (!canEndRoom) {
+            if (isVerifiedSession || !found.get().hasPassword()) {
+                String readToken = rooms.issuePostMeetingReadToken(normalized);
+                redirectAttributes.addFlashAttribute("endedToken", readToken);
+                return "redirect:/rooms/" + normalized + "/ended";
+            }
+            return "redirect:/join";
+        }
+
         rooms.end(normalized).ifPresent(room -> {
             long seconds = Math.max(1, Duration.between(room.createdAt(), Instant.now()).toSeconds());
             redirectAttributes.addFlashAttribute("durationText", formatDuration(seconds));
             redirectAttributes.addFlashAttribute("language", room.language());
         });
+        String readToken = rooms.issuePostMeetingReadToken(normalized);
+        redirectAttributes.addFlashAttribute("endedToken", readToken);
         latencyTracker.clear(normalized);
         dailyService.removeRoomCache(normalized);
         chatbotService.clear(normalized);

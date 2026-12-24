@@ -1,27 +1,57 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   normalizeCode, isValidRoomCode, normalizeLang, detectLang, parseGlossary,
   normalizePlan, resolveDurationMinutes, hashRoomPassword,
   hashUserPassword, safeEqual, readCookie, validateAiText,
 } from '../src/utils.js';
-import { RoomHub } from '../src/room-hub.js';
-import { normalizeTone, translateText, converseWithAi } from '../src/ai.js';
+import { RoomHub, buildSubtitleFile } from '../src/room-hub.js';
+import { normalizeTone, translateText, converseWithAi, synthesizeSpeech } from '../src/ai.js';
 import { isAdminEmail, effectivePlanForUser } from '../src/accounts.js';
+import { d1AccountAction, d1BillingAction } from '../src/d1-store.js';
+
+function createMockD1() {
+  const sqlite = new DatabaseSync(':memory:');
+  const schemaPath = path.resolve(import.meta.dirname, '../migrations/0001_init.sql');
+  sqlite.exec(fs.readFileSync(schemaPath, 'utf8'));
+  return {
+    prepare(sql) {
+      const stmt = sqlite.prepare(sql);
+      return {
+        bind(...params) {
+          return {
+            async first() { return stmt.get(...params) ?? null; },
+            async all() { return { results: stmt.all(...params) }; },
+            async run() { stmt.run(...params); return { success: true }; },
+          };
+        },
+        async first() { return stmt.get() ?? null; },
+        async all() { return { results: stmt.all() }; },
+        async run() { stmt.run(); return { success: true }; },
+      };
+    },
+  };
+}
 
 function createMockHub() {
   const store = new Map();
   const sockets = [];
+  let alarmAt = null;
   const state = {
     storage: {
       async get(k) { return store.get(k); },
       async put(k, v) { store.set(k, v); },
       async delete(k) { store.delete(k); },
+      async deleteAll() { store.clear(); },
+      async setAlarm(ts) { alarmAt = ts; },
     },
     getWebSockets() { return sockets; },
     acceptWebSocket(ws) { sockets.push(ws); },
   };
-  return { hub: new RoomHub(state, {}), store, sockets };
+  return { hub: new RoomHub(state, {}), store, sockets, getAlarm: () => alarmAt };
 }
 
 test('detectLang phân biệt chính xác 5 ngôn ngữ VN, JP, EN, KR, CN', () => {
@@ -524,4 +554,151 @@ test('Regression: Thanh toán kiểm tra số tiền + idempotency, hết hạn 
   }))).json();
   assert.equal(replay.alreadyPaid, true);
   assert.equal(store.get('user:pay@example.com').planExpiresAt, firstExp);
+});
+
+test('Cải tiến mới: Durable Object alarm() tự đóng phòng hết giờ & dọn storage sau 24h', async () => {
+  const { hub, store, sockets, getAlarm } = createMockHub();
+  const sent = [];
+  sockets.push({ send(m) { sent.push(JSON.parse(m)); }, close() {} });
+
+  await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'ALRM-0001', language: 'Tiếng Việt', hostName: 'Host', password: '', plan: 'free', durationLimitMinutes: 15 }),
+  }));
+  assert.ok(getAlarm() > Date.now());
+
+  // Giả lập phòng vừa quá 15 phút -> alarm() đóng phòng, phát room-expired và hẹn dọn sau 24h
+  const info = store.get('roomInfo');
+  info.createdAt = Date.now() - 16 * 60 * 1000;
+  await hub.alarm();
+  assert.equal(store.get('roomInfo').active, false);
+  assert.ok(sent.some((m) => m.type === 'room-expired'));
+  assert.ok(getAlarm() > Date.now() + 23 * 60 * 60 * 1000);
+
+  // Giả lập đã qua 25h từ lúc đóng -> alarm() xóa sạch storage
+  store.get('roomInfo').closedAt = Date.now() - 25 * 60 * 60 * 1000;
+  await hub.alarm();
+  assert.equal(store.size, 0);
+});
+
+test('Cải tiến mới: Phụ đề đa ngôn ngữ phòng nhóm (/recipient-langs), xuất .srt/.vtt & Neural TTS fallback', async () => {
+  const { hub, sockets } = createMockHub();
+  const init = await (await hub.fetch(new Request('https://room/init', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'MULT-0001', language: 'Tiếng Việt', hostName: 'Host', password: '', plan: 'pro', durationLimitMinutes: 60 }),
+  }))).json();
+
+  // Giả lập 3 người nghe nói 3 ngôn ngữ khác nhau (vi, ja, en)
+  const makeWs = (lang) => {
+    let att = { isHost: false, preferredLang: lang };
+    return {
+      send() {},
+      close() {},
+      serializeAttachment(v) { att = v; },
+      deserializeAttachment() { return att; },
+    };
+  };
+  const ws1 = makeWs('vi');
+  const ws2 = makeWs('ja');
+  const ws3 = makeWs('en');
+  sockets.push(ws1, ws2, ws3);
+
+  // Đổi ngôn ngữ qua message peer-lang
+  hub.webSocketMessage(ws3, JSON.stringify({ type: 'peer-lang', lang: 'ko' }));
+  const langsData = await (await hub.fetch(new Request('https://room/recipient-langs'))).json();
+  assert.deepEqual(langsData.languages.sort(), ['ja', 'ko', 'vi']);
+
+  // Phát câu có bản dịch nhiều ngôn ngữ
+  await hub.fetch(new Request('https://room/broadcast', {
+    method: 'POST',
+    body: JSON.stringify({
+      utteranceId: 'm1', speaker: 'Nam', sourceLang: 'vi', targetLang: 'ja',
+      originalText: 'Xin chào mọi người', translatedText: '皆さん、こんにちは',
+      translations: { ja: '皆さん、こんにちは', ko: '여러분, 안녕하세요' },
+      provisional: false, offsetMs: 5000, time: '10:00:05',
+    }),
+  }));
+
+  // Xuất .srt / .vtt không có token -> 401
+  assert.equal((await hub.fetch(new Request('https://room/transcript.srt'))).status, 401);
+  assert.equal((await hub.fetch(new Request('https://room/transcript.vtt'))).status, 401);
+
+  // Có token -> đúng chuẩn SubRip (.srt) và WebVTT (.vtt)
+  const srtRes = await hub.fetch(new Request(`https://room/transcript.srt?token=${init.hostToken}`));
+  assert.equal(srtRes.status, 200);
+  const srtText = await srtRes.text();
+  assert.ok(srtText.includes('00:00:05,000 --> '));
+  assert.ok(srtText.includes('Nam: Xin chào mọi người'));
+  assert.ok(srtText.includes('皆さん、こんにちは'));
+
+  const vttRes = await hub.fetch(new Request(`https://room/transcript.vtt?token=${init.hostToken}`));
+  assert.equal(vttRes.status, 200);
+  const vttText = await vttRes.text();
+  assert.ok(vttText.startsWith('WEBVTT'));
+  assert.ok(vttText.includes('00:00:05.000 --> '));
+
+  // buildSubtitleFile helper & Neural TTS fallback khi không có OPENAI_API_KEY
+  assert.ok(buildSubtitleFile([], 'vtt').startsWith('WEBVTT'));
+  const ttsRes = await synthesizeSpeech('こんにちは', 'ja', {});
+  assert.equal(ttsRes.ok, false);
+  assert.equal(ttsRes.fallbackBrowser, true);
+});
+
+test('Cải tiến mới: Cloudflare D1 Adapter (chạy schema SQL thật qua node:sqlite) + /bill-status', async () => {
+  const db = createMockD1();
+
+  // Đăng ký & đăng nhập trên D1
+  const reg = await d1AccountAction(db, 'register', { email: 'd1@example.com', name: 'D1 User', password: 'password123' });
+  assert.equal(reg.status, 200);
+  assert.equal(reg.data.user.plan, 'free');
+
+  const dup = await d1AccountAction(db, 'register', { email: 'd1@example.com', name: 'D1 User', password: 'password123' });
+  assert.equal(dup.status, 409);
+
+  const login = await d1AccountAction(db, 'login', { email: 'd1@example.com', password: 'password123' });
+  assert.equal(login.status, 200);
+  const token = login.data.token;
+
+  // Lưu lịch sử họp & không ghi đè biên bản AI
+  await d1AccountAction(db, 'history-add', {
+    token,
+    item: { code: 'D100-0001', title: 'Họp Q4', summaryVi: 'Tóm tắt D1', markdown: '# Biên bản D1', transcriptCount: 3 },
+  });
+  await d1AccountAction(db, 'history-add', {
+    token,
+    item: { code: 'D100-0001', durationSeconds: 300, transcriptCount: 4 },
+  });
+  const hist = await d1AccountAction(db, 'history-list', { token });
+  assert.equal(hist.data.history.length, 1);
+  assert.equal(hist.data.history[0].markdown, '# Biên bản D1');
+  assert.equal(hist.data.history[0].durationSeconds, 300);
+
+  // Glossary CRUD trên D1
+  const gSave = await d1AccountAction(db, 'glossary-save', { token, name: 'Thuật ngữ IT', content: '検収 = nghiệm thu' });
+  assert.equal(gSave.status, 200);
+  assert.equal(gSave.data.glossaries.length, 1);
+  const gDel = await d1AccountAction(db, 'glossary-delete', { token, id: gSave.data.glossaries[0].id });
+  assert.equal(gDel.data.glossaries.length, 0);
+
+  // Thanh toán VietQR + kiểm tra trạng thái đơn + kiểm tra số tiền trên D1
+  const bill = await d1BillingAction(db, 'create', { email: 'd1@example.com', plan: 'pro' });
+  assert.equal(bill.status, 200);
+  const stPending = await d1BillingAction(db, 'status', { orderId: bill.data.order.orderId, expectedEmail: 'd1@example.com' });
+  assert.equal(stPending.data.status, 'pending');
+  const stOther = await d1BillingAction(db, 'status', { orderId: bill.data.order.orderId, expectedEmail: 'other@example.com' });
+  assert.equal(stOther.status, 403);
+
+  const paid = await d1BillingAction(db, 'complete', {
+    orderId: bill.data.order.orderId, verifyAmount: true, paidAmount: bill.data.order.amount,
+  });
+  assert.equal(paid.status, 200);
+  const stPaid = await d1BillingAction(db, 'status', { orderId: bill.data.order.orderId, expectedEmail: 'd1@example.com' });
+  assert.equal(stPaid.data.status, 'paid');
+
+  // Session phản ánh ngay gói Pro + stats đếm đúng
+  const sess = await d1AccountAction(db, 'session', { token });
+  assert.equal(sess.data.user.plan, 'pro');
+  const stats = await d1AccountAction(db, 'stats', {});
+  assert.equal(stats.data.totalUsers, 1);
+  assert.equal(stats.data.paidUsers, 1);
 });

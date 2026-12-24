@@ -5,7 +5,7 @@
 //   __USERS__    : tài khoản & phiên đăng nhập
 import {
   MAX_CHAT_TURNS, MAX_PARTICIPANTS, PROVISIONAL_TARGET_MS, FINAL_TARGET_MS, BLOCKED_CONTENT, INPUT_LIMITS,
-  normalizeCode, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes, maxParticipantsForPlan,
+  normalizeCode, normalizeLang, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes, maxParticipantsForPlan,
   hashRoomPassword, safeEqual, randomToken, validateAiText,
 } from './utils.js';
 import { askBilingualBot, generateMeetingSummary } from './ai.js';
@@ -14,6 +14,42 @@ import { handleAccountStore } from './accounts.js';
 import { handleBillingStore } from './billing.js';
 
 const JOIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const CLEANUP_AFTER_CLOSE_MS = 24 * 60 * 60 * 1000;
+
+function formatCueTime(ms, isVtt) {
+  const safe = Math.max(0, Math.floor(Number(ms) || 0));
+  const h = Math.floor(safe / 3600000);
+  const m = Math.floor((safe % 3600000) / 60000);
+  const s = Math.floor((safe % 60000) / 1000);
+  const rem = safe % 1000;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const pad3 = (n) => String(n).padStart(3, '0');
+  const sep = isVtt ? '.' : ',';
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)}${sep}${pad3(rem)}`;
+}
+
+export function buildSubtitleFile(entries, format = 'srt') {
+  const isVtt = format === 'vtt';
+  const out = isVtt ? ['WEBVTT', ''] : [];
+  const list = Array.isArray(entries) ? entries : [];
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    const startMs = typeof e.offsetMs === 'number' ? Math.max(0, e.offsetMs) : i * 4000;
+    const nextStart = (i + 1 < list.length && typeof list[i + 1].offsetMs === 'number')
+      ? list[i + 1].offsetMs
+      : startMs + 4000;
+    const endMs = Math.max(startMs + 1500, Math.min(startMs + 6000, nextStart - 100 > startMs + 1000 ? nextStart - 100 : startMs + 4000));
+    if (!isVtt) out.push(String(i + 1));
+    out.push(`${formatCueTime(startMs, isVtt)} --> ${formatCueTime(endMs, isVtt)}`);
+    const speaker = String(e.speaker || 'Speaker').replace(/\r?\n/g, ' ');
+    const orig = String(e.originalText || '').replace(/\r?\n/g, ' ').trim();
+    const trans = String(e.translatedText || '').replace(/\r?\n/g, ' ').trim();
+    out.push(`${speaker}: ${orig}`);
+    if (trans && trans !== orig) out.push(trans);
+    out.push('');
+  }
+  return out.join('\n');
+}
 
 export function roomRemainingMs(info, now = Date.now()) {
   if (!info) return 0;
@@ -36,6 +72,66 @@ export class RoomHub {
 
   async getTranscript() {
     return (await this.state.storage.get('transcript')) || [];
+  }
+
+  async scheduleAlarmAt(timestampMs) {
+    if (!timestampMs || !this.state?.storage || typeof this.state.storage.setAlarm !== 'function') return;
+    try {
+      await this.state.storage.setAlarm(Math.max(Date.now() + 1000, Number(timestampMs)));
+    } catch (_) {}
+  }
+
+  async removeFromLobby(code) {
+    if (!code || !this.env?.ROOM_HUB) return;
+    try {
+      const lobby = this.env.ROOM_HUB.get(this.env.ROOM_HUB.idFromName('__LOBBY__'));
+      await lobby.fetch('https://room/lobby-remove', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      });
+    } catch (_) {}
+  }
+
+  async alarm() {
+    const info = await this.getRoomInfo();
+    if (!info) return;
+    const now = Date.now();
+    if (info.active) {
+      const rem = roomRemainingMs(info, now);
+      if (rem <= 0) {
+        const closed = { ...info, active: false, closedAt: now };
+        await this.state.storage.put('roomInfo', closed);
+        this.broadcast({ type: 'room-expired', message: `Phòng ${info.code || ''} đã hết thời lượng ${info.durationLimitMinutes || 15} phút theo gói.` });
+        await this.removeFromLobby(info.code);
+        await this.scheduleAlarmAt(now + CLEANUP_AFTER_CLOSE_MS);
+      } else {
+        await this.scheduleAlarmAt(now + rem);
+      }
+      return;
+    }
+    const closedAt = info.closedAt || info.createdAt || 0;
+    if (closedAt + CLEANUP_AFTER_CLOSE_MS <= now) {
+      if (typeof this.state.storage.deleteAll === 'function') {
+        await this.state.storage.deleteAll();
+      } else {
+        for (const k of ['roomInfo', 'transcript', 'joinTokens', 'chatTurns', 'lastSummary']) {
+          await this.state.storage.delete(k);
+        }
+      }
+    } else {
+      await this.scheduleAlarmAt(closedAt + CLEANUP_AFTER_CLOSE_MS);
+    }
+  }
+
+  getRecipientLanguages() {
+    const langs = new Set();
+    for (const ws of this.activeSockets()) {
+      try {
+        const att = typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null;
+        if (att && att.preferredLang) langs.add(normalizeLang(att.preferredLang));
+      } catch (_) {}
+    }
+    return Array.from(langs);
   }
 
   computeMetrics() {
@@ -104,6 +200,15 @@ export class RoomHub {
     if (rawMsg.length > 64 * 1024) return;
     try {
       const data = JSON.parse(rawMsg);
+      if (data && data.type === 'peer-lang' && data.lang) {
+        if (typeof ws.serializeAttachment === 'function') {
+          try {
+            const prev = typeof ws.deserializeAttachment === 'function' ? (ws.deserializeAttachment() || {}) : {};
+            ws.serializeAttachment({ ...prev, preferredLang: normalizeLang(data.lang) });
+          } catch (_) {}
+        }
+        return;
+      }
       if (data && typeof data.type === 'string' && (data.type.startsWith('rtc-') || data.type === 'peer-info')) {
         const raw = JSON.stringify(data);
         for (const peer of this.state.getWebSockets()) {
@@ -221,12 +326,17 @@ export class RoomHub {
       }
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
+      const wsLang = url.searchParams.get('lang') ? normalizeLang(url.searchParams.get('lang')) : '';
       this.state.acceptWebSocket(server, [isHostSocket ? 'host' : 'guest']);
       if (typeof server.serializeAttachment === 'function') {
-        try { server.serializeAttachment({ isHost: isHostSocket }); } catch (_) {}
+        try { server.serializeAttachment({ isHost: isHostSocket, preferredLang: wsLang }); } catch (_) {}
       }
       this.broadcastPresence();
       return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (path === '/recipient-langs' && request.method === 'GET') {
+      return jsonResponse({ languages: this.getRecipientLanguages() });
     }
 
     if (path === '/init' && request.method === 'POST') {
@@ -259,6 +369,7 @@ export class RoomHub {
         active: true,
       };
       await this.state.storage.put('roomInfo', roomInfo);
+      await this.scheduleAlarmAt(roomInfo.createdAt + roomInfo.durationLimitMinutes * 60 * 1000);
       return jsonResponse({
         code: roomInfo.code,
         language: roomInfo.language,
@@ -326,6 +437,7 @@ export class RoomHub {
       const maxParticipants = maxParticipantsForPlan(plan);
       const updated = { ...info, plan, durationLimitMinutes, maxParticipants };
       await this.state.storage.put('roomInfo', updated);
+      await this.scheduleAlarmAt((info.createdAt || Date.now()) + durationLimitMinutes * 60 * 1000);
       this.broadcast({ type: 'plan-upgraded', plan, durationLimitMinutes, maxParticipants, createdAt: info.createdAt, serverNow: Date.now() });
       return jsonResponse({ ok: true, plan, durationLimitMinutes, maxParticipants, createdAt: info.createdAt, serverNow: Date.now() });
     }
@@ -430,14 +542,23 @@ export class RoomHub {
       if (!event.provisional && event.originalText) {
         const list = await this.getTranscript();
         const filtered = list.filter((e) => e.utteranceId !== event.utteranceId);
+        const offsetMs = typeof event.offsetMs === 'number'
+          ? Math.max(0, event.offsetMs)
+          : Math.max(0, Date.now() - (info.createdAt || Date.now()));
+        const targetLang = event.targetLang || 'ja';
+        const translations = (event.translations && typeof event.translations === 'object')
+          ? event.translations
+          : { [targetLang]: event.translatedText || '' };
         filtered.push({
           utteranceId: event.utteranceId,
           time: event.time || nowTimeStr(),
+          offsetMs,
           speaker: event.speaker || 'Bạn',
           sourceLang: event.sourceLang || 'vi',
-          targetLang: event.targetLang || 'ja',
+          targetLang,
           originalText: event.originalText,
           translatedText: event.translatedText || '',
+          translations,
         });
         await this.state.storage.put('transcript', filtered);
       }
@@ -481,6 +602,22 @@ export class RoomHub {
         headers: {
           'content-type': 'text/plain; charset=utf-8',
           'content-disposition': `attachment; filename="transcript-${code}.txt"`,
+        },
+      });
+    }
+
+    if (path === '/transcript.srt' || path === '/transcript.vtt') {
+      const info = await this.getRoomInfo();
+      const denied = await this.denyWithoutAccess(info, url);
+      if (denied) return denied;
+      const code = info?.code || 'ROOM';
+      const isVtt = path.endsWith('.vtt');
+      const entries = await this.getTranscript();
+      const body = buildSubtitleFile(entries, isVtt ? 'vtt' : 'srt');
+      return new Response(body, {
+        headers: {
+          'content-type': isVtt ? 'text/vtt; charset=utf-8' : 'application/x-subrip; charset=utf-8',
+          'content-disposition': `attachment; filename="subtitles-${code}.${isVtt ? 'vtt' : 'srt'}"`,
         },
       });
     }
@@ -544,7 +681,9 @@ export class RoomHub {
     if (path === '/admin-close' && request.method === 'POST') {
       const info = await this.getRoomInfo();
       if (info) {
-        await this.state.storage.put('roomInfo', { ...info, active: false });
+        const now = Date.now();
+        await this.state.storage.put('roomInfo', { ...info, active: false, closedAt: now });
+        await this.scheduleAlarmAt(now + CLEANUP_AFTER_CLOSE_MS);
       }
       this.broadcast({ type: 'room-closed', byAdmin: true, message: 'Phòng họp đã được quản trị viên đóng.' });
       for (const ws of this.state.getWebSockets()) {
@@ -568,7 +707,9 @@ export class RoomHub {
       let closed = false;
       // Chỉ đóng phòng nếu chủ phòng xác nhận đóng, hoặc không còn ai kết nối (activeSockets === 0)
       if (info && (isHostClose || (!keepOpen && this.activeSockets().length === 0))) {
-        await this.state.storage.put('roomInfo', { ...info, active: false });
+        const now = Date.now();
+        await this.state.storage.put('roomInfo', { ...info, active: false, closedAt: now });
+        await this.scheduleAlarmAt(now + CLEANUP_AFTER_CLOSE_MS);
         closed = true;
         if (isHostClose) {
           this.broadcast({ type: 'room-closed', message: 'Chủ phòng đã đóng phòng họp này.' });

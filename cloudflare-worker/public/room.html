@@ -216,9 +216,14 @@
           <select class="dock-btn hidden" id="roomGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu khi dịch câu trong phòng">
             <option value="">📚 Glossary: Tắt</option>
           </select>
+          <button type="button" class="dock-btn" id="neuralTtsBtn" aria-pressed="false" title="Ưu tiên giọng đọc AI tự nhiên (Neural TTS) khi bật TTS">
+            <span id="neuralTtsText">✨ Giọng AI TTS: Tắt</span>
+          </button>
           <button type="button" class="dock-btn" id="dailyToggleBtn" aria-pressed="false" title="Kết nối phòng gọi video qua Daily SDK">
             <span id="dailyBtnText">📹 Gọi video Daily</span>
           </button>
+          <a class="dock-btn" id="exportSrtLink" href="#" title="Tải phụ đề song ngữ kèm mốc thời gian (.srt)">🎬 Xuất phụ đề .srt</a>
+          <a class="dock-btn" id="exportVttLink" href="#" title="Tải phụ đề chuẩn web (.vtt)">🎬 Xuất phụ đề .vtt</a>
           <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
             <span id="demoBtnText">Phụ đề mẫu: Tắt</span>
           </button>
@@ -369,6 +374,18 @@
       </div>
     </div>
     <p class="hint" id="planModalNote" style="margin-top:4px">Chọn gói để nâng cấp và tự động cộng thêm thời gian cho phòng họp ngay lập tức.</p>
+    <div id="roomVietqrBox" class="hidden" style="margin-top:12px;padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--ink);display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <img id="roomVietqrImg" alt="Mã VietQR nâng cấp trong phòng" style="width:168px;height:168px;border-radius:10px;background:#fff;padding:6px">
+      <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:6px">
+        <strong style="color:var(--amber);font-size:15px">Quét mã VietQR để gia hạn phòng ngay</strong>
+        <span id="roomVietqrInfo" style="font-size:13px;color:var(--paper-2)"></span>
+        <span id="roomVietqrStatus" class="hint" style="margin:0">⏳ Hệ thống tự kiểm tra chuyển khoản mỗi 4 giây — không cần rời phòng.</span>
+        <div class="row-actions" style="margin-top:4px">
+          <button type="button" class="btn btn-solid hidden" id="roomVietqrDemoBtn" style="padding:8px 14px;font-size:13px">✓ Xác nhận thanh toán (Demo)</button>
+          <button type="button" class="btn btn-quiet" id="roomVietqrCancelBtn" style="padding:8px 14px;font-size:13px">Hủy mã QR</button>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -394,10 +411,11 @@
     <span>Lịch sử</span>
   </a>
 </nav>
+<script src="/js/tts.js?v=1"></script>
 <script src="/js/pdf-export.js?v=2"></script>
-<script src="/js/room-plan.js?v=3"></script>
-<script src="/js/room-webrtc.js?v=3"></script>
-<script src="/js/room.js?v=9"></script>
-<script src="/js/theme.js?v=1"></script>
+<script src="/js/room-plan.js?v=4"></script>
+<script src="/js/room-webrtc.js?v=4"></script>
+<script src="/js/room.js?v=10"></script>
+<script src="/js/theme.js?v=2"></script>
 </body>
 </html>

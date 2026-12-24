@@ -227,7 +227,12 @@
     });
 
     function speak(text, lang) {
-      if (!text || !window.speechSynthesis) return;
+      if (!text) return;
+      if (window.jpvnTts && typeof window.jpvnTts.speak === 'function') {
+        window.jpvnTts.speak(text, lang);
+        return;
+      }
+      if (!window.speechSynthesis) return;
       try {
         window.speechSynthesis.cancel();
         var u = new SpeechSynthesisUtterance(text);
@@ -361,6 +366,7 @@
     });
   })();
 </script>
-<script src="/js/theme.js?v=1"></script>
+<script src="/js/tts.js?v=1"></script>
+<script src="/js/theme.js?v=2"></script>
 </body>
 </html>

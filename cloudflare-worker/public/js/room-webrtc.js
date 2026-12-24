@@ -22,6 +22,8 @@ window.createRoomRtcController = function (opts) {
   var rtcIceQueue = [];
   var isMakingOffer = false;
   var dailyFrame = null;
+  var dailyConnecting = false;
+  var dailyDismissedByUser = false;
 
   var RTC_CONFIG = {
     iceServers: [
@@ -197,48 +199,66 @@ window.createRoomRtcController = function (opts) {
     });
   }
 
-  function stopDaily() {
+  function stopDaily(byUser) {
+    if (byUser) dailyDismissedByUser = true;
     if (dailyFrame) { try { dailyFrame.leave(); dailyFrame.destroy(); } catch (e) {} dailyFrame = null; }
+    dailyConnecting = false;
     if (dailyStage) { dailyStage.innerHTML = ''; dailyStage.classList.add('hidden'); }
     if (localStage) localStage.classList.remove('hidden');
     if (dailyToggleBtn) dailyToggleBtn.classList.remove('live-on');
-    if (dailyBtnText) dailyBtnText.textContent = 'Gọi video Daily';
+    if (dailyBtnText) dailyBtnText.textContent = '📹 Gọi video Daily';
+  }
+
+  function startDaily(isAuto) {
+    if (dailyFrame || dailyConnecting) return;
+    if (isAuto && dailyDismissedByUser) return;
+    dailyConnecting = true;
+    if (dailyBtnText) dailyBtnText.textContent = 'Đang kết nối…';
+    fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily', { headers: roomHeaders() })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        var session = res.data;
+        if (!res.ok || !session || !session.enabled || !session.roomUrl) {
+          dailyConnecting = false;
+          if (dailyBtnText) dailyBtnText.textContent = '📹 Gọi video Daily';
+          if (!isAuto) {
+            showAlert((session && (session.error || session.message)) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
+          }
+          return;
+        }
+        return loadDailyScript().then(function () {
+          closeRtc();
+          if (stopCam) stopCam();
+          if (stopMic) stopMic();
+          if (localStage) localStage.classList.add('hidden');
+          if (dailyStage) dailyStage.classList.remove('hidden');
+          dailyFrame = window.DailyIframe.createFrame(dailyStage, {
+            iframeStyle: { width: '100%', height: '100%', border: '0' },
+            showLeaveButton: true
+          });
+          dailyFrame.on('left-meeting', function () { stopDaily(true); });
+          dailyFrame.join({ url: session.roomUrl, token: session.token || undefined });
+          dailyConnecting = false;
+          if (dailyToggleBtn) dailyToggleBtn.classList.add('live-on');
+          if (dailyBtnText) dailyBtnText.textContent = 'Rời video Daily';
+          if (isAuto) {
+            showAlert('👥 Phòng nhóm (3+ người) đã tự động bật video nhóm Daily SFU để mọi người cùng thấy nhau mượt mà.');
+          }
+        });
+      })
+      .catch(function () {
+        dailyConnecting = false;
+        if (dailyBtnText) dailyBtnText.textContent = '📹 Gọi video Daily';
+        if (!isAuto) showAlert('Không thể kết nối Daily.');
+      });
   }
 
   if (dailyToggleBtn) {
     dailyToggleBtn.addEventListener('click', function () {
       clearAlert();
-      if (dailyFrame) { stopDaily(); return; }
-      dailyBtnText.textContent = 'Đang kết nối…';
-      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/daily', { headers: roomHeaders() })
-        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
-        .then(function (res) {
-          var session = res.data;
-          if (!res.ok || !session || !session.enabled || !session.roomUrl) {
-            dailyBtnText.textContent = '📹 Gọi video Daily';
-            showAlert((session && (session.error || session.message)) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
-            return;
-          }
-          return loadDailyScript().then(function () {
-            closeRtc();
-            if (stopCam) stopCam();
-            if (stopMic) stopMic();
-            localStage.classList.add('hidden');
-            dailyStage.classList.remove('hidden');
-            dailyFrame = window.DailyIframe.createFrame(dailyStage, {
-              iframeStyle: { width: '100%', height: '100%', border: '0' },
-              showLeaveButton: true
-            });
-            dailyFrame.on('left-meeting', stopDaily);
-            dailyFrame.join({ url: session.roomUrl, token: session.token || undefined });
-            dailyToggleBtn.classList.add('live-on');
-            dailyBtnText.textContent = 'Rời video Daily';
-          });
-        })
-        .catch(function () {
-          dailyBtnText.textContent = 'Gọi video Daily';
-          showAlert('Không thể kết nối Daily.');
-        });
+      if (dailyFrame) { stopDaily(true); return; }
+      dailyDismissedByUser = false;
+      startDaily(false);
     });
   }
 
@@ -247,6 +267,8 @@ window.createRoomRtcController = function (opts) {
     handleSignal: handleSignal,
     clearVideoTrack: clearVideoTrack,
     closeRtc: closeRtc,
-    stopDaily: stopDaily
+    startDaily: startDaily,
+    stopDaily: stopDaily,
+    isDailyActive: function () { return !!dailyFrame || dailyConnecting; }
   };
 };

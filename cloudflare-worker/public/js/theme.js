@@ -35,6 +35,32 @@
     });
     host.insertBefore(btn, host.firstChild);
     applyTheme(mode);
+
+    // Đăng ký PWA Service Worker & hiện nút cài app khi trình duyệt hỗ trợ
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    }
+    var deferredInstall = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredInstall = e;
+      if (document.getElementById('pwaInstallBtn')) return;
+      var installBtn = document.createElement('button');
+      installBtn.type = 'button';
+      installBtn.id = 'pwaInstallBtn';
+      installBtn.className = 'dock-btn';
+      installBtn.textContent = '📲 Cài App';
+      installBtn.title = 'Cài đặt JP-VN Translate ra màn hình chính';
+      installBtn.addEventListener('click', function () {
+        if (!deferredInstall) return;
+        deferredInstall.prompt();
+        deferredInstall.userChoice.finally(function () {
+          deferredInstall = null;
+          installBtn.remove();
+        });
+      });
+      host.insertBefore(installBtn, btn);
+    });
   }
 
   if (document.readyState === 'loading') {

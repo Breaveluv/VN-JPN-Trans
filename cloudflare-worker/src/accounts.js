@@ -6,6 +6,7 @@ import {
   jsonResponse, normalizePlan, hashUserPassword, safeEqual, randomToken,
   readCookie, sessionCookie,
 } from './utils.js';
+import { d1AccountAction } from './d1-store.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -206,13 +207,74 @@ function usersStub(env) {
   return env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
 }
 
-async function callStore(env, action, payload) {
+async function callDoStore(env, action, payload) {
   const res = await usersStub(env).fetch(`https://room/acct-${action}`, {
     method: 'POST',
     body: JSON.stringify(payload || {}),
   });
   const data = await res.json().catch(() => ({}));
   return { status: res.status, data };
+}
+
+async function backfillUserToD1(env, user, passwordPlain = '', existingToken = '') {
+  if (!env?.DB || !user?.email) return;
+  try {
+    const now = Date.now();
+    let passHash = null;
+    let passSalt = null;
+    let passIter = null;
+    if (passwordPlain) {
+      const h = await hashUserPassword(passwordPlain);
+      passHash = h.hash;
+      passSalt = h.salt;
+      passIter = h.iterations;
+    }
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO users (email, name, plan, provider, pass_hash, pass_salt, pass_iter, created_at, plan_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      user.email, user.name || 'Người dùng', normalizePlan(user.plan),
+      passwordPlain ? 'local' : 'google', passHash, passSalt, passIter,
+      Number(user.createdAt) || now, user.planExpiresAt ? Number(user.planExpiresAt) : null,
+    ).run();
+    if (existingToken) {
+      await env.DB.prepare('INSERT OR IGNORE INTO sessions (token, email, expires_at) VALUES (?, ?, ?)')
+        .bind(existingToken, user.email, now + SESSION_TTL_SECONDS * 1000)
+        .run();
+    }
+  } catch (_) {}
+}
+
+export async function callAccountStore(env, action, payload = {}) {
+  if (env?.DB) {
+    try {
+      const d1Res = await d1AccountAction(env.DB, action, payload);
+      // Di chuyển không gián đoạn: nếu user/phiên cũ nằm ở DO __USERS__ trước khi bật D1 thì tự đồng bộ sang D1
+      if (d1Res.status === 401 && (action === 'login' || action === 'session') && env.ROOM_HUB) {
+        const legacy = await callDoStore(env, action, payload);
+        if (legacy.status === 200 && legacy.data?.user) {
+          await backfillUserToD1(
+            env,
+            legacy.data.user,
+            action === 'login' ? String(payload.password || '') : '',
+            action === 'session' ? String(payload.token || '') : String(legacy.data.token || ''),
+          );
+          if (action === 'login') {
+            return d1AccountAction(env.DB, 'login', payload);
+          }
+          return legacy;
+        }
+      }
+      return d1Res;
+    } catch (err) {
+      console.warn('D1 account fallback to DO:', err?.message || err);
+    }
+  }
+  return callDoStore(env, action, payload);
+}
+
+async function callStore(env, action, payload) {
+  return callAccountStore(env, action, payload);
 }
 
 export function isAdminEmail(email, env) {

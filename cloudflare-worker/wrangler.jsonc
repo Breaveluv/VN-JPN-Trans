@@ -10,6 +10,14 @@
   "ai": {
     "binding": "AI"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "jpvn-translate-db",
+      "database_id": "ee4520f3-bae0-4a6e-b0a5-642f93c608c4",
+      "migrations_dir": "migrations"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

@@ -638,3 +638,36 @@ Hãy phân tích bản ghi hội thoại dưới đây và trả về DUY NHẤT
 
   return { title, summaryVi, decisions, actionItems, markdown: mdLines.join('\n'), provider, generatedAt: Date.now() };
 }
+
+// Đọc giọng nói AI tự nhiên (Neural TTS) qua OpenAI Audio Speech; trả fallbackBrowser nếu chưa cấu hình khóa
+export async function synthesizeSpeech(text, lang, env) {
+  const clean = String(text || '').trim().slice(0, 500);
+  if (!clean) return { ok: false, error: 'Nội dung đọc trống.' };
+  const safeLang = normalizeLang(lang || 'ja');
+
+  if (env?.OPENAI_API_KEY) {
+    const voiceMap = { vi: 'nova', ja: 'shimmer', en: 'alloy', ko: 'nova', zh: 'shimmer' };
+    try {
+      const res = await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({
+          model: 'tts-1',
+          voice: voiceMap[safeLang] || 'nova',
+          input: clean,
+          response_format: 'mp3',
+        }),
+      });
+      if (res.ok) {
+        const audioBuffer = await res.arrayBuffer();
+        return { ok: true, contentType: 'audio/mpeg', audioBuffer, provider: 'openai-tts' };
+      }
+    } catch (_) {}
+  }
+
+  return { ok: false, fallbackBrowser: true, provider: 'browser-tts' };
+}

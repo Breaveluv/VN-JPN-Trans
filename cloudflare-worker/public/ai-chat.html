@@ -138,7 +138,12 @@
     });
 
     function speakReply(text, langCode) {
-      if (!autoTts || !text || !window.speechSynthesis) return;
+      if (!autoTts || !text) return;
+      if (window.jpvnTts && typeof window.jpvnTts.speak === 'function') {
+        window.jpvnTts.speak(text, langCode || 'ja', { rate: 0.98 });
+        return;
+      }
+      if (!window.speechSynthesis) return;
       try {
         window.speechSynthesis.cancel();
         var u = new SpeechSynthesisUtterance(text);
@@ -310,6 +315,7 @@
     <span>Lịch sử</span>
   </a>
 </nav>
-<script src="/js/theme.js?v=1"></script>
+<script src="/js/tts.js?v=1"></script>
+<script src="/js/theme.js?v=2"></script>
 </body>
 </html>

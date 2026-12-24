@@ -16,3 +16,5 @@ src/main/resources/application-local.properties
 *.key
 *.pem
 graphify-out/
+**/test-results/
+**/playwright-report/

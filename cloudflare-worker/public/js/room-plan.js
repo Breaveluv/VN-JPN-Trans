@@ -18,6 +18,15 @@ window.createRoomPlanController = function (opts) {
   var planModal = document.getElementById('planModal');
   var closePlanModalBtn = document.getElementById('closePlanModalBtn');
   var planModalNote = document.getElementById('planModalNote');
+  var roomVietqrBox = document.getElementById('roomVietqrBox');
+  var roomVietqrImg = document.getElementById('roomVietqrImg');
+  var roomVietqrInfo = document.getElementById('roomVietqrInfo');
+  var roomVietqrStatus = document.getElementById('roomVietqrStatus');
+  var roomVietqrDemoBtn = document.getElementById('roomVietqrDemoBtn');
+  var roomVietqrCancelBtn = document.getElementById('roomVietqrCancelBtn');
+  var activeOrderId = '';
+  var activeOrderPlan = '';
+  var orderPollTimer = null;
 
   var PLANS = {
     free: { name: 'Free', maxMinutes: 15, badge: '✨ Gói Free · 15p', cls: '' },
@@ -113,9 +122,114 @@ window.createRoomPlanController = function (opts) {
     start();
   }
 
+  function stopOrderPolling() {
+    if (orderPollTimer) { clearInterval(orderPollTimer); orderPollTimer = null; }
+    activeOrderId = '';
+    activeOrderPlan = '';
+    if (roomVietqrBox) roomVietqrBox.classList.add('hidden');
+  }
+
+  function applyRoomUpgrade(chosen) {
+    var info = PLANS[chosen] || PLANS.pro;
+    return fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
+      method: 'POST',
+      headers: roomHeaders({ 'content-type': 'application/json' }),
+      body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); });
+  }
+
+  function startInRoomVietQr(chosen) {
+    if (planModalNote) planModalNote.textContent = 'Đang tạo mã VietQR thanh toán cho gói ' + PLANS[chosen].name + '…';
+    fetch('/api/billing/checkout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ plan: chosen })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.data || !res.data.order) {
+          if (planModalNote) planModalNote.textContent = (res.data && res.data.error) || 'Không thể tạo mã VietQR lúc này.';
+          return;
+        }
+        var o = res.data.order;
+        activeOrderId = o.orderId;
+        activeOrderPlan = o.plan || chosen;
+        if (roomVietqrImg) roomVietqrImg.src = o.qrUrl;
+        if (roomVietqrInfo) {
+          roomVietqrInfo.textContent = 'Số tiền: ' + Number(o.amount || 0).toLocaleString('vi-VN') + 'đ · Nội dung CK: ' + o.transferNote;
+        }
+        if (roomVietqrStatus) {
+          roomVietqrStatus.textContent = '⏳ Đang chờ xác nhận chuyển khoản (tự kiểm tra mỗi 4 giây)…';
+        }
+        if (roomVietqrBox) roomVietqrBox.classList.remove('hidden');
+        if (planModalNote) planModalNote.textContent = 'Quét mã VietQR bên dưới để gia hạn trực tiếp phiên họp này.';
+
+        if (orderPollTimer) clearInterval(orderPollTimer);
+        orderPollTimer = setInterval(function () {
+          if (!activeOrderId) return;
+          fetch('/api/billing/status?orderId=' + encodeURIComponent(activeOrderId))
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (st) {
+              if (!st || st.status !== 'paid') return;
+              var paidPlan = st.plan || activeOrderPlan || chosen;
+              stopOrderPolling();
+              applyRoomUpgrade(paidPlan).then(function (upRes) {
+                var d = upRes.data || {};
+                if (upRes.ok && d.ok) {
+                  localStorage.setItem('jpvn.userPlan', d.plan || paidPlan);
+                  syncFromServer(d);
+                  clearAlert();
+                  if (planModalNote) planModalNote.textContent = '✓ Thanh toán thành công! Đã gia hạn phòng lên gói ' + PLANS[roomPlan].name + ' (' + roomDurationMinutes + ' phút).';
+                  setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 900);
+                } else if (planModalNote) {
+                  planModalNote.textContent = d.error || 'Đã nhận thanh toán nhưng không thể gia hạn phòng.';
+                }
+              }).catch(function () {});
+            })
+            .catch(function () {});
+        }, 4000);
+      })
+      .catch(function () {
+        if (planModalNote) planModalNote.textContent = 'Không thể kết nối cổng thanh toán VietQR.';
+      });
+  }
+
   function openPlanModal() {
+    stopOrderPolling();
     renderBadges();
     if (planModal) planModal.classList.remove('hidden');
+  }
+
+  if (roomVietqrCancelBtn) roomVietqrCancelBtn.addEventListener('click', stopOrderPolling);
+  if (roomVietqrDemoBtn) {
+    roomVietqrDemoBtn.addEventListener('click', function () {
+      if (!activeOrderId) return;
+      fetch('/api/billing/confirm-demo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ orderId: activeOrderId })
+      })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          if (!res.ok) {
+            if (roomVietqrStatus) roomVietqrStatus.textContent = (res.data && res.data.error) || 'Không thể xác nhận demo.';
+            return;
+          }
+          var paidPlan = (res.data && res.data.plan) || activeOrderPlan || 'pro';
+          stopOrderPolling();
+          applyRoomUpgrade(paidPlan).then(function (upRes) {
+            if (upRes.ok && upRes.data && upRes.data.ok) {
+              localStorage.setItem('jpvn.userPlan', upRes.data.plan || paidPlan);
+              syncFromServer(upRes.data);
+              clearAlert();
+              if (planModalNote) planModalNote.textContent = '✓ Đã gia hạn phòng lên gói ' + PLANS[roomPlan].name + '!';
+              setTimeout(function () { if (planModal) planModal.classList.add('hidden'); }, 700);
+            }
+          });
+        })
+        .catch(function () {});
+    });
   }
 
   if (headerPlanBtn) headerPlanBtn.addEventListener('click', openPlanModal);
@@ -128,12 +242,14 @@ window.createRoomPlanController = function (opts) {
     if (onLeave) onLeave();
   });
   if (closePlanModalBtn) closePlanModalBtn.addEventListener('click', function () {
+    stopOrderPolling();
     if (planModal) planModal.classList.add('hidden');
     if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
   });
   if (planModal) {
     planModal.addEventListener('click', function (e) {
       if (e.target === planModal) {
+        stopOrderPolling();
         planModal.classList.add('hidden');
         if (meetingExpired && timeLimitModal) timeLimitModal.classList.remove('hidden');
       }
@@ -143,15 +259,13 @@ window.createRoomPlanController = function (opts) {
   document.querySelectorAll('#planModal .choose-plan-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var chosen = btn.getAttribute('data-plan') || 'pro';
-      var info = PLANS[chosen] || PLANS.pro;
-      fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/upgrade', {
-        method: 'POST',
-        headers: roomHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify({ plan: chosen, durationLimitMinutes: info.maxMinutes })
-      })
-        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      applyRoomUpgrade(chosen)
         .then(function (res) {
           var d = res.data || {};
+          if (res.status === 402 && d.requirePayment) {
+            startInRoomVietQr(chosen);
+            return;
+          }
           if (!res.ok || !d.ok) {
             if (planModalNote) planModalNote.textContent = d.error || 'Vui lòng đăng nhập tài khoản ở trang chủ để nâng cấp gói.';
             return;
@@ -170,6 +284,9 @@ window.createRoomPlanController = function (opts) {
   return {
     syncFromServer: syncFromServer,
     markExpired: markExpired,
-    stop: function () { if (meetingTimerId) clearInterval(meetingTimerId); }
+    stop: function () {
+      stopOrderPolling();
+      if (meetingTimerId) clearInterval(meetingTimerId);
+    }
   };
 };

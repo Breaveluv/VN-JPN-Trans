@@ -42,6 +42,8 @@
   <div class="row-actions">
     <button type="button" class="btn btn-solid" id="generateSummaryBtn">✨ Tạo biên bản cuộc họp AI</button>
     <a class="btn btn-line" id="downloadTranscriptLink" href="#">Tải transcript (.txt)</a>
+    <a class="btn btn-line" id="downloadSrtLink" href="#">🎬 Tải phụ đề (.srt)</a>
+    <a class="btn btn-line" id="downloadVttLink" href="#">🎬 Tải phụ đề (.vtt)</a>
     <a class="btn btn-line" href="/dashboard.html">Xem lịch sử họp</a>
     <a class="btn btn-quiet" href="/">Tạo phòng mới</a>
   </div>
@@ -66,8 +68,13 @@
     document.getElementById('endedCodeCard').textContent = code;
     document.getElementById('endedDuration').textContent = dur;
     var tok = sessionStorage.getItem('jpvn.token.' + code) || '';
-    document.getElementById('downloadTranscriptLink').href = '/api/rooms/' + encodeURIComponent(code) + '/transcript.txt'
-      + (tok ? ('?token=' + encodeURIComponent(tok)) : '');
+    var qs = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+    var base = '/api/rooms/' + encodeURIComponent(code);
+    document.getElementById('downloadTranscriptLink').href = base + '/transcript.txt' + qs;
+    var srtLink = document.getElementById('downloadSrtLink');
+    var vttLink = document.getElementById('downloadVttLink');
+    if (srtLink) srtLink.href = base + '/transcript.srt' + qs;
+    if (vttLink) vttLink.href = base + '/transcript.vtt' + qs;
 
     var genBtn = document.getElementById('generateSummaryBtn');
     var sumBox = document.getElementById('endedSummaryBox');
@@ -123,7 +130,7 @@
     }
   })();
 </script>
-<script src="/js/pdf-export.js?v=1"></script>
-<script src="/js/theme.js?v=1"></script>
+<script src="/js/pdf-export.js?v=2"></script>
+<script src="/js/theme.js?v=2"></script>
 </body>
 </html>

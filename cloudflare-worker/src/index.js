@@ -8,10 +8,10 @@ import {
   readJsonBody,
 } from './utils.js';
 import {
-  translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi,
+  translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi, synthesizeSpeech,
 } from './ai.js';
 import { createDailySession } from './daily.js';
-import { handleAuthRoutes, getSessionUser } from './accounts.js';
+import { handleAuthRoutes, getSessionUser, callAccountStore } from './accounts.js';
 import { handleBillingRoutes } from './billing.js';
 import { RoomHub } from './room-hub.js';
 
@@ -67,6 +67,43 @@ function readRoomToken(request, url) {
   return request.headers.get('x-room-token') || url.searchParams.get('token') || '';
 }
 
+async function translateForRoomRecipients(stub, text, src, primaryDst, glossary, tone, env) {
+  const targetSet = new Set();
+  if (primaryDst && primaryDst !== src) targetSet.add(primaryDst);
+  try {
+    const r = await stub.fetch('https://room/recipient-langs');
+    if (r.ok) {
+      const data = await r.json().catch(() => ({}));
+      if (Array.isArray(data.languages)) {
+        for (const l of data.languages) {
+          const norm = normalizeLang(l);
+          if (norm && norm !== src) targetSet.add(norm);
+        }
+      }
+    }
+  } catch (_) {}
+  const targets = Array.from(targetSet).slice(0, 4);
+  if (!targets.length) targets.push(primaryDst || oppositeLang(src));
+
+  const runOne = async (dstLang) => {
+    const tr = glossary.length
+      ? await translateSegmentWithGlossary(text, src, dstLang, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
+      : await translateText(text, src, dstLang, env, tone);
+    return [dstLang, tr];
+  };
+
+  const results = await Promise.all(targets.map(runOne));
+  const translations = {};
+  let primaryResult = { translatedText: text, provider: 'same-lang' };
+  for (const [dstLang, tr] of results) {
+    translations[dstLang] = tr.translatedText;
+    if (dstLang === primaryDst || primaryResult.provider === 'same-lang') {
+      primaryResult = tr;
+    }
+  }
+  return { translatedText: primaryResult.translatedText, provider: primaryResult.provider, translations };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -85,27 +122,26 @@ export default {
     if (path === '/api/me/history' && request.method === 'GET') {
       const token = readCookie(request, SESSION_COOKIE);
       if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập để xem lịch sử.' }, 401);
-      const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
-      return users.fetch('https://room/acct-history-list', {
-        method: 'POST',
-        body: JSON.stringify({ token }),
-      });
+      const res = await callAccountStore(env, 'history-list', { token });
+      return jsonResponse(res.data, res.status);
     }
 
     if (path === '/api/me/glossaries') {
       const token = readCookie(request, SESSION_COOKIE);
       if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập để quản lý Glossary.' }, 401);
-      const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
       if (request.method === 'GET') {
-        return users.fetch('https://room/acct-glossary-list', { method: 'POST', body: JSON.stringify({ token }) });
+        const res = await callAccountStore(env, 'glossary-list', { token });
+        return jsonResponse(res.data, res.status);
       }
       if (request.method === 'POST') {
         const body = await request.json().catch(() => ({}));
-        return users.fetch('https://room/acct-glossary-save', { method: 'POST', body: JSON.stringify({ ...body, token }) });
+        const res = await callAccountStore(env, 'glossary-save', { ...body, token });
+        return jsonResponse(res.data, res.status);
       }
       if (request.method === 'DELETE') {
         const body = await request.json().catch(() => ({}));
-        return users.fetch('https://room/acct-glossary-delete', { method: 'POST', body: JSON.stringify({ id: body.id || url.searchParams.get('id'), token }) });
+        const res = await callAccountStore(env, 'glossary-delete', { id: body.id || url.searchParams.get('id'), token });
+        return jsonResponse(res.data, res.status);
       }
     }
 
@@ -136,8 +172,8 @@ export default {
       if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status);
       const lobby = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__LOBBY__'));
       const lobbyData = await (await lobby.fetch('https://room/lobby-list')).json().catch(() => ({ rooms: [] }));
-      const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
-      const userStats = await (await users.fetch('https://room/acct-stats', { method: 'POST', body: '{}' })).json().catch(() => ({ totalUsers: 0, freeUsers: 0, paidUsers: 0 }));
+      const statsRes = await callAccountStore(env, 'stats', {}).catch(() => ({ data: { totalUsers: 0, freeUsers: 0, paidUsers: 0 } }));
+      const userStats = statsRes.data || { totalUsers: 0, freeUsers: 0, paidUsers: 0 };
       const rooms = Array.isArray(lobbyData.rooms) ? lobbyData.rooms : [];
       const totalOnline = rooms.reduce((acc, r) => acc + (Number(r.participants) || 0), 0);
       return jsonResponse({
@@ -249,6 +285,31 @@ export default {
       const safeHistory = Array.isArray(body.history) ? body.history.slice(-INPUT_LIMITS.MAX_CONVERSE_HISTORY) : [];
       const reply = await converseWithAi(msg, body.scenario, body.userName, safeHistory, env, targetLang);
       return jsonResponse(reply);
+    }
+
+    // 1c. Đọc giọng nói AI tự nhiên (Neural TTS) với fallback trình duyệt
+    if (path === '/api/tts' && request.method === 'POST') {
+      const limited = await checkRate(request, env, 'translate');
+      if (limited) return limited;
+      const dailyBlocked = await checkDailyQuota(request, env, 'tts', 60, 250);
+      if (dailyBlocked) return dailyBlocked;
+      const parsedBody = await readJsonBody(request);
+      if (!parsedBody.ok) return jsonResponse({ error: parsedBody.error }, parsedBody.status);
+      const body = parsedBody.data;
+      const vTts = validateAiText(body.text, 500, 'Nội dung đọc');
+      if (!vTts.ok) return jsonResponse({ error: vTts.error }, 400);
+      const resTts = await synthesizeSpeech(vTts.text, body.lang || 'ja', env);
+      if (!resTts.ok) {
+        return jsonResponse({ ok: false, fallbackBrowser: Boolean(resTts.fallbackBrowser), provider: resTts.provider || 'browser-tts' }, 200);
+      }
+      return new Response(resTts.audioBuffer, {
+        status: 200,
+        headers: {
+          'content-type': resTts.contentType || 'audio/mpeg',
+          'cache-control': 'private, max-age=3600',
+          'x-tts-provider': resTts.provider || 'neural',
+        },
+      });
     }
 
     // 2a. Dịch nhanh đoạn văn bản dán vào (5 ngôn ngữ, hỗ trợ Glossary)
@@ -436,11 +497,7 @@ export default {
         const targetPlan = env.BILLING_WEBHOOK_SECRET ? userPlan : requestedPlan;
         // Chỉ cho phép nâng gói tài khoản trực tiếp ở chế độ demo (chưa cấu hình BILLING_WEBHOOK_SECRET)
         if (!env.BILLING_WEBHOOK_SECRET) {
-          const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
-          await users.fetch('https://room/acct-plan', {
-            method: 'POST',
-            body: JSON.stringify({ token: readCookie(request, SESSION_COOKIE), plan: targetPlan }),
-          });
+          await callAccountStore(env, 'plan', { token: readCookie(request, SESSION_COOKIE), plan: targetPlan });
         }
         const upRes = await stub.fetch(`https://room/upgrade${tokenQs}`, {
           method: 'POST',
@@ -467,6 +524,8 @@ export default {
       if (action === 'metrics' && request.method === 'GET') return stub.fetch(`https://room/metrics${tokenQs}`);
       if (action === 'transcript' && request.method === 'GET') return stub.fetch(`https://room/transcript${tokenQs}`);
       if (action === 'transcript.txt' && request.method === 'GET') return stub.fetch(`https://room/transcript.txt${tokenQs}`);
+      if (action === 'transcript.srt' && request.method === 'GET') return stub.fetch(`https://room/transcript.srt${tokenQs}`);
+      if (action === 'transcript.vtt' && request.method === 'GET') return stub.fetch(`https://room/transcript.vtt${tokenQs}`);
       if (action === 'daily' && request.method === 'GET') {
         const guard = await stub.fetch(`https://room/guard${tokenQs}`);
         if (!guard.ok) return guard;
@@ -485,21 +544,17 @@ export default {
             const sumData = await sumRes.clone().json().catch(() => null);
             const st = await (await stub.fetch('https://room/status')).json().catch(() => ({}));
             if (sumData) {
-              const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
-              await users.fetch('https://room/acct-history-add', {
-                method: 'POST',
-                body: JSON.stringify({
-                  token: sessionTok,
-                  item: {
-                    code,
-                    title: sumData.title,
-                    language: st.language || 'Tiếng Việt',
-                    durationSeconds: st.createdAt ? Math.max(1, Math.floor((Date.now() - st.createdAt) / 1000)) : 0,
-                    transcriptCount: st.transcriptCount || 0,
-                    summaryVi: sumData.summaryVi || '',
-                    markdown: sumData.markdown || '',
-                  },
-                }),
+              await callAccountStore(env, 'history-add', {
+                token: sessionTok,
+                item: {
+                  code,
+                  title: sumData.title,
+                  language: st.language || 'Tiếng Việt',
+                  durationSeconds: st.createdAt ? Math.max(1, Math.floor((Date.now() - st.createdAt) / 1000)) : 0,
+                  transcriptCount: st.transcriptCount || 0,
+                  summaryVi: sumData.summaryVi || '',
+                  markdown: sumData.markdown || '',
+                },
               }).catch(() => {});
             }
           }
@@ -519,19 +574,15 @@ export default {
         const st = await statusRes.json().catch(() => ({}));
         const sessionTok = readCookie(request, SESSION_COOKIE);
         if (sessionTok && (leaveData.transcriptCount > 0 || leaveData.durationSeconds > 5)) {
-          const users = env.ROOM_HUB.get(env.ROOM_HUB.idFromName('__USERS__'));
-          await users.fetch('https://room/acct-history-add', {
-            method: 'POST',
-            body: JSON.stringify({
-              token: sessionTok,
-              item: {
-                code,
-                title: `Phòng họp ${code}`,
-                language: st.language || 'Tiếng Việt',
-                durationSeconds: leaveData.durationSeconds || 0,
-                transcriptCount: leaveData.transcriptCount || 0,
-              },
-            }),
+          await callAccountStore(env, 'history-add', {
+            token: sessionTok,
+            item: {
+              code,
+              title: `Phòng họp ${code}`,
+              language: st.language || 'Tiếng Việt',
+              durationSeconds: leaveData.durationSeconds || 0,
+              transcriptCount: leaveData.transcriptCount || 0,
+            },
           }).catch(() => {});
         }
         if (!st.exists) {
@@ -598,9 +649,7 @@ export default {
         const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src, req.langHint);
         const glossary = parseGlossary(rawGloss);
         const tone = String(req.tone || 'polite');
-        const tr = glossary.length
-          ? await translateSegmentWithGlossary(text, src, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
-          : await translateText(text, src, dst, env, tone);
+        const tr = await translateForRoomRecipients(stub, text, src, dst, glossary, tone, env);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),
           senderId: req.senderId || '',
@@ -610,6 +659,7 @@ export default {
           targetLang: dst,
           originalText: text,
           translatedText: tr.translatedText,
+          translations: tr.translations,
           provisional: Boolean(req.provisional),
           latencyMs: Math.max(1, Date.now() - start),
           provider: tr.provider,
@@ -650,9 +700,7 @@ export default {
 
         const dst = (requestedDst && requestedDst !== stt.detectedLang) ? requestedDst : oppositeLang(stt.detectedLang, langHint);
         const glossary = parseGlossary(rawGloss);
-        const tr = glossary.length
-          ? await translateSegmentWithGlossary(stt.text, stt.detectedLang, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
-          : await translateText(stt.text, stt.detectedLang, dst, env, tone);
+        const tr = await translateForRoomRecipients(stub, stt.text, stt.detectedLang, dst, glossary, tone, env);
         const event = {
           utteranceId,
           senderId,
@@ -662,6 +710,7 @@ export default {
           targetLang: dst,
           originalText: stt.text,
           translatedText: tr.translatedText,
+          translations: tr.translations,
           provisional: false,
           latencyMs: Math.max(1, Date.now() - start),
           provider: `${stt.provider}+${tr.provider}`,

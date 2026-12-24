@@ -51,6 +51,8 @@
 
   var timeLimitExportBtn = document.getElementById('timeLimitExportBtn');
   var topExportLink = document.getElementById('exportTxtLink');
+  var exportSrtLink = document.getElementById('exportSrtLink');
+  var exportVttLink = document.getElementById('exportVttLink');
   var roomToken = sessionStorage.getItem('jpvn.token.' + roomCode) || '';
 
   function roomHeaders(extra) {
@@ -60,19 +62,22 @@
   }
 
   function updateExportLinks() {
-    var href = '/api/rooms/' + encodeURIComponent(roomCode) + '/transcript.txt'
-      + (roomToken ? ('?token=' + encodeURIComponent(roomToken)) : '');
+    var base = '/api/rooms/' + encodeURIComponent(roomCode);
+    var qs = roomToken ? ('?token=' + encodeURIComponent(roomToken)) : '';
+    var href = base + '/transcript.txt' + qs;
     if (timeLimitExportBtn) timeLimitExportBtn.href = href;
     if (topExportLink) topExportLink.href = href;
+    if (exportSrtLink) exportSrtLink.href = base + '/transcript.srt' + qs;
+    if (exportVttLink) exportVttLink.href = base + '/transcript.vtt' + qs;
   }
   updateExportLinks();
 
-  [topExportLink, timeLimitExportBtn].forEach(function (linkEl) {
+  [topExportLink, timeLimitExportBtn, exportSrtLink, exportVttLink].forEach(function (linkEl) {
     if (!linkEl) return;
     linkEl.addEventListener('click', function (e) {
       if (!roomToken) {
         e.preventDefault();
-        showAlert('Đang xác thực quyền truy cập phòng, vui lòng thử bấm Xuất .txt lại sau 1 giây.');
+        showAlert('Đang xác thực quyền truy cập phòng, vui lòng thử xuất file lại sau 1 giây.');
       }
     });
   });
@@ -261,6 +266,9 @@
 
   var ttsToggleBtn = document.getElementById('ttsToggleBtn');
   var ttsBtnText = document.getElementById('ttsBtnText');
+  var neuralTtsBtn = document.getElementById('neuralTtsBtn');
+  var neuralTtsText = document.getElementById('neuralTtsText');
+  var dailyEnabled = false;
   var chatToggleBtn = document.getElementById('chatToggleBtn');
   var chatPanel = document.getElementById('chatPanel');
   var chatQuotaBadge = document.getElementById('chatQuotaBadge');
@@ -538,9 +546,16 @@
       participantBadge.classList.toggle('ok', n >= 2);
     }
     if (partnerStatusText) {
-      partnerStatusText.textContent = n >= 2
-        ? 'Đối phương đã vào phòng ✓ (đồng bộ phụ đề thời gian thực)'
-        : 'Đang chờ đối phương vào phòng…';
+      if (n >= 3) {
+        partnerStatusText.textContent = '👥 Phòng nhóm ' + n + '/' + maxParticipants + ' người · Phụ đề đa ngôn ngữ đồng bộ tất cả thành viên';
+      } else if (n === 2) {
+        partnerStatusText.textContent = 'Đối phương đã vào phòng ✓ (đồng bộ phụ đề thời gian thực)';
+      } else {
+        partnerStatusText.textContent = 'Đang chờ đối phương vào phòng…';
+      }
+    }
+    if (n >= 3 && dailyEnabled && rtcCtrl && rtcCtrl.startDaily && !rtcCtrl.isDailyActive()) {
+      rtcCtrl.startDaily(true);
     }
   }
 
@@ -659,15 +674,24 @@
       if (chatQuotaBadge && typeof data.remainingChatTurns === 'number') {
         chatQuotaBadge.textContent = 'Còn ' + data.remainingChatTurns + ' lượt';
       }
-      if (dailyToggleBtn && !data.dailyEnabled) {
+      dailyEnabled = Boolean(data.dailyEnabled);
+      if (dailyToggleBtn && !dailyEnabled) {
         dailyToggleBtn.classList.add('hidden');
+      }
+      if (typeof data.participants === 'number' && data.participants >= 3 && dailyEnabled && rtcCtrl && rtcCtrl.startDaily) {
+        rtcCtrl.startDaily(true);
       }
     })
     .catch(function () { ensurePublicRoomTokenAndConnect(); });
 
-  // F05: Đọc bản dịch bằng giọng nói (TTS) hỗ trợ 5 ngôn ngữ VI / JA / EN / KO / ZH
+  // F05: Đọc bản dịch bằng giọng nói (Neural AI TTS / giọng trình duyệt tốt nhất) hỗ trợ 5 ngôn ngữ
   function speakTranslation(text, targetLang) {
-    if (!ttsEnabled || !text || !window.speechSynthesis) return;
+    if (!ttsEnabled || !text) return;
+    if (window.jpvnTts && typeof window.jpvnTts.speak === 'function') {
+      window.jpvnTts.speak(text, targetLang || 'ja');
+      return;
+    }
+    if (!window.speechSynthesis) return;
     try {
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(text);
@@ -678,13 +702,35 @@
     } catch (e) {}
   }
 
+  function syncNeuralBtn() {
+    var on = Boolean(window.jpvnTts && window.jpvnTts.isNeural());
+    if (neuralTtsBtn) {
+      neuralTtsBtn.classList.toggle('active', on);
+      neuralTtsBtn.setAttribute('aria-pressed', String(on));
+    }
+    if (neuralTtsText) neuralTtsText.textContent = on ? '✨ Giọng AI TTS: Bật' : '✨ Giọng AI TTS: Tắt';
+  }
+  syncNeuralBtn();
+  if (neuralTtsBtn && window.jpvnTts) {
+    neuralTtsBtn.addEventListener('click', function () {
+      window.jpvnTts.setNeural(!window.jpvnTts.isNeural());
+      syncNeuralBtn();
+      showAlert(window.jpvnTts.isNeural()
+        ? '✨ Đã ưu tiên giọng đọc AI tự nhiên (tự dự phòng sang giọng trình duyệt nếu server chưa có khóa OpenAI TTS).'
+        : '🔊 Đã chuyển về giọng đọc trình duyệt.');
+    });
+  }
+
   if (ttsToggleBtn) {
     ttsToggleBtn.addEventListener('click', function () {
       ttsEnabled = !ttsEnabled;
       ttsToggleBtn.classList.toggle('active', ttsEnabled);
       ttsToggleBtn.setAttribute('aria-pressed', String(ttsEnabled));
       if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? '🔊 TTS: Bật' : '🔊 TTS';
-      if (!ttsEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+      if (!ttsEnabled) {
+        if (window.jpvnTts) window.jpvnTts.stop();
+        else if (window.speechSynthesis) window.speechSynthesis.cancel();
+      }
     });
   }
 
@@ -769,12 +815,14 @@
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     var wsUrl = proto + '//' + window.location.host + '/ws?room=' + encodeURIComponent(roomCode)
+      + '&lang=' + encodeURIComponent(selfLangCode)
       + (roomToken ? ('&token=' + encodeURIComponent(roomToken)) : '');
     ws = new WebSocket(wsUrl);
 
     ws.onopen = function () {
       wsStatus.textContent = 'WS: Đã kết nối';
       wsStatus.classList.add('ok');
+      sendSignal({ type: 'peer-lang', lang: selfLangCode });
       if (displayName) sendSignal({ type: 'peer-info', name: displayName, isHost: isHost });
       sendSignal({ type: 'rtc-ready' });
       if (wsPingTimer) clearInterval(wsPingTimer);
@@ -818,6 +866,10 @@
           if (ws) try { ws.close(); } catch (_) {}
           alert('Bạn đã được chủ phòng mời rời khỏi phòng họp.');
           window.location.href = '/';
+          return;
+        }
+        if (payload.type === 'room-expired') {
+          planCtrl.markExpired();
           return;
         }
         if (payload.type === 'room-closed' && (payload.byAdmin || !isHost)) {
@@ -1079,8 +1131,20 @@
     }
 
     row.className = 'cap-row' + (ev.provisional ? ' provisional' : '');
+    var isRemoteSpeaker = Boolean(ev.senderId && ev.senderId !== clientId);
+    var displayTargetLang = ev.targetLang || 'ja';
+    var displayTranslated = ev.translatedText || '';
+    if (ev.translations && typeof ev.translations === 'object') {
+      if (isRemoteSpeaker && ev.sourceLang !== selfLangCode && ev.translations[selfLangCode]) {
+        displayTargetLang = selfLangCode;
+        displayTranslated = ev.translations[selfLangCode];
+      } else if (ev.translations[targetLangCode]) {
+        displayTargetLang = targetLangCode;
+        displayTranslated = ev.translations[targetLangCode];
+      }
+    }
     var origIsJp = ev.sourceLang === 'ja';
-    var transIsJp = ev.targetLang === 'ja';
+    var transIsJp = displayTargetLang === 'ja';
     var timeLabel = ev.time || nowTime();
     var latSec = ev.latencyMs ? (ev.latencyMs / 1000) : null;
     if (latSec !== null) updateLatency(latSec);
@@ -1099,18 +1163,20 @@
 
     var transCell = document.createElement('div');
     transCell.className = 'cap-cell';
-    var metaRight = ev.provisional ? 'Đang dịch…' : ('Đã chốt' + (latSec !== null ? ' · ' + latSec.toFixed(1).replace('.', ',') + ' s' : ''));
+    var multiLangCount = (ev.translations && typeof ev.translations === 'object') ? Object.keys(ev.translations).length : 0;
+    var langTag = multiLangCount > 1 ? (' · ' + ((LANG_INFO[displayTargetLang] && LANG_INFO[displayTargetLang].label) || displayTargetLang.toUpperCase())) : '';
+    var metaRight = ev.provisional ? 'Đang dịch…' : ('Đã chốt' + langTag + (latSec !== null ? ' · ' + latSec.toFixed(1).replace('.', ',') + ' s' : ''));
     transCell.innerHTML =
       '<div class="cap-meta" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>' + escapeHtml(metaRight) + '</span>' +
       (!ev.provisional ? '<button type="button" class="cap-gloss-btn" style="background:none;border:1px solid var(--line);color:var(--amber-2);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Lưu nhanh cụm từ vào Thư viện Glossary">📚 +Glossary</button>' : '') +
       '</div>' +
       '<div class="cap-text' + (transIsJp ? ' jp' : '') + '"></div>';
-    transCell.querySelector('.cap-text').textContent = ev.translatedText || '';
+    transCell.querySelector('.cap-text').textContent = displayTranslated;
     var glossBtn = transCell.querySelector('.cap-gloss-btn');
     if (glossBtn) {
       glossBtn.addEventListener('click', function (e) {
         e.stopPropagation();
-        quickSaveToGlossary(ev.originalText || '', ev.translatedText || '');
+        quickSaveToGlossary(ev.originalText || '', displayTranslated);
       });
     }
 
@@ -1123,7 +1189,7 @@
 
     if (!ev.provisional && ev.utteranceId && !spokenUtteranceIds[ev.utteranceId]) {
       spokenUtteranceIds[ev.utteranceId] = true;
-      speakTranslation(ev.translatedText, ev.targetLang);
+      speakTranslation(displayTranslated, displayTargetLang);
     }
   }
 
@@ -1180,6 +1246,7 @@
         if (targetLangSelect) targetLangSelect.value = targetLangCode;
       }
       syncLangLabels();
+      sendSignal({ type: 'peer-lang', lang: selfLangCode });
       if (recognition) {
         var old = recognition;
         recognition = null;
@@ -1239,13 +1306,38 @@
   function startChunkRecording(stream) {
     if (typeof MediaRecorder === 'undefined') return;
     var mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+    var VAD_THRESHOLD = 0.025;
+    var SILENCE_COMMIT_MS = 750;
+    var MIN_SLICE_MS = 900;
+    var MAX_SLICE_MS = 6500;
+    var speechDetected = false;
+    var lastSpeechAt = 0;
+    var sliceStartedAt = 0;
+    var discardNextStop = false;
+
+    function measureRms() {
+      if (!analyser) return 0.05;
+      var buf = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteTimeDomainData(buf);
+      var sum = 0;
+      for (var i = 0; i < buf.length; i++) {
+        var v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      return Math.sqrt(sum / buf.length);
+    }
+
     function recordOneSlice() {
       if (!audioStream) return;
       try { mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return; }
       var parts = [];
+      speechDetected = !analyser;
+      sliceStartedAt = Date.now();
+      lastSpeechAt = sliceStartedAt;
+      discardNextStop = false;
       mediaRecorder.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) parts.push(ev.data); };
       mediaRecorder.onstop = function () {
-        if (!parts.length) return;
+        if (discardNextStop || !parts.length) return;
         var blob = new Blob(parts, { type: mime || 'audio/webm' });
         if (blob.size < 1024) return;
         var form = new FormData();
@@ -1276,9 +1368,28 @@
     }
     recordOneSlice();
     chunkInterval = setInterval(function () {
-      if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
-      if (audioStream) recordOneSlice();
-    }, 3500);
+      if (!audioStream || !mediaRecorder || mediaRecorder.state !== 'recording') return;
+      var now = Date.now();
+      var elapsed = now - sliceStartedAt;
+      var rms = measureRms();
+      if (rms > VAD_THRESHOLD) {
+        speechDetected = true;
+        lastSpeechAt = now;
+        if (micStateLabel) micStateLabel.textContent = 'Whisper VAD · đang nói…';
+      } else if (micStateLabel) {
+        micStateLabel.textContent = 'Whisper VAD · đang nghe';
+      }
+      var shouldCommit = speechDetected && (
+        (elapsed >= MIN_SLICE_MS && (now - lastSpeechAt) >= SILENCE_COMMIT_MS) ||
+        elapsed >= MAX_SLICE_MS
+      );
+      var silentTimeout = !speechDetected && elapsed >= MAX_SLICE_MS;
+      if (shouldCommit || silentTimeout) {
+        discardNextStop = silentTimeout;
+        try { mediaRecorder.stop(); } catch (e) {}
+        if (audioStream) recordOneSlice();
+      }
+    }, 120);
   }
 
   function startBrowserSpeechRecognition() {
@@ -1384,7 +1495,7 @@
         }
         if (cloudAsrEnabled) {
           startChunkRecording(stream);
-          if (micStateLabel) micStateLabel.textContent = 'Whisper ASR (3,5s)';
+          if (micStateLabel) micStateLabel.textContent = 'Whisper VAD · đang nghe';
         } else {
           startBrowserSpeechRecognition();
         }

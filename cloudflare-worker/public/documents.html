@@ -107,8 +107,8 @@
 
     <div class="entry">
       <label class="field">
-        <span>Chọn tài liệu (.pdf, ảnh .png/.jpg/.webp, .txt, .csv, .md)</span>
-        <input class="control" id="docFile" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.md" required>
+        <span>Chọn tài liệu (.docx, .xlsx, .pptx giữ nguyên bố cục · .pdf, ảnh .png/.jpg/.webp, .txt, .csv, .md)</span>
+        <input class="control" id="docFile" type="file" name="file" accept=".docx,.xlsx,.pptx,.pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.md" required>
       </label>
 
       <label class="field">
@@ -134,8 +134,8 @@
     </div>
 
     <div class="row-actions">
-      <button type="submit" class="btn btn-solid" id="docSubmitBtn">Dịch tài liệu / Ảnh / PDF</button>
-      <span class="hint" id="ocrProgressText" style="align-self:center">Hỗ trợ đọc chữ trong ảnh &amp; PDF (kể cả PDF scan) bằng OCR Tiếng Việt + Tiếng Nhật.</span>
+      <button type="submit" class="btn btn-solid" id="docSubmitBtn">Dịch tài liệu / Office / Ảnh / PDF</button>
+      <span class="hint" id="ocrProgressText" style="align-self:center">Giữ nguyên bảng biểu &amp; hình ảnh cho Word (.docx), Excel (.xlsx), PowerPoint (.pptx); hỗ trợ OCR ảnh &amp; PDF scan.</span>
     </div>
   </form>
 
@@ -312,6 +312,10 @@
     speakTextBtn.addEventListener('click', function () {
       var v = targetOutput.value;
       if (!v) { showErr('Chưa có bản dịch để đọc.'); return; }
+      if (window.jpvnTts && typeof window.jpvnTts.speak === 'function') {
+        window.jpvnTts.speak(v, lastTargetLang);
+        return;
+      }
       if (!window.speechSynthesis) { showErr('Trình duyệt không hỗ trợ đọc giọng nói (TTS).'); return; }
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(v);
@@ -447,10 +451,43 @@
       var pair = [docSrcLang ? docSrcLang.value : 'vi', docDstLang ? docDstLang.value : 'ja'];
       var isImage = /\.(png|jpe?g|webp|bmp|gif)$/.test(lower) || (file.type && file.type.indexOf('image/') === 0);
       var isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+      var isOffice = /\.(docx|xlsx|pptx)$/.test(lower);
 
       submitBtn.disabled = true;
-      submitBtn.textContent = isImage ? 'Đang OCR ảnh & dịch…' : (isPdf ? 'Đang đọc PDF & dịch…' : 'Đang dịch…');
+      submitBtn.textContent = isOffice ? 'Đang dịch file Office giữ nguyên bố cục…' : (isImage ? 'Đang OCR ảnh & dịch…' : (isPdf ? 'Đang đọc PDF & dịch…' : 'Đang dịch…'));
       resultEl.classList.add('hidden');
+
+      if (isOffice) {
+        if (typeof window.translateOfficeFile !== 'function') {
+          showErr('Không tải được mô-đun dịch file Office.');
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Dịch tài liệu / Office / Ảnh / PDF';
+          return;
+        }
+        window.translateOfficeFile(file, {
+          sourceLang: pair[0],
+          targetLang: pair[1],
+          tone: textToneSelect ? textToneSelect.value : 'polite',
+          glossary: glossaryInput.value || '',
+          onProgress: function (msg) { if (ocrProgressText) ocrProgressText.textContent = msg; }
+        })
+          .then(function (out) {
+            lastOutput = out;
+            document.getElementById('resFileName').textContent = out.outputFilename;
+            document.getElementById('resSegments').textContent = out.translatedSegments;
+            document.getElementById('resGlossaryHits').textContent = out.glossaryHits;
+            resultEl.classList.remove('hidden');
+            if (ocrProgressText) ocrProgressText.textContent = 'Hoàn tất! File đã dịch giữ nguyên định dạng gốc và sẵn sàng tải về.';
+          })
+          .catch(function (err) {
+            showErr((err && err.message) ? err.message : 'Không thể dịch file Office này.');
+          })
+          .finally(function () {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Dịch tài liệu / Office / Ảnh / PDF';
+          });
+        return;
+      }
 
       if (isImage || isPdf) {
         var splitChunks = function (rawText) {
@@ -532,7 +569,7 @@
           })
           .finally(function () {
             submitBtn.disabled = false;
-            submitBtn.textContent = 'Dịch tài liệu / Ảnh / PDF';
+            submitBtn.textContent = 'Dịch tài liệu / Office / Ảnh / PDF';
           });
         return;
       }
@@ -555,12 +592,14 @@
           resultEl.classList.remove('hidden');
         })
         .catch(function () { showErr('Không thể kết nối máy chủ.'); })
-        .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Dịch tài liệu / Ảnh / PDF'; });
+        .finally(function () { submitBtn.disabled = false; submitBtn.textContent = 'Dịch tài liệu / Office / Ảnh / PDF'; });
     });
 
     downloadBtn.addEventListener('click', function () {
       if (!lastOutput) return;
-      var blob = new Blob([lastOutput.content || ''], { type: 'text/plain;charset=utf-8' });
+      var blob = lastOutput.blob instanceof Blob
+        ? lastOutput.blob
+        : new Blob([lastOutput.content || ''], { type: 'text/plain;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url;
@@ -592,6 +631,8 @@
     <span>Lịch sử</span>
   </a>
 </nav>
-<script src="/js/theme.js?v=1"></script>
+<script src="/js/tts.js?v=1"></script>
+<script src="/js/office-translate.js?v=1"></script>
+<script src="/js/theme.js?v=2"></script>
 </body>
 </html>

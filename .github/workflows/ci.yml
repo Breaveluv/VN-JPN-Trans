@@ -61,3 +61,27 @@ jobs:
 
       - name: Run Cloudflare Worker unit tests
         run: node --test cloudflare-worker/test/*.test.mjs
+
+  playwright-e2e:
+    name: Playwright · Real Browser E2E
+    runs-on: ubuntu-latest
+    needs: cloudflare-worker-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Worker & Playwright dependencies
+        working-directory: cloudflare-worker
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run d1:migrate:local
+
+      - name: Run Playwright E2E suite
+        working-directory: cloudflare-worker
+        run: npm run test:e2e

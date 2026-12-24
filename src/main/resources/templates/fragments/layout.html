@@ -3,7 +3,7 @@
 <head th:fragment="head(title)">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0E1116">
+  <meta name="theme-color" content="#BE185D">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" th:href="@{/manifest.json}">
@@ -25,6 +25,8 @@
     <a class="nav-link" th:classappend="${active == 'documents'} ? ' active' : ''" th:href="@{/documents}">Dịch văn bản &amp; Tài liệu</a>
   </nav>
   <div class="masthead-right">
+    <button type="button" class="btn btn-line" id="authHeaderBtn" style="padding:6px 12px;font-size:12px"
+            onclick="if(!document.getElementById('authModal')) window.location.href='/join';">Đăng nhập</button>
     <span class="masthead-note">Hội thoại trực tiếp 5 ngôn ngữ</span>
     <span class="pill-badge">Full F01–F09</span>
   </div>

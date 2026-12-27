@@ -62,6 +62,9 @@ jobs:
       - name: Run Cloudflare Worker unit tests
         run: node --test cloudflare-worker/test/*.test.mjs
 
+      - name: Run Verification & Evaluation Harness (Strict)
+        run: node harness/run-harness.mjs --strict
+
   playwright-e2e:
     name: Playwright · Real Browser E2E
     runs-on: ubuntu-latest

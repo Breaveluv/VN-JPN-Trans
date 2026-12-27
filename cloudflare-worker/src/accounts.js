@@ -241,6 +241,33 @@ async function backfillUserToD1(env, user, passwordPlain = '', existingToken = '
       await env.DB.prepare('INSERT OR IGNORE INTO sessions (token, email, expires_at) VALUES (?, ?, ?)')
         .bind(existingToken, user.email, now + SESSION_TTL_SECONDS * 1000)
         .run();
+      // Đồng bộ luôn lịch sử họp (meeting_history) và thư viện Glossary (glossaries) cũ từ DO __USERS__ sang D1
+      if (env.ROOM_HUB) {
+        const histRes = await callDoStore(env, 'history-list', { token: existingToken }).catch(() => ({ status: 0, data: {} }));
+        if (histRes.status === 200 && Array.isArray(histRes.data?.history)) {
+          for (const h of histRes.data.history) {
+            if (!h?.code) continue;
+            await env.DB.prepare(
+              `INSERT OR IGNORE INTO meeting_history (email, code, title, language, duration_seconds, transcript_count, summary_vi, markdown, saved_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).bind(
+              user.email, h.code, String(h.title || `Phòng ${h.code}`), String(h.language || 'Tiếng Việt'),
+              Number(h.durationSeconds) || 0, Number(h.transcriptCount) || 0,
+              String(h.summaryVi || ''), String(h.markdown || ''), Number(h.savedAt) || now,
+            ).run().catch(() => {});
+          }
+        }
+        const glossRes = await callDoStore(env, 'glossary-list', { token: existingToken }).catch(() => ({ status: 0, data: {} }));
+        if (glossRes.status === 200 && Array.isArray(glossRes.data?.glossaries)) {
+          for (const g of glossRes.data.glossaries) {
+            if (!g?.id || !g?.name || !g?.content) continue;
+            await env.DB.prepare(
+              `INSERT OR IGNORE INTO glossaries (id, email, name, content, updated_at)
+               VALUES (?, ?, ?, ?, ?)`,
+            ).bind(g.id, user.email, String(g.name), String(g.content), Number(g.updatedAt) || now).run().catch(() => {});
+          }
+        }
+      }
     }
   } catch (_) {}
 }

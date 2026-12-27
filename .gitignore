@@ -18,3 +18,4 @@ src/main/resources/application-local.properties
 graphify-out/
 **/test-results/
 **/playwright-report/
+harness/reports/

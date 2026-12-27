@@ -137,6 +137,30 @@ export function normalizeLang(lang) {
   return 'vi';
 }
 
+const EN_COMMON_WORDS = new Set([
+  'the', 'is', 'are', 'am', 'was', 'were', 'be', 'been', 'being',
+  'will', 'would', 'can', 'could', 'should', 'must', 'may', 'might',
+  'have', 'has', 'had', 'do', 'does', 'did',
+  'this', 'that', 'these', 'those', 'we', 'you', 'they', 'he', 'she', 'it',
+  'my', 'your', 'our', 'their', 'his', 'her',
+  'for', 'with', 'from', 'about', 'into', 'over', 'after', 'before', 'between',
+  'and', 'or', 'not', 'but', 'if', 'then', 'because', 'while',
+  'what', 'when', 'where', 'which', 'who', 'how', 'why',
+  'please', 'thank', 'thanks', 'hello', 'good', 'morning', 'afternoon',
+  'today', 'tomorrow', 'yesterday', 'week', 'friday', 'monday',
+  'meeting', 'project', 'schedule', 'deploy', 'review', 'check', 'update', 'pull', 'request',
+]);
+
+function looksLikeEnglish(text) {
+  const words = (text.toLowerCase().match(/[a-z]{2,}/g) || []);
+  if (!words.length) return false;
+  let hits = 0;
+  for (const w of words) {
+    if (EN_COMMON_WORDS.has(w)) hits++;
+  }
+  return hits >= 2 || (hits >= 1 && words.length <= 4);
+}
+
 export function detectLang(text, fallback) {
   if (!text || !text.trim()) return normalizeLang(fallback);
   let kana = 0;
@@ -156,7 +180,10 @@ export function detectLang(text, fallback) {
   if (hangul > 0) return 'ko';
   if (cjk > 0 && cjk >= latin / 3) return normalizeLang(fallback) === 'ja' ? 'ja' : 'zh';
   if (viDia > 0) return 'vi';
-  if (latin > 0) return normalizeLang(fallback) === 'vi' ? 'vi' : 'en';
+  if (latin > 0) {
+    if (looksLikeEnglish(text)) return 'en';
+    return normalizeLang(fallback) === 'vi' ? 'vi' : 'en';
+  }
   return normalizeLang(fallback);
 }
 

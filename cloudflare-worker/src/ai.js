@@ -9,6 +9,9 @@ const MAX_CACHE_SIZE = 200;
 
 function cleanTranslationOutput(raw) {
   let s = String(raw || '').trim();
+  // Gỡ bỏ khối Markdown code fence (```text ... ```) nếu LLM bọc kết quả
+  const fence = s.match(/^```[a-z0-9_-]*\s*\r?\n([\s\S]*?)\r?\n```$/i);
+  if (fence) s = fence[1].trim();
   // Gỡ bỏ lời dẫn thừa của LLM nếu có
   s = s.replace(/^(Bản dịch|Translation|Translated text|Kết quả|日本語訳)\s*[:：]\s*/i, '').trim();
   if (s.startsWith('"') && s.endsWith('"')) {
@@ -232,6 +235,13 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
   return { translatedText: fb, sourceLang: src, targetLang: dst, tone: safeTone, provider: 'offline-fallback', latencyMs: Date.now() - start };
 }
 
+function buildGlossaryRegex(term) {
+  const escaped = escapeRegExp(term);
+  const startBoundary = /^[A-Za-z0-9_]/.test(term) ? '(?<![A-Za-z0-9_])' : '';
+  const endBoundary = /[A-Za-z0-9_]$/.test(term) ? '(?![A-Za-z0-9_])' : '';
+  return new RegExp(`${startBoundary}${escaped}${endBoundary}`, 'gi');
+}
+
 export async function translateSegmentWithGlossary(text, src, dst, glossary, env, tone = 'polite') {
   let working = text;
   const placeholders = [];
@@ -241,18 +251,19 @@ export async function translateSegmentWithGlossary(text, src, dst, glossary, env
     ? glossary.slice().sort((a, b) => String(b[0] || '').length - String(a[0] || '').length)
     : [];
   for (const [term, replacement] of sortedGlossary) {
-    const re = new RegExp(escapeRegExp(term), 'gi');
+    const re = buildGlossaryRegex(String(term || ''));
     if (re.test(working)) {
       const token = `__GLOSS_${placeholders.length}__`;
-      working = working.replace(re, token);
-      placeholders.push([token, replacement]);
+      working = working.replace(buildGlossaryRegex(String(term || '')), token);
+      placeholders.push([token, String(replacement || '')]);
       hits++;
     }
   }
   const tr = await translateText(working, src, dst, env, tone);
   let out = tr.translatedText;
   for (const [token, replacement] of placeholders) {
-    out = out.split(token).join(replacement);
+    // Khôi phục không phân biệt hoa/thường đề phòng LLM đổi __GLOSS_0__ thành __gloss_0__
+    out = out.replace(new RegExp(escapeRegExp(token), 'gi'), () => replacement);
   }
   return { text: out, hits, provider: tr.provider };
 }

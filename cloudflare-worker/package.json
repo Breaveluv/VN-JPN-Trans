@@ -8,6 +8,9 @@
     "deploy": "wrangler deploy",
     "test": "node --test test/worker.test.mjs",
     "test:e2e": "playwright test",
+    "harness": "node ../harness/run-harness.mjs",
+    "harness:strict": "node ../harness/run-harness.mjs --strict",
+    "eval": "node ../harness/evals/runner.mjs --experiment local --save",
     "d1:migrate:local": "wrangler d1 execute jpvn-translate-db --local --file=migrations/0001_init.sql --yes",
     "d1:migrate:remote": "wrangler d1 execute jpvn-translate-db --remote --file=migrations/0001_init.sql --yes"
   },

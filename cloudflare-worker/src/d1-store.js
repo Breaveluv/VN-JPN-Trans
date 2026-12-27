@@ -45,7 +45,10 @@ function publicUser(u) {
 
 async function createSession(db, email) {
   const token = randomToken(32);
-  const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_SECONDS * 1000;
+  // Dọn phiên hết hạn (có chỉ mục idx_sessions_expires) để bảng sessions không phình lâu dài
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run().catch(() => {});
   await db.prepare('INSERT INTO sessions (token, email, expires_at) VALUES (?, ?, ?)')
     .bind(token, email, expiresAt)
     .run();

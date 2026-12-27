@@ -67,6 +67,33 @@ function readRoomToken(request, url) {
   return request.headers.get('x-room-token') || url.searchParams.get('token') || '';
 }
 
+function withSecurityHeaders(response) {
+  if (!response || response.status === 101 || response.webSocket) return response;
+  const headers = new Headers(response.headers);
+  if (!headers.has('x-content-type-options')) headers.set('x-content-type-options', 'nosniff');
+  if (!headers.has('referrer-policy')) headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  if (!headers.has('x-frame-options')) headers.set('x-frame-options', 'SAMEORIGIN');
+  if (!headers.has('permissions-policy')) headers.set('permissions-policy', 'camera=(self), microphone=(self), display-capture=(self)');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function mapWithConcurrency(items, limit, workerFn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await workerFn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 async function translateForRoomRecipients(stub, text, src, primaryDst, glossary, tone, env) {
   const targetSet = new Set();
   if (primaryDst && primaryDst !== src) targetSet.add(primaryDst);
@@ -106,6 +133,12 @@ async function translateForRoomRecipients(stub, text, src, primaryDst, glossary,
 
 export default {
   async fetch(request, env) {
+    const res = await handleRequest(request, env);
+    return withSecurityHeaders(res);
+  },
+};
+
+async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -343,19 +376,13 @@ export default {
       if (paragraphs.length > INPUT_LIMITS.MAX_TRANSLATE_PARAGRAPHS) {
         return jsonResponse({ error: `Quá nhiều đoạn văn trong 1 lần dịch (tối đa ${INPUT_LIMITS.MAX_TRANSLATE_PARAGRAPHS} đoạn).` }, 400);
       }
-      const outBlocks = [];
-      let glossaryHits = 0;
-      let lastProvider = '';
-      for (const block of paragraphs) {
-        if (!block.trim()) {
-          outBlocks.push('');
-          continue;
-        }
-        const r = await translateSegmentWithGlossary(block.trim(), src, dst, glossary, env, tone);
-        glossaryHits += r.hits;
-        lastProvider = r.provider || lastProvider;
-        outBlocks.push(r.text);
-      }
+      const translatedBlocks = await mapWithConcurrency(paragraphs, 4, async (block) => {
+        if (!block.trim()) return { text: '', hits: 0, provider: '' };
+        return translateSegmentWithGlossary(block.trim(), src, dst, glossary, env, tone);
+      });
+      const outBlocks = translatedBlocks.map((r) => r.text);
+      const glossaryHits = translatedBlocks.reduce((acc, r) => acc + (r.hits || 0), 0);
+      const lastProvider = translatedBlocks.reduce((acc, r) => r.provider || acc, '');
       return jsonResponse({
         sourceLang: src,
         targetLang: dst,
@@ -475,7 +502,8 @@ export default {
       if (action === 'verify' && request.method === 'POST') {
         const limited = await checkRate(request, env, 'verify');
         if (limited) return limited;
-        return stub.fetch('https://room/verify', { method: 'POST', body: await request.text() });
+        const fwdHeaders = token ? { 'x-room-token': token } : {};
+        return stub.fetch('https://room/verify', { method: 'POST', headers: fwdHeaders, body: await request.text() });
       }
       if (action === 'upgrade' && request.method === 'POST') {
         const user = await getSessionUser(request, env);
@@ -649,7 +677,13 @@ export default {
         const dst = (requestedDst && requestedDst !== src) ? requestedDst : oppositeLang(src, req.langHint);
         const glossary = parseGlossary(rawGloss);
         const tone = String(req.tone || 'polite');
-        const tr = await translateForRoomRecipients(stub, text, src, dst, glossary, tone, env);
+        const isProvisional = Boolean(req.provisional);
+        // Bản tạm thời (provisional) chỉ dịch 1 ngôn ngữ đích chính để giữ độ trễ < 2s và tiết kiệm quota AI
+        const tr = isProvisional
+          ? await (glossary.length
+            ? translateSegmentWithGlossary(text, src, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider, translations: { [dst]: r.text } }))
+            : translateText(text, src, dst, env, tone).then((r) => ({ translatedText: r.translatedText, provider: r.provider, translations: { [dst]: r.translatedText } })))
+          : await translateForRoomRecipients(stub, text, src, dst, glossary, tone, env);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),
           senderId: req.senderId || '',
@@ -660,7 +694,7 @@ export default {
           originalText: text,
           translatedText: tr.translatedText,
           translations: tr.translations,
-          provisional: Boolean(req.provisional),
+          provisional: isProvisional,
           latencyMs: Math.max(1, Date.now() - start),
           provider: tr.provider,
           time: nowTimeStr(),
@@ -722,5 +756,4 @@ export default {
     }
 
     return env.ASSETS.fetch(request);
-  },
-};
+}

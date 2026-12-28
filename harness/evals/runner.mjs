@@ -11,6 +11,7 @@ import {
   normalizeTone, translateSegmentWithGlossary, translateText, converseWithAi,
 } from '../../cloudflare-worker/src/ai.js';
 import { RoomHub, buildSubtitleFile } from '../../cloudflare-worker/src/room-hub.js';
+import { callAccountStore } from '../../cloudflare-worker/src/accounts.js';
 import { d1AccountAction, d1BillingAction } from '../../cloudflare-worker/src/d1-store.js';
 import workerDefault from '../../cloudflare-worker/src/index.js';
 
@@ -318,17 +319,48 @@ async function evaluateCase(c) {
     }
 
     if (c.category === 'storage_contract' && inp.action === 'd1-backfill-completeness') {
-      const acctSrc = fs.readFileSync(path.join(ROOT, 'cloudflare-worker', 'src', 'accounts.js'), 'utf8');
-      const backfillMatch = acctSrc.match(/async function backfillUserToD1[\s\S]{0,1600}/);
-      const block = backfillMatch ? backfillMatch[0] : '';
-      const migratesHistory = /meeting_history/.test(block);
-      const migratesGlossaries = /glossaries/.test(block);
-      const pass = migratesHistory && migratesGlossaries;
+      // Test hành vi thật: tạo user + lịch sử họp + Glossary trong DO __USERS__, sau đó đăng nhập với env.DB (D1 trống)
+      const legacyHub = createMockHub().hub;
+      const regLegacy = await (await legacyHub.fetch(new Request('https://room/acct-register', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'legacy@example.com', name: 'Legacy User', password: 'password123' }),
+      }))).json();
+      await legacyHub.fetch(new Request('https://room/acct-history-add', {
+        method: 'POST',
+        body: JSON.stringify({
+          token: regLegacy.token,
+          item: { code: 'LEG1-0001', title: 'Họp cũ', summaryVi: 'Tóm tắt cũ', markdown: '# Biên bản cũ', transcriptCount: 4 },
+        }),
+      }));
+      await legacyHub.fetch(new Request('https://room/acct-glossary-save', {
+        method: 'POST',
+        body: JSON.stringify({ token: regLegacy.token, name: 'Glossary cũ', content: '検収 = nghiệm thu' }),
+      }));
+
+      const db = createMockD1();
+      const env = {
+        DB: db,
+        ROOM_HUB: {
+          idFromName: (n) => n,
+          get: () => wrapStub(legacyHub),
+        },
+      };
+      const loginRes = await callAccountStore(env, 'login', { email: 'legacy@example.com', password: 'password123' });
+      const d1Hist = loginRes.status === 200
+        ? await d1AccountAction(db, 'history-list', { token: loginRes.data.token })
+        : { data: { history: [] } };
+      const d1Gloss = loginRes.status === 200
+        ? await d1AccountAction(db, 'glossary-list', { token: loginRes.data.token })
+        : { data: { glossaries: [] } };
+
+      const migratesHistory = (d1Hist.data?.history || []).some((h) => h.code === 'LEG1-0001' && h.markdown === '# Biên bản cũ');
+      const migratesGlossaries = (d1Gloss.data?.glossaries || []).some((g) => g.name === 'Glossary cũ');
+      const pass = loginRes.status === 200 && migratesHistory && migratesGlossaries;
       return {
         id: c.id, category: c.category, severity: c.severity, passed: pass,
         reason: pass
-          ? 'backfillUserToD1 đồng bộ đủ user + history + glossaries'
-          : `backfillUserToD1 chỉ copy user/session, CHƯA chuyển lịch sử họp (meeting_history=${migratesHistory}) và thư viện Glossary (glossaries=${migratesGlossaries}) từ DO __USERS__ sang D1`,
+          ? 'Đăng nhập từ DO cũ sang D1 tự đồng bộ đủ user + meeting_history + glossaries'
+          : `Backfill chưa đủ: status=${loginRes.status}, history=${migratesHistory}, glossaries=${migratesGlossaries}`,
         durationMs: Date.now() - start,
       };
     }

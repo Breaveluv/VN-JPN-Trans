@@ -136,7 +136,7 @@ export async function d1AccountAction(db, action, body = {}) {
     const email = String(body.email || '').trim().toLowerCase();
     const name = String(body.name || '').trim().slice(0, 40) || email.split('@')[0];
     if (!EMAIL_RE.test(email)) return { status: 400, data: { error: 'Email Google không hợp lệ.' } };
-    let row = await db.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
+    const row = await db.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
     let user = toUserObj(row);
     if (!user) {
       const now = Date.now();

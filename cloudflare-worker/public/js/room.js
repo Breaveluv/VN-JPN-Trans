@@ -262,7 +262,7 @@
   function sendSignal(msg) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       msg.senderId = clientId;
-      try { ws.send(JSON.stringify(msg)); } catch (e) {}
+      try { ws.send(JSON.stringify(msg)); } catch (_e) {}
     }
   }
 
@@ -462,7 +462,7 @@
 
   function updatePresence(count, maxP) {
     if (maxP) maxParticipants = Number(maxP) || maxParticipants;
-    if (typeof count === 'number' && !isNaN(count)) {
+    if (typeof count === 'number' && !Number.isNaN(count)) {
       lastParticipantCount = Math.max(1, count);
     }
     var n = lastParticipantCount;
@@ -495,7 +495,7 @@
       roomFullDesc.textContent = 'Phòng ' + roomCode + ' đã đủ tối đa ' + maxParticipants + '/' + maxParticipants + ' người tham gia nên bạn không thể vào phòng này. Vui lòng quay về trang chủ để tạo phòng mới hoặc chọn phòng khác.';
     }
     if (roomFullModal) roomFullModal.classList.remove('hidden');
-    if (ws) { try { ws.close(); } catch (e) {} }
+    if (ws) { try { ws.close(); } catch (_e) {} }
   }
 
   function loadTranscript() {
@@ -624,7 +624,7 @@
       u.lang = info.speech;
       u.rate = 1.02;
       window.speechSynthesis.speak(u);
-    } catch (e) {}
+    } catch (_e) {}
   }
 
   function syncNeuralBtn() {
@@ -678,7 +678,7 @@
       if (wsPingTimer) clearInterval(wsPingTimer);
       wsPingTimer = setInterval(function () {
         if (ws && ws.readyState === WebSocket.OPEN) {
-          try { ws.send('ping'); } catch (e) {}
+          try { ws.send('ping'); } catch (_e) {}
         }
       }, 25000);
     };
@@ -745,7 +745,7 @@
           return;
         }
         renderSubtitleEvent(payload);
-      } catch (e) {}
+      } catch (_e) {}
     };
     ws.onclose = function () {
       if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
@@ -798,7 +798,7 @@
     if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
     if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
     if (ws) {
-      try { ws.onclose = null; ws.close(1000, 'leave'); } catch (e) {}
+      try { ws.onclose = null; ws.close(1000, 'leave'); } catch (_e) {}
       ws = null;
     }
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/leave', {
@@ -883,6 +883,6 @@
     stopMic(); stopScreenShare(); stopCam(); rtcCtrl.stopDaily(); closeRtc(); planCtrl.stop();
     if (wsPingTimer) clearInterval(wsPingTimer);
     if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
-    if (ws) try { ws.close(); } catch (e) {}
+    if (ws) try { ws.close(); } catch (_e) {}
   });
 })();

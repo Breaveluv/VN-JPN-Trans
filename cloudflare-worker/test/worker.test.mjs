@@ -12,6 +12,8 @@ import { RoomHub, buildSubtitleFile } from '../src/room-hub.js';
 import { normalizeTone, translateText, converseWithAi, synthesizeSpeech } from '../src/ai.js';
 import { isAdminEmail, effectivePlanForUser } from '../src/accounts.js';
 import { d1AccountAction, d1BillingAction } from '../src/d1-store.js';
+import { createDailySession } from '../src/daily.js';
+import workerDefault from '../src/index.js';
 
 function createMockD1() {
   const sqlite = new DatabaseSync(':memory:');
@@ -701,4 +703,114 @@ test('Cải tiến mới: Cloudflare D1 Adapter (chạy schema SQL thật qua no
   const stats = await d1AccountAction(db, 'stats', {});
   assert.equal(stats.data.totalUsers, 1);
   assert.equal(stats.data.paidUsers, 1);
+});
+
+test('Lobby Durable Object: thêm phòng, đếm người, nâng cấp maxParticipants, tự dọn phòng hết hạn và xóa', async () => {
+  const { hub } = createMockHub();
+  const now = Date.now();
+
+  await hub.fetch(new Request('https://room/lobby-add', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'LBY1-0001', hostName: 'Nam', language: 'Tiếng Việt', plan: 'free', durationLimitMinutes: 15, maxParticipants: 2, createdAt: now }),
+  }));
+  await hub.fetch(new Request('https://room/lobby-add', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'EXP1-0001', hostName: 'Old', language: '日本語', plan: 'free', durationLimitMinutes: 15, maxParticipants: 2, createdAt: now - 30 * 60 * 1000 }),
+  }));
+
+  // /lobby-list phải tự loại phòng đã quá 15 phút
+  const list1 = await (await hub.fetch(new Request('https://room/lobby-list'))).json();
+  assert.equal(list1.rooms.length, 1);
+  assert.equal(list1.rooms[0].code, 'LBY1-0001');
+
+  await hub.fetch(new Request('https://room/lobby-count', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'LBY1-0001', participants: 2 }),
+  }));
+  await hub.fetch(new Request('https://room/lobby-upgrade', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'LBY1-0001', plan: 'business', durationLimitMinutes: 240, maxParticipants: 6 }),
+  }));
+
+  const list2 = await (await hub.fetch(new Request('https://room/lobby-list'))).json();
+  assert.equal(list2.rooms[0].participants, 2);
+  assert.equal(list2.rooms[0].plan, 'business');
+  assert.equal(list2.rooms[0].maxParticipants, 6);
+
+  await hub.fetch(new Request('https://room/lobby-remove', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'LBY1-0001' }),
+  }));
+  const list3 = await (await hub.fetch(new Request('https://room/lobby-list'))).json();
+  assert.equal(list3.rooms.length, 0);
+});
+
+test('Daily.co createDailySession: tắt khi thiếu key, truyền đúng max_participants và thời lượng 4 giờ cho gói Business', async () => {
+  const disabled = await createDailySession('ABCD-1234', {});
+  assert.equal(disabled.enabled, false);
+
+  const origFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    if (String(url).includes('/v1/rooms')) {
+      return new Response(JSON.stringify({ url: 'https://demo.daily.co/jpvn-abcd-1234' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ token: 'daily-tok-123' }), { status: 200 });
+  };
+  try {
+    const beforeSec = Math.floor(Date.now() / 1000);
+    const session = await createDailySession('ABCD-1234', { DAILY_API_KEY: 'test-daily-key' }, 6, 240);
+    assert.equal(session.enabled, true);
+    assert.equal(session.roomUrl, 'https://demo.daily.co/jpvn-abcd-1234');
+    assert.equal(session.token, 'daily-tok-123');
+    assert.equal(calls[0].body.properties.max_participants, 6);
+    assert.ok(calls[0].body.properties.exp >= beforeSec + 240 * 60);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Worker Router /api/billing/webhook: kiểm tra cấu hình 503, chữ ký 401, số tiền 400 và kích hoạt gói Pro 200', async () => {
+  const db = createMockD1();
+  const reg = await d1AccountAction(db, 'register', { email: 'wh@example.com', name: 'WH', password: 'password123' });
+  const bill = await d1BillingAction(db, 'create', { email: 'wh@example.com', plan: 'pro' });
+  const orderId = bill.data.order.orderId;
+  const baseEnv = { DB: db, ASSETS: { async fetch() { return new Response('ok'); } } };
+
+  // Chưa cấu hình BILLING_WEBHOOK_SECRET -> 503
+  const r503 = await workerDefault.fetch(new Request('https://app.test/api/billing/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content: orderId, transferAmount: bill.data.order.amount }),
+  }), baseEnv);
+  assert.equal(r503.status, 503);
+
+  const prodEnv = { ...baseEnv, BILLING_WEBHOOK_SECRET: 'super-secret-wh' };
+
+  // Sai chữ ký -> 401
+  const r401 = await workerDefault.fetch(new Request('https://app.test/api/billing/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-billing-secret': 'wrong' },
+    body: JSON.stringify({ content: orderId, transferAmount: bill.data.order.amount }),
+  }), prodEnv);
+  assert.equal(r401.status, 401);
+
+  // Thiếu số tiền hợp lệ -> 400
+  const r400 = await workerDefault.fetch(new Request('https://app.test/api/billing/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-billing-secret': 'super-secret-wh' },
+    body: JSON.stringify({ content: orderId, transferAmount: 0 }),
+  }), prodEnv);
+  assert.equal(r400.status, 400);
+
+  // Hợp lệ -> 200 và tài khoản lên Pro ngay trên D1
+  const r200 = await workerDefault.fetch(new Request('https://app.test/api/billing/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-billing-secret': 'super-secret-wh' },
+    body: JSON.stringify({ content: `CK ${orderId} PRO`, transferAmount: bill.data.order.amount }),
+  }), prodEnv);
+  assert.equal(r200.status, 200);
+  const sess = await d1AccountAction(db, 'session', { token: reg.data.token });
+  assert.equal(sess.data.user.plan, 'pro');
 });

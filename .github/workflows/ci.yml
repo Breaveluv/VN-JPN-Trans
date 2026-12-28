@@ -59,6 +59,14 @@ jobs:
             console.log("Inline HTML scripts syntax OK");
           '
 
+      - name: Install Worker devDependencies (Biome)
+        working-directory: cloudflare-worker
+        run: npm ci
+
+      - name: Run Biome Linter
+        working-directory: cloudflare-worker
+        run: npm run lint
+
       - name: Run Cloudflare Worker unit tests
         run: node --test cloudflare-worker/test/*.test.mjs
 

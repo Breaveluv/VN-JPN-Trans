@@ -8,6 +8,7 @@
     "deploy": "wrangler deploy",
     "test": "node --test test/worker.test.mjs",
     "test:e2e": "playwright test",
+    "lint": "cd .. && node cloudflare-worker/node_modules/@biomejs/biome/bin/biome lint --error-on-warnings --config-path=. .",
     "harness": "node ../harness/run-harness.mjs",
     "harness:strict": "node ../harness/run-harness.mjs --strict",
     "eval": "node ../harness/evals/runner.mjs --experiment local --save",
@@ -15,6 +16,7 @@
     "d1:migrate:remote": "wrangler d1 execute jpvn-translate-db --remote --file=migrations/0001_init.sql --yes"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.52.0",
     "wrangler": "^4.0.0"
   }

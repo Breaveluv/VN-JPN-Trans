@@ -70,7 +70,7 @@ window.createRoomAsrController = function (opts) {
 
     function recordOneSlice() {
       if (!audioStream) return;
-      try { mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return; }
+      try { mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (_e) { return; }
       var parts = [];
       speechDetected = !analyser;
       sliceStartedAt = Date.now();
@@ -99,7 +99,7 @@ window.createRoomAsrController = function (opts) {
             if (data && data.fallbackToBrowserAsr) {
               cloudAsrEnabled = false;
               if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
-              if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (e) {}
+              if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (_e) {}
               mediaRecorder = null;
               if (audioStream && !recognition) startBrowserSpeechRecognition();
             }
@@ -128,7 +128,7 @@ window.createRoomAsrController = function (opts) {
       var silentTimeout = !speechDetected && elapsed >= MAX_SLICE_MS;
       if (shouldCommit || silentTimeout) {
         discardNextStop = silentTimeout;
-        try { mediaRecorder.stop(); } catch (e) {}
+        try { mediaRecorder.stop(); } catch (_e) {}
         if (audioStream) recordOneSlice();
       }
     }, 120);
@@ -173,18 +173,18 @@ window.createRoomAsrController = function (opts) {
       recognition.onend = function () {
         if (audioStream && recognition) {
           var curRec = recognition;
-          setTimeout(function () { if (audioStream && recognition === curRec) try { curRec.start(); } catch (e) {} }, 250);
+          setTimeout(function () { if (audioStream && recognition === curRec) try { curRec.start(); } catch (_e) {} }, 250);
         }
       };
       recognition.start();
-    } catch (e) { recognition = null; }
+    } catch (_e) { recognition = null; }
   }
 
   function restartRecognition() {
     if (!recognition) return;
     var old = recognition;
     recognition = null;
-    try { old.stop(); } catch (e) {}
+    try { old.stop(); } catch (_e) {}
     setTimeout(function () { if (audioStream) startBrowserSpeechRecognition(); }, 250);
   }
 
@@ -211,9 +211,9 @@ window.createRoomAsrController = function (opts) {
 
   function stopMic() {
     if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
-    if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (e) {}
+    if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (_e) {}
     mediaRecorder = null;
-    if (recognition) { var r = recognition; recognition = null; try { r.stop(); } catch (e) {} }
+    if (recognition) { var r = recognition; recognition = null; try { r.stop(); } catch (_e) {} }
     if (waveRaf) { cancelAnimationFrame(waveRaf); waveRaf = null; }
     if (audioCtx) { audioCtx.close().catch(function () {}); audioCtx = null; analyser = null; }
     if (audioStream) { audioStream.getTracks().forEach(function (t) { t.stop(); }); audioStream = null; }
@@ -276,7 +276,7 @@ window.createRoomAsrController = function (opts) {
 
   function stopScreenShare() {
     if (screenStream) {
-      screenStream.getTracks().forEach(function (t) { try { t.onended = null; t.stop(); } catch (e) {} });
+      screenStream.getTracks().forEach(function (t) { try { t.onended = null; t.stop(); } catch (_e) {} });
       screenStream = null;
     }
     if (screenShareBtn) {

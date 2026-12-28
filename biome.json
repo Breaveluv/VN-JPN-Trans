@@ -1,0 +1,45 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+	"formatter": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"correctness": {
+				"noInnerDeclarations": "off"
+			},
+			"style": {
+				"useTemplate": "off",
+				"useExponentiationOperator": "off",
+				"useNodejsImportProtocol": "off",
+				"noUnusedTemplateLiteral": "off",
+				"useConst": "warn"
+			},
+			"complexity": {
+				"useArrowFunction": "off",
+				"useOptionalChain": "off",
+				"useRegexLiterals": "off",
+				"noForEach": "off"
+			},
+			"suspicious": {
+				"noVar": "off",
+				"noControlCharactersInRegex": "off",
+				"noAssignInExpressions": "off",
+				"noPrototypeBuiltins": "off"
+			}
+		}
+	},
+	"files": {
+		"includes": [
+			"cloudflare-worker/src/**/*.js",
+			"cloudflare-worker/public/js/**/*.js",
+			"cloudflare-worker/public/sw.js",
+			"cloudflare-worker/test/**/*.mjs",
+			"cloudflare-worker/e2e/**/*.mjs",
+			"harness/**/*.mjs",
+			"src/main/resources/static/js/**/*.js"
+		]
+	}
+}

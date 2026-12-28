@@ -44,7 +44,7 @@ window.createRoomRtcController = function (opts) {
 
   function closeRtc() {
     if (rtcPc) {
-      try { rtcPc.close(); } catch (e) {}
+      try { rtcPc.close(); } catch (_e) {}
       rtcPc = null;
     }
     rtcIceQueue = [];
@@ -201,7 +201,7 @@ window.createRoomRtcController = function (opts) {
 
   function stopDaily(byUser) {
     if (byUser) dailyDismissedByUser = true;
-    if (dailyFrame) { try { dailyFrame.leave(); dailyFrame.destroy(); } catch (e) {} dailyFrame = null; }
+    if (dailyFrame) { try { dailyFrame.leave(); dailyFrame.destroy(); } catch (_e) {} dailyFrame = null; }
     dailyConnecting = false;
     if (dailyStage) { dailyStage.innerHTML = ''; dailyStage.classList.add('hidden'); }
     if (localStage) localStage.classList.remove('hidden');

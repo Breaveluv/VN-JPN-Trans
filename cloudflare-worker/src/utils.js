@@ -1,6 +1,6 @@
 // Hằng số & tiện ích dùng chung cho toàn bộ Worker
 
-export const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const PROVISIONAL_TARGET_MS = 2000;
 export const FINAL_TARGET_MS = 4000;
 export const MAX_CHAT_TURNS = 20;
@@ -10,7 +10,7 @@ export const MAX_PARTICIPANTS = 2;
 
 // Gói người dùng -> số phút tối đa và số người tối đa mỗi phòng
 export const PLAN_LIMITS = { free: 15, pro: 60, business: 240 };
-export const PLAN_PARTICIPANTS = { free: 2, pro: 4, business: 6 };
+const PLAN_PARTICIPANTS = { free: 2, pro: 4, business: 6 };
 export const PLAN_PRICES_VND = { free: 0, pro: 199000, business: 499000 };
 
 export function maxParticipantsForPlan(plan) {

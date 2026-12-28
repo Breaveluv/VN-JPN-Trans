@@ -1,7 +1,7 @@
 // Thanh toán gói người dùng qua VietQR & Webhook tự động (F20)
 import {
-  PLAN_PRICES_VND, SESSION_COOKIE,
-  jsonResponse, normalizePlan, randomToken, readCookie, safeEqual,
+  PLAN_PRICES_VND,
+  jsonResponse, normalizePlan, randomToken, safeEqual,
 } from './utils.js';
 import { d1BillingAction } from './d1-store.js';
 
@@ -80,7 +80,7 @@ export async function handleBillingStore(hub, request, path) {
   return jsonResponse({ error: 'Not found' }, 404);
 }
 
-export async function callBillingStore(env, action, payload = {}) {
+async function callBillingStore(env, action, payload = {}) {
   if (env?.DB) {
     try {
       const r = await d1BillingAction(env.DB, action, payload);

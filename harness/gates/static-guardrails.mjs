@@ -142,7 +142,7 @@ export function runStaticGuardrails() {
     'D1 SQL tham số hóa 100% (chống SQL Injection)',
     !unsafeSql,
     'blocking',
-    unsafeSql ? 'Phát hiện ghép chuỗi ${...} trong db.prepare()' : 'Toàn bộ truy vấn D1 dùng ? + .bind()',
+    unsafeSql ? 'Phát hiện ghép chuỗi nội suy trong db.prepare()' : 'Toàn bộ truy vấn D1 dùng ? + .bind()',
     'cloudflare-worker/src/d1-store.js',
     'Thay toàn bộ biến ghép chuỗi trong SQL bằng placeholder ? và .bind(...).',
   );
@@ -260,19 +260,49 @@ export function runStaticGuardrails() {
     'Bọc hàm gắn security headers mặc định ở điểm trả Response cuối cùng của Worker.',
   );
 
-  // 12. Kiểm tra Spring Boot & Worker parity cho độ lớn file / độ trễ / tính năng
+  // 12. Kiểm tra kích thước module phòng họp trên cả Worker (room.js) & Spring Boot (subtitles.js)
   const roomJsLines = fs.readFileSync(path.join(ROOT, 'cloudflare-worker', 'public', 'js', 'room.js'), 'utf8').split('\n').length;
+  const springSubLines = fs.readFileSync(path.join(ROOT, 'src', 'main', 'resources', 'static', 'js', 'subtitles.js'), 'utf8').split('\n').length;
   record(
     'guard-room-js-modularity',
-    `Độ gọn nhẹ của room.js (hiện ${roomJsLines} dòng)`,
-    roomJsLines <= 900,
+    `Độ gọn nhẹ module phòng họp (room.js=${roomJsLines}, subtitles.js=${springSubLines} dòng)`,
+    roomJsLines <= 900 && springSubLines <= 900,
     'advisory',
-    roomJsLines > 900
-      ? `cloudflare-worker/public/js/room.js đã phình tới ${roomJsLines} dòng (trộn WebSocket, VAD/ASR, Chat, Summary, Glossary, Moderation) -> khó bảo trì`
-      : `room.js gọn (${roomJsLines} dòng)`,
-    'cloudflare-worker/public/js/room.js',
-    'Tách thành các module nhỏ: room-asr.js (VAD + Speech), room-chat.js (Trợ lý + Biên bản AI), room-glossary.js.',
+    (roomJsLines > 900 || springSubLines > 900)
+      ? `File vượt 900 dòng: room.js=${roomJsLines}, subtitles.js=${springSubLines}`
+      : `Cả 2 đều gọn nhẹ (room.js=${roomJsLines}, subtitles.js=${springSubLines} dòng)`,
+    roomJsLines > 900 ? 'cloudflare-worker/public/js/room.js' : 'src/main/resources/static/js/subtitles.js',
+    'Tách thành các controller nhỏ theo chức năng (ASR, RTC, Chat, Captions).',
   );
+
+  // 13. Chạy Biome Linter (nếu đã cài @biomejs/biome trong cloudflare-worker)
+  const biomeScript = path.join(ROOT, 'cloudflare-worker', 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+  if (fs.existsSync(biomeScript)) {
+    let lintPassed = true;
+    let lintDetail = '0 lỗi / cảnh báo Biome';
+    try {
+      const out = execFileSync(process.execPath, [biomeScript, 'lint', '--error-on-warnings', '--config-path=.', '.'], {
+        cwd: ROOT,
+        stdio: 'pipe',
+        encoding: 'utf8',
+      });
+      const summary = String(out || '').trim().split('\n').pop();
+      if (summary) lintDetail = `0 lỗi/cảnh báo (${summary})`;
+    } catch (err) {
+      lintPassed = false;
+      const out = String(err.stdout || '') + '\n' + String(err.stderr || '');
+      lintDetail = out.trim().split('\n').slice(-4).join(' | ');
+    }
+    record(
+      'guard-biome-lint',
+      'Biome Linter (Worker, Frontend, Harness, Spring JS)',
+      lintPassed,
+      'should_fix',
+      lintDetail,
+      'biome.json',
+      'Chạy `npm run lint` trong cloudflare-worker/ và sửa toàn bộ lỗi/cảnh báo Biome.',
+    );
+  }
 
   return { checks, findings };
 }

@@ -51,7 +51,7 @@ export function buildSubtitleFile(entries, format = 'srt') {
   return out.join('\n');
 }
 
-export function roomRemainingMs(info, now = Date.now()) {
+function roomRemainingMs(info, now = Date.now()) {
   if (!info) return 0;
   const limitMin = Number(info.durationLimitMinutes) || 15;
   return (info.createdAt || now) + limitMin * 60 * 1000 - now;

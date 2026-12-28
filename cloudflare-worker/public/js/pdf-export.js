@@ -17,10 +17,9 @@ window.exportSummaryToPdf = function (title, markdown, meta) {
   var bodyHtml = [];
   var inList = false;
   var inTable = false;
-  var tableHeaderDone = false;
   var closeOpen = function () {
     if (inList) { bodyHtml.push('</ul>'); inList = false; }
-    if (inTable) { bodyHtml.push('</tbody></table>'); inTable = false; tableHeaderDone = false; }
+    if (inTable) { bodyHtml.push('</tbody></table>'); inTable = false; }
   };
 
   lines.forEach(function (line) {
@@ -38,13 +37,12 @@ window.exportSummaryToPdf = function (title, markdown, meta) {
       if (!inTable) {
         bodyHtml.push('<table><thead><tr>' + cells.map(function (c) { return '<th>' + fmtInline(c) + '</th>'; }).join('') + '</tr></thead><tbody>');
         inTable = true;
-        tableHeaderDone = true;
       } else {
         bodyHtml.push('<tr>' + cells.map(function (c) { return '<td>' + fmtInline(c) + '</td>'; }).join('') + '</tr>');
       }
       return;
     }
-    if (inTable) { bodyHtml.push('</tbody></table>'); inTable = false; tableHeaderDone = false; }
+    if (inTable) { bodyHtml.push('</tbody></table>'); inTable = false; }
 
     if (trimmed.indexOf('### ') === 0) {
       if (inList) { bodyHtml.push('</ul>'); inList = false; }

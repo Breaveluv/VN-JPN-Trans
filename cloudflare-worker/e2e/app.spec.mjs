@@ -164,4 +164,160 @@ test.describe('JP-VN Translate · E2E trình duyệt thật', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('Chủ phòng tạo Biên bản AI, Kick khách (thu hồi token) và quản lý Glossary trên Dashboard', async ({ browser }) => {
+    const hostCtx = await browser.newContext();
+    const guestCtx = await browser.newContext();
+    const hostPage = await hostCtx.newPage();
+    const guestPage = await guestCtx.newPage();
+    const hostErrors = attachPageErrorCollector(hostPage);
+    const guestErrors = attachPageErrorCollector(guestPage);
+
+    // 1. Đăng ký tài khoản trên trình duyệt Chủ phòng -> kiểm tra Dashboard Glossary CRUD
+    const email = `dash_${Date.now()}@example.com`;
+    await hostPage.goto('/');
+    await hostPage.click('#authHeaderBtn');
+    await hostPage.click('#authTabRegister');
+    await hostPage.fill('#authNameInput', 'Host Glossary');
+    await hostPage.fill('#authEmailInput', email);
+    await hostPage.fill('#authPasswordInput', 'secret123');
+    await hostPage.click('#authSubmitBtn');
+    await expect(hostPage.locator('#authModal')).toBeHidden();
+
+    await hostPage.goto('/dashboard.html');
+    await expect(hostPage.locator('#dashGlossaryPanel')).toBeVisible();
+    await hostPage.fill('#glossNameInput', 'Dự án E2E');
+    await hostPage.fill('#glossContentInput', '検収 = nghiệm thu\n進捗 = tiến độ');
+    await hostPage.click('#glossSaveBtn');
+    await expect(hostPage.locator('#glossaryList')).toContainText('Dự án E2E');
+
+    // Tải lại trang xác nhận lưu bền vững trên D1, rồi xóa có confirm
+    await hostPage.reload();
+    await expect(hostPage.locator('#glossaryList')).toContainText('Dự án E2E');
+    hostPage.once('dialog', (d) => d.accept());
+    await hostPage.click('#glossaryList button:has-text("Xóa")');
+    await expect(hostPage.locator('#glossaryList')).not.toContainText('Dự án E2E');
+
+    // 2. Tạo phòng họp công khai -> Khách vào phòng -> Chủ phòng mở Biên bản AI -> Kick khách
+    await hostPage.goto('/');
+    await hostPage.fill('#createNameInput', 'Host Kick');
+    await hostPage.click('#createRoomForm button[type="submit"]');
+    await hostPage.waitForURL(/\/room(\.html)?\?code=/);
+    const roomCode = new URL(hostPage.url()).searchParams.get('code');
+    await expect(hostPage.locator('#wsStatus')).toContainText('Đã kết nối');
+
+    await guestPage.goto(`/room.html?code=${encodeURIComponent(roomCode)}&name=GuestKick`);
+    await expect(guestPage.locator('#wsStatus')).toContainText('Đã kết nối');
+    const guestOldToken = await guestPage.evaluate((c) => sessionStorage.getItem('jpvn.token.' + c) || '', roomCode);
+    expect(guestOldToken).not.toBe('');
+
+    // Gửi 1 câu rồi mở Biên bản AI
+    await hostPage.fill('#quickTextInput', 'Xin chào');
+    await hostPage.click('#quickSendBtn');
+    await expect(hostPage.locator('#captionsList .cap-row').first()).toContainText('Xin chào');
+
+    await hostPage.click('#summaryAiBtn');
+    await expect(hostPage.locator('#summaryModal')).toBeVisible();
+    await expect(hostPage.locator('#downloadSummaryMdBtn')).toBeEnabled({ timeout: 20000 });
+    await expect(hostPage.locator('#exportSummaryPdfBtn')).toBeEnabled();
+    await hostPage.click('#closeSummaryModalBtn');
+
+    // Chủ phòng Kick khách -> token cũ của khách bị thu hồi 401
+    guestPage.once('dialog', (d) => d.accept());
+    hostPage.once('dialog', (d) => d.accept());
+    await hostPage.click('#moreDockBtn');
+    await hostPage.click('#hostKickBtn');
+    await expect(hostPage.locator('#mediaAlert')).toContainText('đã mời thành viên rời khỏi phòng', { ignoreCase: true });
+
+    const kickedRes = await guestCtx.request.get(`/api/rooms/${encodeURIComponent(roomCode)}/transcript.txt?token=${encodeURIComponent(guestOldToken)}`);
+    expect(kickedRes.status()).toBe(401);
+
+    // Đóng phòng sạch sẽ
+    await hostPage.click('#leaveRoomBtn');
+    await hostPage.click('#hostCloseRoomBtn');
+    await hostPage.waitForURL(/\/ended(\.html)?/);
+
+    expect(hostErrors).toEqual([]);
+    expect(guestErrors).toEqual([]);
+    await hostCtx.close();
+    await guestCtx.close();
+  });
+
+  test('Dịch file Word (.docx) giữ nguyên bố cục qua JSZip trên documents.html', async ({ page }) => {
+    const errors = attachPageErrorCollector(page);
+
+    // Tạo 1 file .docx tối giản hợp lệ (ZIP STORE) chứa word/document.xml
+    const buildMinimalDocx = (xmlText) => {
+      const files = [
+        {
+          name: '[Content_Types].xml',
+          data: Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+        },
+        { name: 'word/document.xml', data: Buffer.from(xmlText, 'utf8') },
+      ];
+      const crc32 = (buf) => {
+        let c = 0xffffffff;
+        for (let i = 0; i < buf.length; i++) {
+          c ^= buf[i];
+          for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & (-(c & 1)));
+        }
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+      for (const f of files) {
+        const nameBuf = Buffer.from(f.name, 'utf8');
+        const crc = crc32(f.data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(0, 6);
+        lh.writeUInt16LE(0, 8);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(f.data.length, 18);
+        lh.writeUInt32LE(f.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        localParts.push(lh, nameBuf, f.data);
+
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt16LE(0, 8);
+        ch.writeUInt16LE(0, 10);
+        ch.writeUInt32LE(crc, 16);
+        ch.writeUInt32LE(f.data.length, 20);
+        ch.writeUInt32LE(f.data.length, 24);
+        ch.writeUInt16LE(nameBuf.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        centralParts.push(ch, nameBuf);
+        offset += 30 + nameBuf.length + f.data.length;
+      }
+      const centralSize = centralParts.reduce((s, b) => s + b.length, 0);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(centralSize, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...localParts, ...centralParts, eocd]);
+    };
+
+    const docxBuf = buildMinimalDocx(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Xin chào</w:t></w:r></w:p></w:body></w:document>',
+    );
+
+    await page.goto('/documents.html');
+    await page.setInputFiles('#docFile', {
+      name: 'hop-dong.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: docxBuf,
+    });
+    await page.click('#docSubmitBtn');
+    await expect(page.locator('#docResult')).toBeVisible({ timeout: 25000 });
+    await expect(page.locator('#resFileName')).toHaveText('hop-dong_ja.docx');
+    await expect(page.locator('#resSegments')).toHaveText('1');
+    expect(errors).toEqual([]);
+  });
 });

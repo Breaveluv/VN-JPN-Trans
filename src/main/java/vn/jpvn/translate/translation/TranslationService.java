@@ -6,6 +6,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
@@ -27,7 +29,20 @@ public class TranslationService {
 
     private static final Logger log = LoggerFactory.getLogger(TranslationService.class);
 
-    public record TranslationResult(String translatedText, String sourceLang, String targetLang, String provider, long latencyMs) {}
+    public record TranslationResult(
+            String translatedText,
+            String sourceLang,
+            String targetLang,
+            String tone,
+            String provider,
+            long latencyMs) {
+        public TranslationResult(String translatedText, String sourceLang, String targetLang, String provider, long latencyMs) {
+            this(translatedText, sourceLang, targetLang, "polite", provider, latencyMs);
+        }
+    }
+
+    private static final Pattern CODE_FENCE_RE = Pattern.compile("^```[a-zA-Z0-9_-]*\\s*\\r?\\n([\\s\\S]*?)\\r?\\n```$");
+    private static final Pattern PREFIX_RE = Pattern.compile("^(?:Bản dịch|Translation|Translated text|Kết quả|日本語訳)\\s*[:：]\\s*", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static final Map<String, String> OFFLINE_FALLBACK = Map.ofEntries(
             Map.entry("xin chào", "こんにちは"),
@@ -56,6 +71,21 @@ public class TranslationService {
         return translate(text, sourceLang, targetLang, "polite");
     }
 
+    public TranslationResult translateWithGlossary(
+            String text,
+            String sourceLang,
+            String targetLang,
+            String tone,
+            Map<String, String> glossary) {
+        if (glossary == null || glossary.isEmpty()) {
+            return translate(text, sourceLang, targetLang, tone);
+        }
+        GlossaryProcessor.MaskedText masked = GlossaryProcessor.applyPlaceholders(text, glossary);
+        TranslationResult res = translate(masked.maskedText(), sourceLang, targetLang, tone);
+        String restored = GlossaryProcessor.restorePlaceholders(res.translatedText(), masked.placeholders());
+        return new TranslationResult(restored, res.sourceLang(), res.targetLang(), res.tone(), res.provider(), res.latencyMs());
+    }
+
     public TranslationResult translate(String text, String sourceLang, String targetLang, String tone) {
         long start = System.currentTimeMillis();
         String src = LanguageDetector.normalize(sourceLang);
@@ -65,16 +95,20 @@ public class TranslationService {
         String safeTone = normalizeTone(tone);
 
         if (text == null || text.isBlank()) {
-            return new TranslationResult("", src, dst, "empty", 0);
+            return new TranslationResult("", src, dst, safeTone, "empty", 0);
+        }
+        String trimmed = text.trim();
+        if (src.equals(dst)) {
+            return new TranslationResult(trimmed, src, dst, safeTone, "same-lang", 0);
         }
 
         if (properties.hasOpenAiKey() && !openAiAuthFailed && System.currentTimeMillis() >= openAiRateLimitedUntilMs) {
             try {
-                String out = translateWithOpenAi(text, src, dst, safeTone);
+                String out = cleanTranslationOutput(translateWithOpenAi(trimmed, src, dst, safeTone));
                 if (!out.isBlank()) {
                     long elapsed = System.currentTimeMillis() - start;
                     log.info("OpenAI translate ({}->{}, tone={}) in {}ms", src, dst, safeTone, elapsed);
-                    return new TranslationResult(out, src, dst, "openai", elapsed);
+                    return new TranslationResult(out, src, dst, safeTone, "openai", elapsed);
                 }
             } catch (Exception e) {
                 String msg = e.getMessage() != null ? e.getMessage() : "";
@@ -89,22 +123,22 @@ public class TranslationService {
 
         if (properties.getTranslation().isMymemoryEnabled()) {
             try {
-                String gOut = translateWithGoogleGtx(text, src, dst);
+                String gOut = translateWithGoogleGtx(trimmed, src, dst);
                 if (!gOut.isBlank()) {
                     long elapsed = System.currentTimeMillis() - start;
                     log.info("Google GTX translate ({}->{}) in {}ms", src, dst, elapsed);
-                    return new TranslationResult(gOut, src, dst, "google-gtx", elapsed);
+                    return new TranslationResult(gOut, src, dst, safeTone, "google-gtx", elapsed);
                 }
             } catch (Exception e) {
                 log.warn("Google GTX translation failed, trying MyMemory: {}", e.getMessage());
             }
-            if (text.trim().length() <= 450) {
+            if (trimmed.length() <= 450) {
                 try {
-                    String out = translateWithMyMemory(text, src, dst);
+                    String out = translateWithMyMemory(trimmed, src, dst);
                     if (!out.isBlank() && !out.contains("MYMEMORY WARNING")) {
                         long elapsed = System.currentTimeMillis() - start;
                         log.info("MyMemory translate ({}->{}) in {}ms", src, dst, elapsed);
-                        return new TranslationResult(out, src, dst, "mymemory", elapsed);
+                        return new TranslationResult(out, src, dst, safeTone, "mymemory", elapsed);
                     }
                 } catch (Exception e) {
                     log.warn("MyMemory translation failed, using offline fallback: {}", e.getMessage());
@@ -113,21 +147,41 @@ public class TranslationService {
         }
 
         String fallback = OFFLINE_FALLBACK.getOrDefault(
-                text.trim().toLowerCase(),
-                "[" + dst.toUpperCase() + "] " + text.trim());
-        return new TranslationResult(fallback, src, dst, "offline-fallback", System.currentTimeMillis() - start);
+                trimmed.toLowerCase(),
+                "[" + dst.toUpperCase() + "] " + trimmed);
+        return new TranslationResult(fallback, src, dst, safeTone, "offline-fallback", System.currentTimeMillis() - start);
     }
 
     public static String normalizeTone(String tone) {
         if (tone == null) return "polite";
         String t = tone.trim().toLowerCase();
-        if ("casual".equals(t) || "keigo".equals(t) || "polite".equals(t)) return t;
+        if ("keigo".equals(t) || "formal".equals(t)) return "keigo";
+        if ("casual".equals(t)) return "casual";
         return "polite";
     }
 
-    private static String toneInstruction(String tone, String dst) {
+    public static String cleanTranslationOutput(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        Matcher fence = CODE_FENCE_RE.matcher(s);
+        if (fence.matches()) {
+            s = fence.group(1).trim();
+        }
+        s = PREFIX_RE.matcher(s).replaceFirst("").trim();
+        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+            String inner = s.substring(1, s.length() - 1).trim();
+            if (!inner.isEmpty() && !inner.contains("\"")) s = inner;
+        } else if (s.length() >= 2 && s.startsWith("「") && s.endsWith("」")) {
+            String inner = s.substring(1, s.length() - 1).trim();
+            if (!inner.isEmpty() && !inner.contains("「") && !inner.contains("」")) s = inner;
+        }
+        return s;
+    }
+
+    public static String toneInstruction(String tone, String dst) {
         String safe = normalizeTone(tone);
-        if ("ja".equals(dst)) {
+        String lang = LanguageDetector.normalize(dst);
+        if ("ja".equals(lang)) {
             if ("keigo".equals(safe)) {
                 return " Mức độ kính ngữ tiếng Nhật: KÍNH NGỮ CÔNG SỞ (敬語 — 尊敬語・謙譲語・丁寧語). "
                         + "Bắt buộc dùng cách nói kinh doanh trang trọng với khách hàng/sếp Nhật (ví dụ: お越しいただく, ご確認いただけますでしょうか, 承知いたしました, 申し上げます).";
@@ -137,7 +191,7 @@ public class TranslationService {
             }
             return " Mức độ tiếng Nhật: LỊCH SỰ CHUẨN (丁寧語 — です・ます調), tự nhiên trong giao tiếp hàng ngày và công việc.";
         }
-        if ("vi".equals(dst)) {
+        if ("vi".equals(lang)) {
             if ("keigo".equals(safe)) {
                 return " Sắc thái tiếng Việt: TRANG TRỌNG / CÔNG SỞ (dùng 'Quý công ty', 'anh/chị', 'xin vui lòng', 'trân trọng').";
             }
@@ -146,9 +200,27 @@ public class TranslationService {
             }
             return " Sắc thái tiếng Việt: LỊCH SỰ, tự nhiên, chuyên nghiệp.";
         }
-        if ("keigo".equals(safe)) return " Use a formal, respectful business register.";
-        if ("casual".equals(safe)) return " Use a casual, friendly conversational register.";
-        return " Use a polite, standard register.";
+        if ("ko".equals(lang)) {
+            if ("keigo".equals(safe)) {
+                return " Korean register: Formal honorific business style (합쇼체/극존칭, e.g., ~하십시오, ~드리겠습니다).";
+            }
+            if ("casual".equals(safe)) {
+                return " Korean register: Friendly casual conversational style (반말) suitable for close friends/peers.";
+            }
+            return " Korean register: Standard polite workplace style (해요체).";
+        }
+        if ("zh".equals(lang)) {
+            if ("keigo".equals(safe)) {
+                return " Chinese register: Formal business honorific tone (商务敬语, e.g., 您, 敬请, 诚挚感谢).";
+            }
+            if ("casual".equals(safe)) {
+                return " Chinese register: Relaxed, friendly everyday tone (日常口语).";
+            }
+            return " Chinese register: Standard polite workplace tone (礼貌得体的职场用语).";
+        }
+        if ("keigo".equals(safe)) return " English register: Formal, respectful executive/client business tone.";
+        if ("casual".equals(safe)) return " English register: Relaxed, friendly conversational tone.";
+        return " English register: Polite, natural workplace tone.";
     }
 
     private String translateWithOpenAi(String text, String src, String dst, String tone) {

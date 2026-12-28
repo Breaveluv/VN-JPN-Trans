@@ -6,9 +6,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +31,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import vn.jpvn.translate.speech.LanguageDetector;
+import vn.jpvn.translate.translation.GlossaryProcessor;
 import vn.jpvn.translate.translation.TranslationService;
 
 /**
@@ -181,22 +179,7 @@ public class DocumentTranslationService {
     }
 
     public static Map<String, String> parseGlossary(String raw) {
-        Map<String, String> map = new LinkedHashMap<>();
-        if (raw == null || raw.isBlank()) return map;
-        for (String line : raw.split("\\r?\\n")) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-            int eq = trimmed.indexOf('=');
-            if (eq <= 0) eq = trimmed.indexOf(':');
-            if (eq > 0 && eq < trimmed.length() - 1) {
-                String k = trimmed.substring(0, eq).trim();
-                String v = trimmed.substring(eq + 1).trim();
-                if (!k.isEmpty() && !v.isEmpty()) {
-                    map.put(k, v);
-                }
-            }
-        }
-        return map;
+        return GlossaryProcessor.parse(raw);
     }
 
     private byte[] translateDocx(
@@ -319,29 +302,10 @@ public class DocumentTranslationService {
             throw new IllegalArgumentException("Tài liệu vượt quá giới hạn " + MAX_SEGMENTS + " đoạn/ô mỗi lần dịch. Vui lòng chia nhỏ file.");
         }
         counters[0]++;
-        String working = text;
-        Map<String, String> placeholders = new LinkedHashMap<>();
-        int idx = 0;
-        List<Map.Entry<String, String>> entries = new ArrayList<>(glossary.entrySet());
-        entries.sort(Comparator.comparingInt((Map.Entry<String, String> e) -> e.getKey().length()).reversed());
-        for (Map.Entry<String, String> entry : entries) {
-            String term = entry.getKey();
-            java.util.regex.Pattern p = java.util.regex.Pattern.compile(
-                    java.util.regex.Pattern.quote(term),
-                    java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
-            java.util.regex.Matcher matcher = p.matcher(working);
-            if (matcher.find()) {
-                String token = "__GLOSS_" + (idx++) + "__";
-                working = matcher.replaceAll(java.util.regex.Matcher.quoteReplacement(token));
-                placeholders.put(token, entry.getValue());
-                counters[1]++;
-            }
-        }
-        String translated = translationService.translate(working, src, dst, tone).translatedText();
-        for (Map.Entry<String, String> ph : placeholders.entrySet()) {
-            translated = translated.replace(ph.getKey(), ph.getValue());
-        }
-        return translated;
+        GlossaryProcessor.MaskedText masked = GlossaryProcessor.applyPlaceholders(text, glossary);
+        counters[1] += masked.hits();
+        String translated = translationService.translate(masked.maskedText(), src, dst, tone).translatedText();
+        return GlossaryProcessor.restorePlaceholders(translated, masked.placeholders());
     }
 
     private static String appendSuffix(String name, String suffix) {

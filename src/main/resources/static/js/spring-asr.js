@@ -84,6 +84,7 @@ window.createSpringAsrController = function (opts) {
     form.append('langHint', st.selfLangCode);
     form.append('targetLang', st.targetLangCode);
     form.append('tone', st.tone || 'polite');
+    if (st.glossary) form.append('glossary', st.glossary);
     form.append('utteranceId', genId());
 
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', {

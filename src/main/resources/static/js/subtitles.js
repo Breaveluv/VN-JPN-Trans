@@ -140,7 +140,8 @@
         selfLangCode: selfLangCode,
         targetLangCode: targetLangCode,
         selfIsJp: selfIsJp,
-        tone: toneSelect ? toneSelect.value : 'polite'
+        tone: toneSelect ? toneSelect.value : 'polite',
+        glossary: (localStorage.getItem('jpvn.roomGlossary') || '').trim()
       };
     },
     setLangState: function (lang, isJp) { selfLangCode = lang; selfIsJp = isJp; },
@@ -406,6 +407,7 @@
         langHint: selfLangCode,
         targetLang: targetLangCode,
         tone: toneSelect ? toneSelect.value : 'polite',
+        glossary: (localStorage.getItem('jpvn.roomGlossary') || '').trim(),
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
       })

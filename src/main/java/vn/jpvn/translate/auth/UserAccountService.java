@@ -4,7 +4,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -53,9 +55,18 @@ public class UserAccountService {
 
     public record AuthResult(boolean ok, String error, UserProfile user, String token) {}
 
+    public record GlossaryItem(String id, String name, String content, long updatedAt) {}
+
+    public record GlossaryResult(boolean ok, int status, String error, GlossaryItem glossary, List<GlossaryItem> glossaries) {}
+
+    private static final int MAX_GLOSSARIES_PER_USER = 20;
+    private static final int MAX_GLOSSARY_NAME_CHARS = 60;
+    private static final int MAX_GLOSSARY_CONTENT_CHARS = 4000;
+
     private final SecureRandom random = new SecureRandom();
     private final Map<String, StoredUser> users = new ConcurrentHashMap<>();
     private final Map<String, SessionEntry> sessions = new ConcurrentHashMap<>();
+    private final Map<String, List<GlossaryItem>> userGlossaries = new ConcurrentHashMap<>();
 
     public AuthResult register(String rawEmail, String rawName, String password) {
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase();
@@ -119,6 +130,69 @@ public class UserAccountService {
 
     public void logout(String token) {
         if (token != null && !token.isBlank()) sessions.remove(token);
+    }
+
+    public GlossaryResult listGlossaries(String sessionToken) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) {
+            return new GlossaryResult(false, 401, "Vui lòng đăng nhập để quản lý Glossary.", null, List.of());
+        }
+        List<GlossaryItem> list = userGlossaries.get(user.get().email());
+        if (list == null) {
+            return new GlossaryResult(true, 200, null, null, List.of());
+        }
+        synchronized (list) {
+            return new GlossaryResult(true, 200, null, null, List.copyOf(list));
+        }
+    }
+
+    public GlossaryResult saveGlossary(String sessionToken, String id, String rawName, String rawContent) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) {
+            return new GlossaryResult(false, 401, "Vui lòng đăng nhập để quản lý Glossary.", null, List.of());
+        }
+        String name = rawName == null ? "" : rawName.trim();
+        String content = rawContent == null ? "" : rawContent.trim();
+        if (name.isEmpty() || content.isEmpty()) {
+            return new GlossaryResult(false, 400, "Vui lòng nhập đầy đủ tên bộ thuật ngữ và nội dung.", null, List.of());
+        }
+        if (name.length() > MAX_GLOSSARY_NAME_CHARS) {
+            name = name.substring(0, MAX_GLOSSARY_NAME_CHARS);
+        }
+        if (content.length() > MAX_GLOSSARY_CONTENT_CHARS) {
+            content = content.substring(0, MAX_GLOSSARY_CONTENT_CHARS);
+        }
+        String email = user.get().email();
+        String itemId = (id == null || id.isBlank()) ? randomHex(8) : id.trim();
+        GlossaryItem item = new GlossaryItem(itemId, name, content, Instant.now().toEpochMilli());
+
+        List<GlossaryItem> list = userGlossaries.computeIfAbsent(email, k -> new ArrayList<>());
+        synchronized (list) {
+            list.removeIf(g -> g.id().equals(itemId));
+            list.add(0, item);
+            if (list.size() > MAX_GLOSSARIES_PER_USER) {
+                list.subList(MAX_GLOSSARIES_PER_USER, list.size()).clear();
+            }
+            return new GlossaryResult(true, 200, null, item, List.copyOf(list));
+        }
+    }
+
+    public GlossaryResult deleteGlossary(String sessionToken, String id) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) {
+            return new GlossaryResult(false, 401, "Vui lòng đăng nhập để quản lý Glossary.", null, List.of());
+        }
+        String email = user.get().email();
+        List<GlossaryItem> list = userGlossaries.get(email);
+        if (list == null) {
+            return new GlossaryResult(true, 200, null, null, List.of());
+        }
+        synchronized (list) {
+            if (id != null && !id.isBlank()) {
+                list.removeIf(g -> g.id().equals(id.trim()));
+            }
+            return new GlossaryResult(true, 200, null, null, List.copyOf(list));
+        }
     }
 
     private String issueSession(String email) {

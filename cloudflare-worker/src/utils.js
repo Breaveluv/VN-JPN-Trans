@@ -59,7 +59,7 @@ export function validateAiText(raw, maxLen, fieldLabel = 'Nội dung') {
   return { ok: true, text };
 }
 
-export const BLOCKED_CONTENT = /(hack|ddos|malware|ransomware|exploit|\bbom\b|vũ khí|tự tử|ma túy|porn|xxx|\bsex\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)/i;
+export const BLOCKED_CONTENT = /(hack|ddos|malware|ransomware|exploit|\bbomb?\b|vũ khí|tự tử|ma túy|porn|xxx|\bsex\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)/i;
 
 export const OFFLINE_FALLBACK = {
   'xin chào': 'こんにちは',

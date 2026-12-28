@@ -36,7 +36,7 @@ public class ChatbotService {
     public static final int MAX_TURNS_PER_ROOM = 20;
 
     private static final Pattern BLOCKED_CONTENT = Pattern.compile(
-            "(?i)(hack|ddos|malware|ransomware|exploit|bom\\b|vũ khí|tự tử|ma túy|porn|xxx|sex\\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)");
+            "(?i)(hack|ddos|malware|ransomware|exploit|\\bbomb?\\b|vũ khí|tự tử|ma túy|porn|xxx|\\bsex\\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)");
 
     public record ChatResponse(
             boolean allowed,

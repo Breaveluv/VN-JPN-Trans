@@ -31,12 +31,15 @@ import vn.jpvn.translate.video.DailyService;
 @RequestMapping("/api/rooms/{code}")
 public class SubtitleApiController {
 
+    private static final int MAX_GLOSSARY_CHARS = 4000;
+
     public record UtteranceRequest(
             String text,
             String speaker,
             String langHint,
             String targetLang,
             String tone,
+            String glossary,
             boolean provisional,
             String utteranceId) {}
 
@@ -236,12 +239,17 @@ public class SubtitleApiController {
             @RequestParam(defaultValue = "vi") String langHint,
             @RequestParam(required = false) String targetLang,
             @RequestParam(defaultValue = "polite") String tone,
+            @RequestParam(defaultValue = "") String glossary,
             @RequestParam(required = false) String utteranceId,
             @RequestParam(required = false) String token,
             HttpServletRequest httpReq) throws IOException {
         if (!rateLimit.allow(httpReq.getRemoteAddr(), "audio", 60)) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Map.of("error", "Bạn gửi audio quá nhanh, vui lòng thử lại sau ít giây."));
+        }
+        if (glossary != null && glossary.length() > MAX_GLOSSARY_CHARS) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Glossary quá dài (tối đa " + MAX_GLOSSARY_CHARS + " ký tự)."));
         }
         String normalized = RoomService.normalize(code);
         var roomOpt = rooms.find(normalized);
@@ -279,6 +287,7 @@ public class SubtitleApiController {
                     langHint,
                     targetLang,
                     tone,
+                    glossary,
                     utteranceId);
 
             return result.<ResponseEntity<?>>map(ResponseEntity::ok)
@@ -318,6 +327,13 @@ public class SubtitleApiController {
                     "error", "Phòng đã hết thời lượng " + found.get().durationLimitMinutes() + " phút. Hãy nâng cấp gói để gia hạn."
             ));
         }
+        if (request == null || request.text() == null || request.text().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Nội dung trống"));
+        }
+        if (request.glossary() != null && request.glossary().length() > MAX_GLOSSARY_CHARS) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Glossary quá dài (tối đa " + MAX_GLOSSARY_CHARS + " ký tự)."));
+        }
         Optional<SubtitleEvent> result = pipeline.processUtterance(
                 normalized,
                 request.text(),
@@ -325,6 +341,7 @@ public class SubtitleApiController {
                 request.langHint(),
                 request.targetLang(),
                 request.tone(),
+                request.glossary(),
                 request.provisional(),
                 request.utteranceId());
 

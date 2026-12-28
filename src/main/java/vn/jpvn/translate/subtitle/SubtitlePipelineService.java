@@ -1,6 +1,7 @@
 package vn.jpvn.translate.subtitle;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -10,6 +11,7 @@ import vn.jpvn.translate.room.RoomService;
 import vn.jpvn.translate.speech.LanguageDetector;
 import vn.jpvn.translate.speech.SpeechToTextService;
 import vn.jpvn.translate.transcript.TranscriptService;
+import vn.jpvn.translate.translation.GlossaryProcessor;
 import vn.jpvn.translate.translation.TranslationService;
 
 @Service
@@ -57,6 +59,19 @@ public class SubtitlePipelineService {
             String requestedTargetLang,
             String tone,
             String utteranceId) throws IOException {
+        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, requestedTargetLang, tone, "", utteranceId);
+    }
+
+    public Optional<SubtitleEvent> processAudioChunk(
+            String roomCode,
+            byte[] audioBytes,
+            String filename,
+            String speaker,
+            String langHint,
+            String requestedTargetLang,
+            String tone,
+            String glossaryText,
+            String utteranceId) throws IOException {
         long start = System.currentTimeMillis();
         String code = RoomService.normalize(roomCode);
         String id = (utteranceId == null || utteranceId.isBlank()) ? UUID.randomUUID().toString() : utteranceId;
@@ -70,7 +85,9 @@ public class SubtitlePipelineService {
                 && !LanguageDetector.normalize(requestedTargetLang).equals(stt.detectedLang()))
                 ? LanguageDetector.normalize(requestedTargetLang)
                 : LanguageDetector.opposite(stt.detectedLang());
-        TranslationService.TranslationResult translated = translation.translate(stt.text(), stt.detectedLang(), targetLang, tone);
+        Map<String, String> glossary = GlossaryProcessor.parse(glossaryText);
+        TranslationService.TranslationResult translated = translation.translateWithGlossary(
+                stt.text(), stt.detectedLang(), targetLang, tone, glossary);
         long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
 
         latencyTracker.record(code, false, totalLatencyMs);
@@ -122,6 +139,19 @@ public class SubtitlePipelineService {
             String tone,
             boolean provisional,
             String utteranceId) {
+        return processUtterance(roomCode, text, speaker, langHint, requestedTargetLang, tone, "", provisional, utteranceId);
+    }
+
+    public Optional<SubtitleEvent> processUtterance(
+            String roomCode,
+            String text,
+            String speaker,
+            String langHint,
+            String requestedTargetLang,
+            String tone,
+            String glossaryText,
+            boolean provisional,
+            String utteranceId) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
@@ -134,7 +164,9 @@ public class SubtitlePipelineService {
                 && !LanguageDetector.normalize(requestedTargetLang).equals(detectedLang))
                 ? LanguageDetector.normalize(requestedTargetLang)
                 : LanguageDetector.opposite(detectedLang);
-        TranslationService.TranslationResult translated = translation.translate(text.trim(), detectedLang, targetLang, tone);
+        Map<String, String> glossary = GlossaryProcessor.parse(glossaryText);
+        TranslationService.TranslationResult translated = translation.translateWithGlossary(
+                text.trim(), detectedLang, targetLang, tone, glossary);
         long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
 
         latencyTracker.record(code, provisional, totalLatencyMs);

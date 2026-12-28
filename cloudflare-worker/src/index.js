@@ -8,7 +8,7 @@ import {
   readJsonBody,
 } from './utils.js';
 import {
-  translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi, synthesizeSpeech,
+  normalizeTone, translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi, synthesizeSpeech,
 } from './ai.js';
 import { createDailySession } from './daily.js';
 import { handleAuthRoutes, getSessionUser, callAccountStore } from './accounts.js';
@@ -297,6 +297,7 @@ async function handleRequest(request, env) {
       if (!vMsg.ok) return jsonResponse({ error: vMsg.error }, 400);
       const msg = vMsg.text;
       const targetLang = normalizeLang(body.targetLang || 'ja');
+      const safeTone = normalizeTone(body.tone);
       if (BLOCKED_CONTENT.test(msg)) {
         const blockedReplies = {
           ja: '申し訳ありませんが、その内容にはお答えできません。会話練習を続けましょう。',
@@ -312,11 +313,12 @@ async function handleRequest(request, env) {
           replyVi: 'Xin lỗi, nội dung này không phù hợp. Chúng ta hãy tiếp tục luyện hội thoại nhé.',
           tipVi: 'Đã áp dụng bộ lọc nội dung.',
           targetLang,
+          tone: safeTone,
           provider: 'content-filter',
         });
       }
       const safeHistory = Array.isArray(body.history) ? body.history.slice(-INPUT_LIMITS.MAX_CONVERSE_HISTORY) : [];
-      const reply = await converseWithAi(msg, body.scenario, body.userName, safeHistory, env, targetLang);
+      const reply = await converseWithAi(msg, body.scenario, body.userName, safeHistory, env, targetLang, safeTone);
       return jsonResponse(reply);
     }
 

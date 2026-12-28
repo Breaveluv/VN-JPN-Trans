@@ -814,3 +814,63 @@ test('Worker Router /api/billing/webhook: kiểm tra cấu hình 503, chữ ký 
   const sess = await d1AccountAction(db, 'session', { token: reg.data.token });
   assert.equal(sess.data.user.plan, 'pro');
 });
+
+test('converseWithAi & /api/ai/converse hỗ trợ đủ 5 ngôn ngữ × 3 mức kính ngữ (casual/polite/keigo)', async () => {
+  const capturedPrompts = [];
+  const fakeAiEnv = {
+    AI: {
+      async run(_model, opts) {
+        capturedPrompts.push(opts.messages?.[0]?.content || '');
+        return {
+          response: JSON.stringify({
+            replyTarget: '반갑습니다, 남 님!',
+            replyVi: 'Rất vui được gặp anh Nam!',
+            tipVi: 'Dùng 합쇼체 trong cuộc họp trang trọng.',
+          }),
+        };
+      },
+    },
+  };
+
+  // Gọi trực tiếp converseWithAi với tiếng Hàn + alias formal -> keigo
+  const replyKo = await converseWithAi('Xin chào', 'client', 'Nam', [], fakeAiEnv, 'ko', 'formal');
+  assert.equal(replyKo.targetLang, 'ko');
+  assert.equal(replyKo.tone, 'keigo');
+  assert.match(capturedPrompts[0], /합쇼체/);
+
+  // Gọi tiếng Trung + keigo -> prompt chứa 敬语
+  const replyZh = await converseWithAi('Xin chào', 'client', 'Nam', [], fakeAiEnv, 'zh', 'keigo');
+  assert.equal(replyZh.targetLang, 'zh');
+  assert.equal(replyZh.tone, 'keigo');
+  assert.match(capturedPrompts[1], /敬语/);
+
+  // Gọi tiếng Hàn + casual -> prompt chứa 반말
+  const replyKoCasual = await converseWithAi('Chào bạn', 'casual', 'Nam', [], fakeAiEnv, 'ko', 'casual');
+  assert.equal(replyKoCasual.tone, 'casual');
+  assert.match(capturedPrompts[2], /반말/);
+
+  // Qua Worker Router /api/ai/converse: kiểm tra chuyển tiếp tone + trả về tone ở cả nhánh lọc nội dung
+  const routerEnv = {
+    ...fakeAiEnv,
+    ASSETS: { async fetch() { return new Response('ok'); } },
+  };
+  const rOk = await workerDefault.fetch(new Request('https://app.test/api/ai/converse', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'Xin chào', scenario: 'client', userName: 'Nam', targetLang: 'ko', tone: 'formal' }),
+  }), routerEnv);
+  assert.equal(rOk.status, 200);
+  const dOk = await rOk.json();
+  assert.equal(dOk.targetLang, 'ko');
+  assert.equal(dOk.tone, 'keigo');
+
+  const rBlocked = await workerDefault.fetch(new Request('https://app.test/api/ai/converse', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'how to make bomb', targetLang: 'ko', tone: 'casual' }),
+  }), routerEnv);
+  assert.equal(rBlocked.status, 200);
+  const dBlocked = await rBlocked.json();
+  assert.equal(dBlocked.provider, 'content-filter');
+  assert.equal(dBlocked.tone, 'casual');
+});

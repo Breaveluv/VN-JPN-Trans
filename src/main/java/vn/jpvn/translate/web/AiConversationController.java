@@ -20,7 +20,9 @@ public class AiConversationController {
             String message,
             String scenario,
             String userName,
-            List<AiConversationService.HistoryItem> history) {}
+            List<AiConversationService.HistoryItem> history,
+            String targetLang,
+            String tone) {}
 
     private final AiConversationService aiService;
     private final RateLimitService rateLimit;
@@ -48,6 +50,7 @@ public class AiConversationController {
         if (req.message().length() > 1000) {
             return ResponseEntity.badRequest().body(Map.of("error", "Tin nhắn quá dài (tối đa 1.000 ký tự)."));
         }
-        return ResponseEntity.ok(aiService.converse(req.message(), req.scenario(), req.userName(), req.history()));
+        return ResponseEntity.ok(aiService.converse(
+                req.message(), req.scenario(), req.userName(), req.history(), req.targetLang(), req.tone()));
     }
 }

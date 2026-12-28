@@ -1,5 +1,5 @@
 ---
-description: Quy tắc làm việc cố định cho dự án JP-VN Translate (đồng bộ Google Stitch, Git tiếng Việt, bảo mật & kiểm thử).
+description: Quy tắc làm việc cố định cho dự án JP-VN Translate (đồng bộ Google Stitch, Superpowers TDD, Git tiếng Việt, bảo mật & kiểm thử).
 ---
 
 # Quy tắc dự án JP-VN Translate
@@ -20,6 +20,9 @@ description: Quy tắc làm việc cố định cho dự án JP-VN Translate (đ
 - Luôn trả lời người dùng bằng **tiếng Việt**, ngắn gọn, rõ ràng.
 - Dự án hỗ trợ đầy đủ **5 ngôn ngữ (`vi`, `ja`, `en`, `ko`, `zh`)** và **3 mức kính ngữ/sắc thái (`casual`, `polite`, `keigo`)** — không hardcode nhãn chỉ có Nhật–Việt ở các màn hình đa ngôn ngữ.
 
-## 4. Kiểm thử trước khi báo hoàn thành
-- Khi sửa mã Cloudflare Worker: chạy `node --check` trên toàn bộ file JS và `node --test cloudflare-worker/test/worker.test.mjs`.
-- Khi sửa mã Java Spring Boot: chạy `.\gradlew.bat test`.
+## 4. Quy trình Superpowers TDD & Kiểm thử bắt buộc
+- **Luật sắt TDD (`NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST`):** Mọi tính năng mới, sửa lỗi (bugfix) hoặc thay đổi hành vi trên cả Cloudflare Worker và Java Spring Boot phải đi qua đúng chu trình **RED (viết test fail trước) → Verify RED (chạy thấy test fail đúng nguyên nhân) → GREEN (viết mã tối giản vừa đủ pass) → Verify GREEN (chạy pass toàn bộ suite) → REFACTOR (dọn trùng lặp, giữ xanh)**.
+- **Chất lượng test:** Mỗi test phải kiểm chứng hành vi thực tế trên mã nguồn thật với kỳ vọng tường minh (không viết test chỉ grep chuỗi mã nguồn, không chỉ assert trên mock).
+- **Xác minh toàn bộ bộ kiểm thử trước khi báo hoàn thành:**
+  - **Cloudflare Worker & Harness:** chạy `npm run lint` (Biome `--error-on-warnings`), `node --test cloudflare-worker/test/worker.test.mjs`, `node harness/run-harness.mjs --strict`, và `npm run test:e2e` khi thay đổi luồng giao diện/API.
+  - **Java Spring Boot:** chạy `.\gradlew.bat test --rerun-tasks`.

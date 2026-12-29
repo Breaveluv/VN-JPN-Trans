@@ -9,7 +9,7 @@ description: Quy tắc làm việc cố định cho dự án JP-VN Translate (đ
   - **Project ID:** `14064838976380955241` (`JP-VN Translate · UI Design`)
   - **Design System ID:** `assets/1d670636b7724eb7af773ce387ec1f54`
   - Dùng `edit_screens` khi sửa màn hình đã có, hoặc `generate_screen_from_text` khi thêm màn hình mới.
-- Giữ đồng bộ cả 2 bảng màu mặc định **Hoa Anh Đào (Sakura Rose)**: **Dark Mode** (`#131016` / `#1C1721` / `#F472B6`) và **Light Mode** (`#FDF8FA` / `#FFFFFF` / `#BE185D`).
+- Giữ đồng bộ cả 2 bảng màu mặc định **Studio Paper / Studio Slate** (thiết kế sản phẩm thủ công, phẳng, không dùng neon/gradient kiểu AI): **Light Mode mặc định** (`#F4F6F9` / `#FFFFFF` / `#172030` / Indigo `#1D428A`) và **Dark Mode** (`#13171F` / `#1A202B` / `#EDF1F7` / Cobalt `#4E82E5`), font **`Be Vietnam Pro`** + **`Noto Sans JP`**.
 
 ## 2. Quy ước Git & Bảo mật
 - **Chỉ `git commit` / `git push` khi người dùng yêu cầu rõ ràng.**

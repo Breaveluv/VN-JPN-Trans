@@ -22,13 +22,20 @@ test.describe('JP-VN Translate · E2E trình duyệt thật', () => {
     await page.goto('/');
     await expect(page.locator('#createRoomForm')).toBeVisible();
 
-    // Đổi giao diện Sáng <-> Tối
+    // Đổi giao diện Sáng (mặc định Studio Paper) <-> Tối (Studio Slate)
     const themeBtn = page.locator('#themeToggleBtn');
     await expect(themeBtn).toBeVisible();
+    await expect(page.locator('body')).not.toHaveClass(/theme-dark/);
     await themeBtn.click();
-    await expect(page.locator('body')).not.toHaveClass(/theme-light/);
+    await expect(page.locator('body')).toHaveClass(/theme-dark/);
     await themeBtn.click();
-    await expect(page.locator('body')).toHaveClass(/theme-light/);
+    await expect(page.locator('body')).not.toHaveClass(/theme-dark/);
+
+    // Thử chuyển đổi 3 sắc thái kính ngữ mẫu trên trang chủ
+    await page.click('#tonePreviewTabs button[data-tone="casual"]');
+    await expect(page.locator('#toneSampleOutput')).toContainText('決めようね');
+    await page.click('#tonePreviewTabs button[data-tone="keigo"]');
+    await expect(page.locator('#toneSampleOutput')).toContainText('ご確認いただけますでしょうか');
 
     // Đăng ký tài khoản mới
     const email = `e2e_${Date.now()}@example.com`;

@@ -29,9 +29,9 @@ window.createRoomPlanController = function (opts) {
   var orderPollTimer = null;
 
   var PLANS = {
-    free: { name: 'Free', maxMinutes: 15, badge: '✨ Gói Free · 15p', cls: '' },
-    pro: { name: 'Pro', maxMinutes: 60, badge: '⚡ Gói Pro · 60p', cls: 'pro' },
-    business: { name: 'Business', maxMinutes: 240, badge: '💎 Business · 4 giờ', cls: 'business' }
+    free: { name: 'Free', maxMinutes: 15, badge: 'Gói Free (15 phút)', cls: '' },
+    pro: { name: 'Pro', maxMinutes: 60, badge: 'Gói Pro (60 phút)', cls: 'pro' },
+    business: { name: 'Business', maxMinutes: 240, badge: 'Gói Business (4 giờ)', cls: 'business' }
   };
 
   var roomPlan = (localStorage.getItem('jpvn.userPlan') || 'free').toLowerCase();

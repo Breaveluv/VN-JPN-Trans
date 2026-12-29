@@ -1,14 +1,15 @@
 {
-  "id": "/",
   "name": "JP-VN Translate · Phiên dịch hội thoại 5 ngôn ngữ",
-  "short_name": "JP-VN AI",
+  "short_name": "JP-VN Trans",
+  "description": "Họp video có phụ đề dịch trực tiếp cho 5 ngôn ngữ, thông dịch 1 máy 180°, luyện nói AI và dịch tài liệu Office.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#FDF8FA",
-  "theme_color": "#BE185D",
-  "orientation": "portrait-primary",
-  "description": "Phiên dịch hội thoại video thời gian thực 5 ngôn ngữ (Việt, Nhật, Anh, Hàn, Trung), luyện nói AI và dịch tài liệu giữ nguyên định dạng.",
+  "orientation": "any",
+  "background_color": "#F4F6F9",
+  "theme_color": "#1D428A",
+  "lang": "vi",
+  "categories": ["productivity", "education", "utilities"],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -21,30 +22,25 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
-    },
-    {
-      "src": "/icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
     }
   ],
   "shortcuts": [
     {
-      "name": "Thông dịch 1 máy",
+      "name": "Thông dịch 180°",
       "short_name": "Thông dịch",
       "url": "/interpreter.html",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Nói chuyện với AI",
-      "short_name": "Luyện nói AI",
-      "url": "/ai-chat.html",
+      "name": "Dịch tài liệu & OCR",
+      "short_name": "Tài liệu",
+      "url": "/documents.html",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Dịch văn bản & Tài liệu",
-      "short_name": "Dịch tài liệu",
-      "url": "/documents.html",
+      "name": "Nói chuyện AI",
+      "short_name": "Nói AI",
+      "url": "/ai-chat.html",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }
   ]

@@ -3,25 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#FDF8FA">
+  <meta name="theme-color" content="#F4F6F9">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/manifest.json">
-  <title>Lịch sử họp &amp; Tài khoản · JP-VN</title>
+  <title>Lịch sử họp &amp; Glossary — JP-VN Translate</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="/css/app.css?v=4">
 </head>
-<body class="theme theme-light">
+<body class="theme">
 <header class="masthead">
-  <a class="mark" href="/" aria-label="JP-VN, về trang chủ">
-    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  <a class="mark" href="/" aria-label="JP-VN Translate, về trang chủ">
+    <span class="mark-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M9 4v2m-3.5 6c1.2 2.2 3.1 4 5.5 5"/><path d="M12.5 6c-.8 4.4-3.3 8.1-7 10"/><path d="M14 19l3.2-8 3.3 8m-5.5-2.6h4.5"/></svg></span><span class="mark-vn">JP-VN Translate</span>
   </a>
   <nav class="nav-links" aria-label="Điều hướng chính">
-    <a class="nav-link" href="/">Phòng hội thoại</a>
-    <a class="nav-link" href="/interpreter.html">Thông dịch 1 máy</a>
-    <a class="nav-link" href="/ai-chat.html">Nói chuyện với AI</a>
-    <a class="nav-link" href="/documents.html">Dịch văn bản &amp; Tài liệu</a>
+    <a class="nav-link" href="/">Phòng họp</a>
+    <a class="nav-link" href="/interpreter.html">Thông dịch 180°</a>
+    <a class="nav-link" href="/ai-chat.html">Nói chuyện AI</a>
+    <a class="nav-link" href="/documents.html">Tài liệu &amp; OCR</a>
     <a class="nav-link active" href="/dashboard.html">Lịch sử họp</a>
   </nav>
   <div class="masthead-right">
@@ -30,9 +30,10 @@
 </header>
 
 <main class="hero">
-  <p class="eyebrow">Không gian cá nhân · Lịch sử &amp; Biên bản AI</p>
-  <h1 class="display small" id="dashGreeting">Lịch sử cuộc họp của bạn.</h1>
-  <p class="lede" id="dashSubtitle">Xem lại các phòng họp đã tham gia và tải về biên bản cuộc họp AI đã lưu theo tài khoản.</p>
+  <section class="page-intro">
+    <h1 class="display small" id="dashGreeting">Lịch sử cuộc họp và từ điển Glossary</h1>
+    <p class="lede" id="dashSubtitle">Xem lại các phòng họp đã tham gia, tải biên bản cuộc họp và quản lý bảng thuật ngữ chuyên ngành theo dự án.</p>
+  </section>
 
   <section class="panel hidden" id="dashGuestCard">
     <h2 class="panel-title">Bạn chưa đăng nhập</h2>
@@ -49,7 +50,7 @@
         <p class="hint" id="dashUserMeta" style="margin-top:4px"></p>
       </div>
       <div class="row-actions" style="margin-top:0">
-        <a class="btn btn-solid" href="/" style="padding:9px 14px;font-size:13px">👑 Tạo phòng mới</a>
+        <a class="btn btn-solid" href="/" style="padding:8px 14px;font-size:13px">Tạo phòng mới</a>
       </div>
     </div>
     <div class="rooms-list" id="historyList">
@@ -280,6 +281,6 @@
   })();
 </script>
 <script src="/js/pdf-export.js?v=2"></script>
-<script src="/js/theme.js?v=2"></script>
+<script src="/js/theme.js?v=4"></script>
 </body>
 </html>

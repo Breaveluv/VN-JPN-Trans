@@ -3,32 +3,30 @@
 <head th:fragment="head(title)">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#BE185D">
+  <meta name="theme-color" content="#F4F6F9">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="manifest" th:href="@{/manifest.json}">
-  <title th:text="${title} + ' · JP-VN'">JP-VN</title>
+  <title th:text="${title} + ' — JP-VN Translate'">JP-VN Translate</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
   <link rel="stylesheet" th:href="@{/css/app.css}">
 </head>
 <body>
 <th:block th:fragment="nav(active)">
 <header class="masthead">
-  <a class="mark" th:href="@{/join}" aria-label="JP-VN, về trang chủ">
-    <span class="mark-jp">日</span><span class="mark-vn">VN</span>
+  <a class="mark" th:href="@{/join}" aria-label="JP-VN Translate, về trang chủ">
+    <span class="mark-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M9 4v2m-3.5 6c1.2 2.2 3.1 4 5.5 5"/><path d="M12.5 6c-.8 4.4-3.3 8.1-7 10"/><path d="M14 19l3.2-8 3.3 8m-5.5-2.6h4.5"/></svg></span><span class="mark-vn">JP-VN Translate</span>
   </a>
   <nav class="nav-links" aria-label="Điều hướng chính">
-    <a class="nav-link" th:classappend="${active == 'join' || active == 'room'} ? ' active' : ''" th:href="@{/join}">Phòng hội thoại</a>
-    <a class="nav-link" th:classappend="${active == 'ai-chat'} ? ' active' : ''" th:href="@{/ai-chat}">Nói chuyện với AI</a>
-    <a class="nav-link" th:classappend="${active == 'documents'} ? ' active' : ''" th:href="@{/documents}">Dịch văn bản &amp; Tài liệu</a>
+    <a class="nav-link" th:classappend="${active == 'join' || active == 'room'} ? ' active' : ''" th:href="@{/join}">Phòng họp</a>
+    <a class="nav-link" th:classappend="${active == 'ai-chat'} ? ' active' : ''" th:href="@{/ai-chat}">Nói chuyện AI</a>
+    <a class="nav-link" th:classappend="${active == 'documents'} ? ' active' : ''" th:href="@{/documents}">Tài liệu &amp; OCR</a>
   </nav>
   <div class="masthead-right">
     <button type="button" class="btn btn-line" id="authHeaderBtn" style="padding:6px 12px;font-size:12px"
             onclick="if(!document.getElementById('authModal')) window.location.href='/join';">Đăng nhập</button>
-    <span class="masthead-note">Hội thoại trực tiếp 5 ngôn ngữ</span>
-    <span class="pill-badge">Full F01–F09</span>
   </div>
 </header>
 <nav class="mobile-nav" aria-label="Điều hướng di động">

@@ -67,7 +67,7 @@
   <!-- Khung cảnh báo chặn hoàn toàn khi phòng đã đầy (2/2 người) -->
   <div class="modal-backdrop hidden" id="roomFullModal" role="alertdialog" aria-modal="true" aria-labelledby="roomFullTitle">
     <div class="panel modal-card">
-      <p class="eyebrow" style="margin-bottom:6px;color:var(--bad)">⚠️ Không thể tham gia</p>
+      <p class="eyebrow" style="margin-bottom:6px;color:var(--bad)">Không thể tham gia</p>
       <h2 class="panel-title" id="roomFullTitle">Phòng đã đầy (2/2 người)</h2>
       <p class="hint" id="roomFullDesc">Phòng hội thoại này đã đủ tối đa 2 người tham gia nên không thể vào thêm. Vui lòng quay lại trang chủ để tạo phòng mới hoặc chọn phòng khác.</p>
       <div class="row-actions" style="margin-top:8px">
@@ -86,7 +86,7 @@
         <input class="control" id="nameGateInput" type="text" placeholder="VD: Nguyễn Nam / 田中" maxlength="40" autocomplete="name">
       </label>
       <label class="field hidden" id="passwordGateField">
-        <span>Mật khẩu phòng 🔒 <strong style="color:var(--amber)">*</strong></span>
+        <span>Mật khẩu phòng <strong style="color:var(--bad)">*</strong></span>
         <input class="control" id="passwordGateInput" type="password" placeholder="Nhập mật khẩu phòng" maxlength="32" autocomplete="off">
       </label>
       <span class="field-error hidden" id="gateError"></span>
@@ -110,7 +110,7 @@
       </div>
       <figcaption>
         <span class="tag" id="selfNameTag">Bạn</span>
-        <span class="host-badge hidden" id="selfHostBadge">👑 Chủ phòng</span>
+        <span class="host-badge hidden" id="selfHostBadge">Chủ phòng</span>
         <span id="selfLangLabel">Tiếng Việt</span>
         <span class="seat-state" id="micStateLabel">Micro đang tắt</span>
       </figcaption>
@@ -129,7 +129,7 @@
       </div>
       <figcaption>
         <span class="tag tag-jp" id="partnerNameTag">相手</span>
-        <span class="host-badge hidden" id="partnerHostBadge">👑 Chủ phòng</span>
+        <span class="host-badge hidden" id="partnerHostBadge">Chủ phòng</span>
         <span id="partnerLangLabel" class="jp">日本語</span>
         <span class="seat-state">Tự nhận ngôn ngữ</span>
       </figcaption>
@@ -194,40 +194,48 @@
     <!-- Nhóm 3: Công cụ nhanh + Menu Thêm + Trạng thái -->
     <div class="dock-group">
       <button type="button" class="dock-btn" id="ttsToggleBtn" aria-pressed="false" title="Đọc bản dịch bằng giọng nói 5 ngôn ngữ">
-        <span id="ttsBtnText">🔊 TTS</span>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+        </svg>
+        <span id="ttsBtnText">TTS</span>
       </button>
 
       <button type="button" class="dock-btn" id="chatToggleBtn" aria-pressed="false" title="Mở trợ lý hỏi đáp &amp; giải thích song ngữ">
-        <span>🤖 Trợ lý</span>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+        <span>Trợ lý</span>
       </button>
 
       <div class="dock-more-wrap">
         <button type="button" class="dock-btn" id="moreDockBtn" aria-expanded="false" title="Thêm công cụ: Chủ phòng, Glossary, Daily Video, Phụ đề mẫu">
-          <span>⋯ Thêm</span>
+          <span>Thêm</span>
         </button>
         <div class="dock-menu hidden" id="moreDockMenu" role="menu">
-          <div class="dock-menu-title hidden" id="hostToolsTitle">👑 Điều phối chủ phòng</div>
-          <button type="button" class="dock-btn hidden" id="hostLockBtn" title="Chủ phòng khóa/mở khóa không cho người mới vào">🔒 Khóa phòng</button>
-          <button type="button" class="dock-btn hidden" id="hostMuteBtn" title="Chủ phòng tắt micro của thành viên">🔇 Tắt mic khách</button>
-          <button type="button" class="dock-btn hidden" id="hostKickBtn" title="Chủ phòng mời thành viên rời khỏi phòng">🚪 Mời khách ra</button>
+          <div class="dock-menu-title hidden" id="hostToolsTitle">Điều phối chủ phòng</div>
+          <button type="button" class="dock-btn hidden" id="hostLockBtn" title="Chủ phòng khóa/mở khóa không cho người mới vào">Khóa phòng</button>
+          <button type="button" class="dock-btn hidden" id="hostMuteBtn" title="Chủ phòng tắt micro của thành viên">Tắt mic khách</button>
+          <button type="button" class="dock-btn hidden" id="hostKickBtn" title="Chủ phòng mời thành viên rời khỏi phòng">Mời khách ra</button>
 
           <div class="dock-menu-title">Tiện ích phòng họp</div>
           <select class="dock-btn hidden" id="roomGlossarySelect" title="Áp dụng bộ từ điển Glossary đã lưu khi dịch câu trong phòng">
-            <option value="">📚 Glossary: Tắt</option>
+            <option value="">Glossary: Tắt</option>
           </select>
           <button type="button" class="dock-btn" id="neuralTtsBtn" aria-pressed="false" title="Ưu tiên giọng đọc AI tự nhiên (Neural TTS) khi bật TTS">
-            <span id="neuralTtsText">✨ Giọng AI TTS: Tắt</span>
+            <span id="neuralTtsText">Giọng AI TTS: Tắt</span>
           </button>
           <button type="button" class="dock-btn" id="dailyToggleBtn" aria-pressed="false" title="Kết nối phòng gọi video qua Daily SDK">
-            <span id="dailyBtnText">📹 Gọi video Daily</span>
+            <span id="dailyBtnText">Gọi video Daily</span>
           </button>
-          <a class="dock-btn" id="exportSrtLink" href="#" title="Tải phụ đề song ngữ kèm mốc thời gian (.srt)">🎬 Xuất phụ đề .srt</a>
-          <a class="dock-btn" id="exportVttLink" href="#" title="Tải phụ đề chuẩn web (.vtt)">🎬 Xuất phụ đề .vtt</a>
+          <a class="dock-btn" id="exportSrtLink" href="#" title="Tải phụ đề song ngữ kèm mốc thời gian (.srt)">Xuất phụ đề .srt</a>
+          <a class="dock-btn" id="exportVttLink" href="#" title="Tải phụ đề chuẩn web (.vtt)">Xuất phụ đề .vtt</a>
           <button type="button" class="dock-btn" id="demoToggleBtn" aria-pressed="false">
             <span id="demoBtnText">Phụ đề mẫu: Tắt</span>
           </button>
           <button type="button" class="dock-btn" id="clearCaptionsBtn">
-            <span>🗑 Xóa phụ đề</span>
+            <span>Xóa phụ đề</span>
           </button>
 
           <div class="dock-menu-meta">
@@ -288,7 +296,7 @@
 <!-- Modal xác nhận rời / đóng phòng dành cho Chủ phòng -->
 <div class="modal-backdrop hidden" id="hostLeaveModal" role="dialog" aria-modal="true" aria-labelledby="hostLeaveTitle">
   <div class="panel modal-card">
-    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">👑 Xác nhận của Chủ phòng</p>
+    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">Xác nhận của Chủ phòng</p>
     <h2 class="panel-title" id="hostLeaveTitle">Bạn có muốn đóng phòng họp này không?</h2>
     <p class="hint">Nếu bạn vừa bấm nhầm, hãy chọn <strong>Ở lại phòng</strong>. Nếu chọn <strong>Đóng phòng cho tất cả</strong>, phiên họp sẽ kết thúc và xóa khỏi danh sách phòng đang mở.</p>
     <div class="row-actions" style="margin-top:8px">
@@ -302,11 +310,11 @@
 <!-- Modal thông báo hết thời lượng phòng họp -->
 <div class="modal-backdrop hidden" id="timeLimitModal" role="alertdialog" aria-modal="true" aria-labelledby="timeLimitTitle">
   <div class="panel modal-card">
-    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">⏰ Hết thời lượng phiên họp</p>
+    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">Hết thời lượng phiên họp</p>
     <h2 class="panel-title" id="timeLimitTitle">Phòng đã đạt giới hạn thời gian</h2>
     <p class="hint" id="timeLimitDesc">Gói hiện tại giới hạn thời lượng mỗi phòng họp. Bạn có thể nâng cấp gói để gia hạn thêm thời gian ngay lập tức mà không cần rời phòng.</p>
     <div class="row-actions" style="margin-top:8px">
-      <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">✨ Nâng cấp để gia hạn ngay</button>
+      <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">Nâng cấp để gia hạn ngay</button>
       <a class="btn btn-line" id="timeLimitExportBtn" href="#">Xuất bản ghi .txt</a>
       <button type="button" class="btn btn-danger-ghost" id="timeLimitLeaveBtn">Rời phòng</button>
     </div>
@@ -318,15 +326,15 @@
   <div class="panel modal-card modal-card-wide">
     <div class="panel-head">
       <div>
-        <h2 class="panel-title" id="summaryModalTitle">✨ Biên bản cuộc họp AI</h2>
+        <h2 class="panel-title" id="summaryModalTitle">Biên bản cuộc họp AI</h2>
         <p class="hint" id="summaryModalMeta" style="margin-top:4px">Tự động tóm tắt nội dung, quyết định và việc cần làm (Action Items).</p>
       </div>
       <button type="button" class="btn btn-quiet" id="closeSummaryModalBtn">Đóng</button>
     </div>
     <div id="summaryContent" style="display:flex;flex-direction:column;gap:12px;max-height:55vh;overflow-y:auto"></div>
     <div class="row-actions" style="margin-top:4px">
-      <button type="button" class="btn btn-solid" id="downloadSummaryMdBtn">⬇ Tải biên bản (.md)</button>
-      <button type="button" class="btn btn-line" id="exportSummaryPdfBtn">🖨️ Xuất PDF</button>
+      <button type="button" class="btn btn-solid" id="downloadSummaryMdBtn">Tải biên bản (.md)</button>
+      <button type="button" class="btn btn-line" id="exportSummaryPdfBtn">Xuất PDF</button>
       <button type="button" class="btn btn-line" id="copySummaryBtn">Sao chép biên bản</button>
       <button type="button" class="btn btn-quiet" id="regenSummaryBtn">Tạo lại</button>
     </div>
@@ -338,7 +346,7 @@
   <div class="panel modal-card modal-card-wide">
     <div class="panel-head">
       <div>
-        <h2 class="panel-title" id="planModalTitle">✨ Nâng cấp gói để họp lâu hơn</h2>
+        <h2 class="panel-title" id="planModalTitle">Nâng cấp gói để họp lâu hơn</h2>
         <p class="hint" style="margin-top:4px">Gia hạn thời gian phiên họp ngay lập tức — không ngắt cuộc gọi của cả 2 người.</p>
       </div>
       <button type="button" class="btn btn-quiet" id="closePlanModalBtn">Đóng</button>
@@ -378,9 +386,9 @@
       <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:6px">
         <strong style="color:var(--amber);font-size:15px">Quét mã VietQR để gia hạn phòng ngay</strong>
         <span id="roomVietqrInfo" style="font-size:13px;color:var(--paper-2)"></span>
-        <span id="roomVietqrStatus" class="hint" style="margin:0">⏳ Hệ thống tự kiểm tra chuyển khoản mỗi 4 giây — không cần rời phòng.</span>
+        <span id="roomVietqrStatus" class="hint" style="margin:0">Hệ thống tự kiểm tra chuyển khoản mỗi 4 giây — không cần rời phòng.</span>
         <div class="row-actions" style="margin-top:4px">
-          <button type="button" class="btn btn-solid hidden" id="roomVietqrDemoBtn" style="padding:8px 14px;font-size:13px">✓ Xác nhận thanh toán (Demo)</button>
+          <button type="button" class="btn btn-solid hidden" id="roomVietqrDemoBtn" style="padding:8px 14px;font-size:13px">Xác nhận thanh toán (Demo)</button>
           <button type="button" class="btn btn-quiet" id="roomVietqrCancelBtn" style="padding:8px 14px;font-size:13px">Hủy mã QR</button>
         </div>
       </div>
@@ -412,12 +420,12 @@
 </nav>
 <script src="/js/tts.js?v=1"></script>
 <script src="/js/pdf-export.js?v=2"></script>
-<script src="/js/room-plan.js?v=5"></script>
-<script src="/js/room-webrtc.js?v=4"></script>
-<script src="/js/room-chat.js?v=1"></script>
+<script src="/js/room-plan.js?v=6"></script>
+<script src="/js/room-webrtc.js?v=5"></script>
+<script src="/js/room-chat.js?v=2"></script>
 <script src="/js/room-asr.js?v=1"></script>
-<script src="/js/room-captions.js?v=1"></script>
-<script src="/js/room.js?v=11"></script>
+<script src="/js/room-captions.js?v=2"></script>
+<script src="/js/room.js?v=12"></script>
 <script src="/js/theme.js?v=4"></script>
 </body>
 </html>

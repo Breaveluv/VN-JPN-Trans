@@ -137,14 +137,14 @@
               '<div class="room-card-top"><span class="room-card-code"></span><span class="room-card-badge"></span></div>' +
               '<div class="room-card-meta"><span></span><span></span></div>' +
               '<div class="room-card-meta"><span></span><span></span></div>' +
-              '<div class="row-actions" style="margin-top:8px"><button type="button" class="btn btn-danger-ghost" style="width:100%;padding:7px 10px;font-size:12px">🛑 Đóng phòng ngay</button></div>';
+              '<div class="row-actions" style="margin-top:8px"><button type="button" class="btn btn-danger-ghost" style="width:100%;padding:7px 10px;font-size:12px">Đóng phòng ngay</button></div>';
             card.querySelector('.room-card-code').textContent = rm.code;
-            card.querySelector('.room-card-badge').textContent = (rm.plan || 'free').toUpperCase() + ' · ' + (rm.durationLimitMinutes || 15) + 'p';
+            card.querySelector('.room-card-badge').textContent = (rm.plan || 'free').toUpperCase() + ' (' + (rm.durationLimitMinutes || 15) + ' phút)';
             var spans = card.querySelectorAll('.room-card-meta span');
-            spans[0].textContent = '👑 ' + (rm.hostName || 'Chủ phòng');
+            spans[0].textContent = 'Chủ phòng: ' + (rm.hostName || 'Ẩn danh');
             spans[1].textContent = rm.language || 'Tiếng Việt';
             spans[2].textContent = 'Online: ' + (rm.participants || 0) + '/' + (rm.maxParticipants || 2);
-            spans[3].textContent = rm.hasPassword ? '🔒 Có mật khẩu' : '🌐 Công khai';
+            spans[3].textContent = rm.hasPassword ? 'Có mật khẩu' : 'Công khai';
             card.querySelector('button').addEventListener('click', function () { closeRoomAsAdmin(rm.code); });
             roomsList.appendChild(card);
           });

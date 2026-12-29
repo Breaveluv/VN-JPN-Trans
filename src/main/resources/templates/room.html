@@ -18,9 +18,9 @@
 
     <div class="room-tools">
       <span class="timer-pill" id="meetingTimerBadge" title="Thời gian còn lại của phiên họp theo gói hiện tại">
-        ⏱ <b id="meetingTimerValue">15:00</b>
+        Còn lại <b id="meetingTimerValue">15:00</b>
       </span>
-      <button type="button" class="plan-pill" id="upgradeInRoomBtn" title="Nâng cấp gói để họp lâu hơn">✨ Nâng cấp</button>
+      <button type="button" class="plan-pill" id="upgradeInRoomBtn" title="Nâng cấp gói để họp lâu hơn">Nâng cấp</button>
       <span class="latency" id="latencyBadge" title="Độ trễ đo tại server từ lúc nhận câu đến khi trả bản dịch. Luồng Web Speech API: bản tạm < 2 giây, bản chốt < 4 giây; luồng Whisper 3,5 giây: ~4–6 giây.">
         Độ trễ <b id="latencyValue">1,2 s</b>
       </span>
@@ -40,7 +40,7 @@
 
   <div class="modal-backdrop hidden" id="roomFullModal" role="alertdialog" aria-modal="true" aria-labelledby="roomFullTitle">
     <div class="panel modal-card">
-      <p class="eyebrow" style="margin-bottom:6px;color:var(--bad)">⚠️ Không thể tham gia</p>
+      <p class="eyebrow" style="margin-bottom:6px;color:var(--bad)">Không thể tham gia</p>
       <h2 class="panel-title" id="roomFullTitle">Phòng đã đầy (2/2 người)</h2>
       <p class="hint" id="roomFullDesc">Phòng hội thoại này đã đủ tối đa 2 người tham gia nên không thể vào thêm.</p>
       <div class="row-actions" style="margin-top:8px">
@@ -77,7 +77,7 @@
       </div>
       <figcaption>
         <span class="tag" id="selfNameTag">Bạn</span>
-        <span class="host-badge hidden" id="selfHostBadge">👑 Chủ phòng</span>
+        <span class="host-badge hidden" id="selfHostBadge">Chủ phòng</span>
         <span th:class="${selfIsJp} ? 'jp' : ''" th:text="${selfLang}">Tiếng Việt</span>
         <span class="seat-state" id="micStateLabel">Micro đang tắt</span>
       </figcaption>
@@ -96,7 +96,7 @@
       </div>
       <figcaption>
         <span class="tag tag-jp" id="partnerNameTag">相手</span>
-        <span class="host-badge hidden" id="partnerHostBadge">👑 Chủ phòng</span>
+        <span class="host-badge hidden" id="partnerHostBadge">Chủ phòng</span>
         <span th:class="${selfIsJp} ? '' : 'jp'" th:text="${partnerLang}">日本語</span>
         <span class="seat-state">Tự nhận ngôn ngữ</span>
       </figcaption>
@@ -229,11 +229,11 @@
 
 <div class="modal-backdrop hidden" id="timeLimitModal" role="alertdialog" aria-modal="true" aria-labelledby="timeLimitTitle">
   <div class="panel modal-card">
-    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">⏰ Hết thời lượng phiên họp</p>
+    <p class="eyebrow" style="margin-bottom:6px;color:var(--amber)">Hết thời lượng phiên họp</p>
     <h2 class="panel-title" id="timeLimitTitle">Phòng đã đạt giới hạn thời gian</h2>
     <p class="hint" id="timeLimitDesc">Gói hiện tại đã hết giới hạn thời gian họp. Nâng cấp gói để gia hạn thêm thời gian ngay lập tức!</p>
     <div class="row-actions" style="margin-top:8px">
-      <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">✨ Nâng cấp để gia hạn ngay</button>
+      <button type="button" class="btn btn-solid" id="timeLimitUpgradeBtn">Nâng cấp để gia hạn ngay</button>
       <a class="btn btn-line" th:href="@{/api/rooms/{code}/transcript.txt(code=${room.code()})}">Xuất bản ghi .txt</a>
     </div>
   </div>
@@ -243,7 +243,7 @@
   <div class="panel modal-card modal-card-wide">
     <div class="panel-head">
       <div>
-        <h2 class="panel-title" id="planModalTitle">✨ Nâng cấp gói để họp lâu hơn</h2>
+        <h2 class="panel-title" id="planModalTitle">Nâng cấp gói để họp lâu hơn</h2>
         <p class="hint" style="margin-top:4px">Gia hạn thời gian phiên họp ngay lập tức mà không cần rời phòng.</p>
       </div>
       <button type="button" class="btn btn-quiet" id="closePlanModalBtn">Đóng</button>

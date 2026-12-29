@@ -36,8 +36,8 @@
     </div>
 
     <div class="control-dock" style="margin-top:4px">
-      <button type="button" class="dock-btn" id="aiMicBtn"><span id="aiMicText">🎤 Bấm để nói với AI</span></button>
-      <button type="button" class="dock-btn active" id="aiTtsBtn"><span id="aiTtsText">🔊 Tự đọc giọng Nhật: Bật</span></button>
+      <button type="button" class="dock-btn" id="aiMicBtn"><span id="aiMicText">Bấm để nói với AI</span></button>
+      <button type="button" class="dock-btn active" id="aiTtsBtn"><span id="aiTtsText">Tự đọc giọng Nhật: Bật</span></button>
       <button type="button" class="dock-btn" id="aiResetBtn">Làm mới cuộc trò chuyện</button>
       <span class="dock-meta" id="aiStatus">Sẵn sàng</span>
     </div>
@@ -46,7 +46,7 @@
   <section class="panel">
     <div class="chat-log" id="aiChatLog" style="max-height:420px;min-height:240px">
       <div class="chat-msg bot">
-        <div><strong>AI (田中):</strong> Xin chào! Bấm <strong>🎤 Bấm để nói với AI</strong> hoặc gõ bên dưới để bắt đầu luyện hội thoại Nhật ↔ Việt nhé.</div>
+        <div><strong>AI (田中):</strong> Xin chào! Bấm <strong>Bấm để nói với AI</strong> hoặc gõ bên dưới để bắt đầu luyện hội thoại Nhật ↔ Việt.</div>
         <div class="jp-reply">こんにちは！マイクボタンを押して話すか、下に入力して日本語会話を始めましょう。</div>
       </div>
     </div>
@@ -84,7 +84,7 @@
     ttsBtn.addEventListener('click', function () {
       autoTts = !autoTts;
       ttsBtn.classList.toggle('active', autoTts);
-      ttsText.textContent = autoTts ? '🔊 Tự đọc giọng Nhật: Bật' : '🔇 Tự đọc giọng Nhật: Tắt';
+      ttsText.textContent = autoTts ? 'Tự đọc giọng Nhật: Bật' : 'Tự đọc giọng Nhật: Tắt';
       if (!autoTts && window.speechSynthesis) window.speechSynthesis.cancel();
     });
 
@@ -126,12 +126,12 @@
           var div = document.createElement('div');
           div.className = 'chat-msg bot';
           var ja = document.createElement('div'); ja.className = 'jp'; ja.style.fontSize = '17px'; ja.textContent = res.replyJa || '';
-          var vi = document.createElement('div'); vi.className = 'jp-reply'; vi.style.fontFamily = 'var(--sans)'; vi.textContent = '🇻🇳 ' + (res.replyVi || '');
+          var vi = document.createElement('div'); vi.className = 'jp-reply'; vi.style.fontFamily = 'var(--sans)'; vi.textContent = 'Tiếng Việt: ' + (res.replyVi || '');
           div.appendChild(ja); div.appendChild(vi);
           if (res.tipVi) {
             var tip = document.createElement('div');
-            tip.style.marginTop = '6px'; tip.style.fontSize = '12px'; tip.style.color = 'var(--amber-2)';
-            tip.textContent = '💡 ' + res.tipVi;
+            tip.style.marginTop = '6px'; tip.style.fontSize = '12px'; tip.style.color = 'var(--amber)';
+            tip.textContent = 'Gợi ý: ' + res.tipVi;
             div.appendChild(tip);
           }
           logEl.appendChild(div);
@@ -168,7 +168,7 @@
       recognition.lang = micLangSelect.value || 'vi-VN';
       recognition.interimResults = true;
       recognition.continuous = false;
-      recognition.onstart = function () { listening = true; micBtn.classList.add('live-on'); micText.textContent = '⏹ Đang nghe…'; };
+      recognition.onstart = function () { listening = true; micBtn.classList.add('live-on'); micText.textContent = 'Đang nghe…'; };
       recognition.onresult = function (ev) {
         var t = '', isFinal = false;
         for (var i = ev.resultIndex; i < ev.results.length; i++) {
@@ -181,7 +181,7 @@
       recognition.onend = function () {
         listening = false;
         micBtn.classList.remove('live-on');
-        micText.textContent = '🎤 Bấm để nói với AI';
+        micText.textContent = 'Bấm để nói với AI';
         if (!sentFromSpeech && textInput.value.trim()) {
           var pending = textInput.value.trim();
           textInput.value = '';

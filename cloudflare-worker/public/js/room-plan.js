@@ -82,7 +82,7 @@ window.createRoomPlanController = function (opts) {
     }
     if (remSec > 0 && remSec <= 120 && !twoMinWarnShown) {
       twoMinWarnShown = true;
-      showAlert('⏰ Phiên họp còn dưới 2 phút (giới hạn ' + roomDurationMinutes + ' phút). Bấm "✨ Nâng cấp" để gia hạn ngay!');
+      showAlert('Phiên họp còn dưới 2 phút (giới hạn ' + roomDurationMinutes + ' phút). Bấm "Nâng cấp" để gia hạn ngay.');
     }
     if (remSec === 0 && !meetingExpired) {
       markExpired();
@@ -160,7 +160,7 @@ window.createRoomPlanController = function (opts) {
           roomVietqrInfo.textContent = 'Số tiền: ' + Number(o.amount || 0).toLocaleString('vi-VN') + 'đ · Nội dung CK: ' + o.transferNote;
         }
         if (roomVietqrStatus) {
-          roomVietqrStatus.textContent = '⏳ Đang chờ xác nhận chuyển khoản (tự kiểm tra mỗi 4 giây)…';
+          roomVietqrStatus.textContent = 'Đang chờ xác nhận chuyển khoản (tự kiểm tra mỗi 4 giây)…';
         }
         if (roomVietqrBox) roomVietqrBox.classList.remove('hidden');
         if (planModalNote) planModalNote.textContent = 'Quét mã VietQR bên dưới để gia hạn trực tiếp phiên họp này.';

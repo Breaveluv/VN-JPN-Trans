@@ -206,7 +206,7 @@ window.createRoomRtcController = function (opts) {
     if (dailyStage) { dailyStage.innerHTML = ''; dailyStage.classList.add('hidden'); }
     if (localStage) localStage.classList.remove('hidden');
     if (dailyToggleBtn) dailyToggleBtn.classList.remove('live-on');
-    if (dailyBtnText) dailyBtnText.textContent = '📹 Gọi video Daily';
+    if (dailyBtnText) dailyBtnText.textContent = 'Gọi video Daily';
   }
 
   function startDaily(isAuto) {
@@ -220,7 +220,7 @@ window.createRoomRtcController = function (opts) {
         var session = res.data;
         if (!res.ok || !session || !session.enabled || !session.roomUrl) {
           dailyConnecting = false;
-          if (dailyBtnText) dailyBtnText.textContent = '📹 Gọi video Daily';
+          if (dailyBtnText) dailyBtnText.textContent = 'Gọi video Daily';
           if (!isAuto) {
             showAlert((session && (session.error || session.message)) || 'Chưa cấu hình DAILY_API_KEY trong Cloudflare Secrets.');
           }
@@ -242,13 +242,13 @@ window.createRoomRtcController = function (opts) {
           if (dailyToggleBtn) dailyToggleBtn.classList.add('live-on');
           if (dailyBtnText) dailyBtnText.textContent = 'Rời video Daily';
           if (isAuto) {
-            showAlert('👥 Phòng nhóm (3+ người) đã tự động bật video nhóm Daily SFU để mọi người cùng thấy nhau mượt mà.');
+            showAlert('Phòng nhóm (3+ người) đã tự động bật video nhóm Daily SFU để mọi người cùng thấy nhau.');
           }
         });
       })
       .catch(function () {
         dailyConnecting = false;
-        if (dailyBtnText) dailyBtnText.textContent = '📹 Gọi video Daily';
+        if (dailyBtnText) dailyBtnText.textContent = 'Gọi video Daily';
         if (!isAuto) showAlert('Không thể kết nối Daily.');
       });
   }

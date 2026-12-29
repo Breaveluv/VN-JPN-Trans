@@ -116,7 +116,7 @@ window.createRoomCaptionsController = function (opts) {
     var metaRight = ev.provisional ? 'Đang dịch…' : ('Đã chốt' + langTag + (latSec !== null ? ' · ' + latSec.toFixed(1).replace('.', ',') + ' s' : ''));
     transCell.innerHTML =
       '<div class="cap-meta" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>' + escapeHtml(metaRight) + '</span>' +
-      (!ev.provisional ? '<button type="button" class="cap-gloss-btn" style="background:none;border:1px solid var(--line);color:var(--amber-2);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Lưu nhanh cụm từ vào Thư viện Glossary">📚 +Glossary</button>' : '') +
+      (!ev.provisional ? '<button type="button" class="cap-gloss-btn" style="background:none;border:1px solid var(--line);color:var(--amber);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Lưu nhanh cụm từ vào Thư viện Glossary">+Glossary</button>' : '') +
       '</div>' +
       '<div class="cap-text' + (transIsJp ? ' jp' : '') + '"></div>';
     transCell.querySelector('.cap-text').textContent = displayTranslated;

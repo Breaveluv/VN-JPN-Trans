@@ -80,14 +80,16 @@
         <option value="ko">한국어 (Tiếng Hàn)</option>
         <option value="zh">中文 (Tiếng Trung)</option>
       </select>
-      <button type="button" class="btn btn-quiet" id="topSpeakBtn" title="Đọc lại bản dịch">🔊</button>
+      <button type="button" class="btn btn-quiet" id="topSpeakBtn" title="Đọc lại bản dịch" aria-label="Đọc lại bản dịch">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+      </button>
     </div>
     <div class="f2f-output">
       <div class="f2f-main-text" id="topMain">相手が話すか、下のボタンを押してください…</div>
       <div class="f2f-sub-text" id="topSub">Bản dịch cho phía đối phương sẽ hiện lớn ở đây.</div>
     </div>
     <div class="f2f-controls">
-      <button type="button" class="btn btn-solid f2f-mic-btn" id="topMicBtn">🎙 Bấm để nói (Đối phương)</button>
+      <button type="button" class="btn btn-solid f2f-mic-btn" id="topMicBtn">Bấm để nói (Đối phương)</button>
     </div>
     <form class="f2f-input-row" id="topForm">
       <input class="control" id="topInput" type="text" placeholder="Hoặc nhập nhanh câu của đối phương…">
@@ -97,8 +99,8 @@
 
   <!-- Thanh điều khiển giữa -->
   <div class="f2f-midbar">
-    <button type="button" class="dock-btn active" id="flipToggleBtn">🔄 Xoay 180°: Bật</button>
-    <button type="button" class="dock-btn active" id="autoTtsBtn">🔊 Tự đọc loa: Bật</button>
+    <button type="button" class="dock-btn active" id="flipToggleBtn">Xoay 180°: Bật</button>
+    <button type="button" class="dock-btn active" id="autoTtsBtn">Tự đọc loa: Bật</button>
     <select class="dock-btn" id="f2fToneSelect" title="Chọn mức độ kính ngữ / sắc thái bản dịch">
       <option value="polite" selected>Lịch sự (です・ます)</option>
       <option value="keigo">Kính ngữ (敬語)</option>
@@ -120,14 +122,16 @@
         <option value="ko">한국어 (Tiếng Hàn)</option>
         <option value="zh">中文 (Tiếng Trung)</option>
       </select>
-      <button type="button" class="btn btn-quiet" id="botSpeakBtn" title="Đọc lại bản dịch">🔊</button>
+      <button type="button" class="btn btn-quiet" id="botSpeakBtn" title="Đọc lại bản dịch" aria-label="Đọc lại bản dịch">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+      </button>
     </div>
     <div class="f2f-output">
       <div class="f2f-main-text" id="botMain">Bấm micro bên dưới và nói bằng tiếng của bạn…</div>
       <div class="f2f-sub-text" id="botSub">Đặt điện thoại giữa bàn — hai người nói luân phiên và đọc trực tiếp.</div>
     </div>
     <div class="f2f-controls">
-      <button type="button" class="btn btn-solid f2f-mic-btn" id="botMicBtn">🎙 Bấm để nói (Bạn)</button>
+      <button type="button" class="btn btn-solid f2f-mic-btn" id="botMicBtn">Bấm để nói (Bạn)</button>
     </div>
     <form class="f2f-input-row" id="botForm">
       <input class="control" id="botInput" type="text" placeholder="Hoặc nhập nhanh câu của bạn…">
@@ -205,13 +209,13 @@
       flipped = !flipped;
       topHalf.classList.toggle('flipped', flipped);
       flipToggleBtn.classList.toggle('active', flipped);
-      flipToggleBtn.textContent = flipped ? '🔄 Xoay 180°: Bật' : '🔄 Xoay 180°: Tắt';
+      flipToggleBtn.textContent = flipped ? 'Xoay 180°: Bật' : 'Xoay 180°: Tắt';
     });
 
     autoTtsBtn.addEventListener('click', function () {
       autoTts = !autoTts;
       autoTtsBtn.classList.toggle('active', autoTts);
-      autoTtsBtn.textContent = autoTts ? '🔊 Tự đọc loa: Bật' : '🔊 Tự đọc loa: Tắt';
+      autoTtsBtn.textContent = autoTts ? 'Tự đọc loa: Bật' : 'Tự đọc loa: Tắt';
       if (!autoTts && window.speechSynthesis) window.speechSynthesis.cancel();
     });
 
@@ -252,10 +256,10 @@
       var dst = side === 'top' ? botLang.value : topLang.value;
       if (side === 'top') {
         topSub.textContent = clean;
-        botMain.textContent = '⏳ Đang dịch…';
+        botMain.textContent = 'Đang dịch…';
       } else {
         botSub.textContent = clean;
-        topMain.textContent = '⏳ Đang dịch…';
+        topMain.textContent = 'Đang dịch…';
       }
       var gloss = glossarySelect && glossarySelect.value ? (savedGlossaries[glossarySelect.value] || '') : '';
       var tone = toneSelect ? toneSelect.value : 'polite';
@@ -290,8 +294,8 @@
       activeSide = '';
       topHalf.classList.remove('listening');
       botHalf.classList.remove('listening');
-      topMicBtn.textContent = '🎙 Bấm để nói (Đối phương)';
-      botMicBtn.textContent = '🎙 Bấm để nói (Bạn)';
+      topMicBtn.textContent = 'Bấm để nói (Đối phương)';
+      botMicBtn.textContent = 'Bấm để nói (Bạn)';
     }
 
     function stopListening() {
@@ -318,10 +322,10 @@
       activeSide = sideAtStart;
       if (sideAtStart === 'top') {
         topHalf.classList.add('listening');
-        topMicBtn.textContent = '⏹ Đang nghe (' + rec.lang + ')…';
+        topMicBtn.textContent = 'Đang nghe (' + rec.lang + ')…';
       } else {
         botHalf.classList.add('listening');
-        botMicBtn.textContent = '⏹ Đang nghe (' + rec.lang + ')…';
+        botMicBtn.textContent = 'Đang nghe (' + rec.lang + ')…';
       }
       var finalStr = '';
       var lastInterim = '';

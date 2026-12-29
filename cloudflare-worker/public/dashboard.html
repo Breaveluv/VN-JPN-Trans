@@ -62,7 +62,7 @@
   <section class="panel hidden" id="dashGlossaryPanel" style="margin-top:20px">
     <div class="panel-head">
       <div>
-        <h2 class="panel-title">📚 Thư viện Glossary theo dự án</h2>
+        <h2 class="panel-title">Thư viện Glossary theo dự án</h2>
         <p class="hint" style="margin-top:4px">Lưu sẵn bảng thuật ngữ chuyên ngành để nạp 1 chạm vào Dịch tài liệu &amp; Thông dịch 1 máy.</p>
       </div>
     </div>
@@ -86,8 +86,8 @@
     </div>
     <pre id="historyModalBody" style="margin:0;white-space:pre-wrap;max-height:55vh;overflow-y:auto;font:400 14px/1.6 var(--sans);color:var(--paper-2);background:var(--ink);padding:14px;border-radius:10px;border:1px solid var(--line)"></pre>
     <div class="row-actions">
-      <button type="button" class="btn btn-solid" id="historyModalDownloadBtn">⬇ Tải biên bản (.md)</button>
-      <button type="button" class="btn btn-line" id="historyModalPdfBtn">🖨️ Xuất PDF</button>
+      <button type="button" class="btn btn-solid" id="historyModalDownloadBtn">Tải biên bản (.md)</button>
+      <button type="button" class="btn btn-line" id="historyModalPdfBtn">Xuất PDF</button>
     </div>
   </div>
 </div>
@@ -161,7 +161,7 @@
         loadGlossaries();
 
         if (!list.length) {
-          historyList.innerHTML = '<div class="cap-empty" style="grid-column:1/-1">Chưa có cuộc họp nào được lưu. Hãy tạo phòng và bấm "✨ Biên bản AI" trong hoặc sau buổi họp!</div>';
+          historyList.innerHTML = '<div class="cap-empty" style="grid-column:1/-1">Chưa có cuộc họp nào được lưu. Hãy tạo phòng và bấm "Biên bản AI" trong hoặc sau buổi họp.</div>';
           return;
         }
         historyList.innerHTML = '';
@@ -182,13 +182,13 @@
           card.querySelector('strong').textContent = item.title || ('Phòng ' + item.code);
           var spans = card.querySelectorAll('.room-card-meta span');
           spans[0].textContent = dt;
-          spans[1].textContent = '⏱ ' + dur;
+          spans[1].textContent = 'Thời lượng: ' + dur;
           var btn = card.querySelector('button');
-          btn.textContent = item.markdown ? '✨ Xem biên bản AI' : 'Chưa có biên bản AI';
+          btn.textContent = item.markdown ? 'Xem biên bản AI' : 'Chưa có biên bản AI';
           btn.disabled = !item.markdown;
           btn.addEventListener('click', function () {
             activeItem = item;
-            modalTitle.textContent = '✨ ' + (item.title || ('Phòng ' + item.code));
+            modalTitle.textContent = item.title || ('Phòng ' + item.code);
             modalBody.textContent = item.markdown || item.summaryVi || '';
             modal.classList.remove('hidden');
           });

@@ -82,7 +82,7 @@
     <div class="row-actions" style="margin-top:0">
       <button type="button" class="btn btn-solid" id="translateTextBtn">Dịch ngay</button>
       <button type="button" class="btn btn-line" id="copyTextBtn">Sao chép bản dịch</button>
-      <button type="button" class="btn btn-line" id="speakTextBtn">🔊 Đọc bản dịch</button>
+      <button type="button" class="btn btn-line" id="speakTextBtn">Đọc bản dịch</button>
       <button type="button" class="btn btn-quiet" id="clearTextBtn">Xóa</button>
     </div>
   </section>
@@ -98,7 +98,7 @@
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span>Glossary thuật ngữ riêng (áp dụng cho cả dịch văn bản &amp; dịch file — mỗi dòng 1 cặp: <code>gốc = bản dịch</code>)</span>
         <select id="savedGlossaryPicker" class="dock-btn hidden" style="padding:5px 10px;font-size:12px">
-          <option value="">📚 Nạp từ Thư viện Glossary…</option>
+          <option value="">Nạp từ Thư viện Glossary…</option>
         </select>
       </div>
       <textarea id="docGlossary" class="control" rows="3" placeholder="hợp đồng khung = 基本契約書&#10;nghiệm thu = 検収&#10;bên A = 甲"></textarea>
@@ -238,7 +238,7 @@
       var srcHint = (textSrcLang && textSrcLang.value && textSrcLang.value !== 'auto') ? textSrcLang.value : 'ja';
       translateBtn.disabled = true;
       translateBtn.textContent = 'Đang OCR ảnh…';
-      textLatency.textContent = '📷 Đang nhận dạng ảnh dán (OCR)…';
+      textLatency.textContent = 'Đang nhận dạng ảnh dán (OCR)…';
       textLatency.classList.remove('ok');
       runOcrOnImage(imgFile, srcHint)
         .then(function (extracted) {
@@ -421,7 +421,7 @@
             savedGlossMap[g.id] = g.content;
             var opt = document.createElement('option');
             opt.value = g.id;
-            opt.textContent = '📚 ' + g.name;
+            opt.textContent = g.name;
             savedGlossaryPicker.appendChild(opt);
           });
         })

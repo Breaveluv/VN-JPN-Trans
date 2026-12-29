@@ -217,7 +217,7 @@
         <span id="profileEmail" style="font-size:13px;color:var(--paper-3)">—</span>
         <span id="profilePlan" style="font-size:13px;color:var(--amber-2);font-weight:500">Gói Free · 15 phút/phòng</span>
       </div>
-      <button type="button" class="btn btn-line" id="profileUpgradeBtn">✨ Xem / Nâng cấp gói</button>
+      <button type="button" class="btn btn-line" id="profileUpgradeBtn">Xem hoặc nâng cấp gói</button>
       <button type="button" class="btn btn-danger-ghost" id="authLogoutBtn">Đăng xuất</button>
     </div>
 
@@ -250,7 +250,7 @@
   <div class="panel modal-card modal-card-wide">
     <div class="panel-head">
       <div>
-        <h2 class="panel-title" id="planModalTitle">✨ Nâng cấp gói người dùng</h2>
+        <h2 class="panel-title" id="planModalTitle">Nâng cấp gói người dùng</h2>
         <p class="hint" style="margin-top:4px">Tăng thời lượng họp mỗi phòng và mở khóa toàn bộ tính năng phiên dịch AI đa ngữ.</p>
       </div>
       <button type="button" class="btn btn-quiet" id="closePlanModalBtn">Đóng</button>
@@ -411,7 +411,7 @@
       var key = activePlanKey();
       var info = PLANS[key];
       if (authHeaderBtn) {
-        authHeaderBtn.textContent = currentUser ? ('👤 ' + (currentUser.name || currentUser.email)) : 'Đăng nhập';
+        authHeaderBtn.textContent = currentUser ? (currentUser.name || currentUser.email) : 'Đăng nhập';
       }
       if (createPlanInput) createPlanInput.value = key;
       if (currentPlanLabel) {

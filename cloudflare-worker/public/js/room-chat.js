@@ -21,7 +21,7 @@ window.createRoomChatController = function (opts) {
           roomGlossaryNames[g.id] = g.name;
           var opt = document.createElement('option');
           opt.value = g.id;
-          opt.textContent = '📚 ' + g.name;
+          opt.textContent = g.name;
           roomGlossarySelect.appendChild(opt);
         });
       })
@@ -58,7 +58,7 @@ window.createRoomChatController = function (opts) {
             if (!roomGlossarySelect.querySelector('option[value="' + localId + '"]')) {
               var opt = document.createElement('option');
               opt.value = localId;
-              opt.textContent = '📚 ' + targetName + ' (phiên này)';
+              opt.textContent = targetName + ' (phiên này)';
               roomGlossarySelect.appendChild(opt);
             }
             roomGlossarySelect.value = localId;
@@ -75,7 +75,7 @@ window.createRoomChatController = function (opts) {
             if (!roomGlossarySelect.querySelector('option[value="' + latest.id + '"]')) {
               var opt2 = document.createElement('option');
               opt2.value = latest.id;
-              opt2.textContent = '📚 ' + latest.name;
+              opt2.textContent = latest.name;
               roomGlossarySelect.appendChild(opt2);
             }
             roomGlossarySelect.value = latest.id;
@@ -198,7 +198,7 @@ window.createRoomChatController = function (opts) {
   function renderSummaryData(d) {
     lastSummaryMd = (d && d.markdown) || '';
     setSummaryActionsEnabled(!!lastSummaryMd);
-    if (summaryModalTitle) summaryModalTitle.textContent = '✨ ' + ((d && d.title) || ('Biên bản phòng ' + roomCode));
+    if (summaryModalTitle) summaryModalTitle.textContent = (d && d.title) || ('Biên bản phòng ' + roomCode);
     if (summaryModalMeta) summaryModalMeta.textContent = 'Nguồn AI: ' + ((d && d.provider) || 'ai') + ' · Đã lưu vào lịch sử tài khoản nếu bạn đã đăng nhập.';
     if (!summaryContent) return;
     var html = '<div style="padding:12px;border-radius:10px;background:var(--ink);border:1px solid var(--line);white-space:pre-line;font-size:14px">' +
@@ -223,7 +223,7 @@ window.createRoomChatController = function (opts) {
     lastSummaryMd = '';
     setSummaryActionsEnabled(false);
     if (summaryModal) summaryModal.classList.remove('hidden');
-    if (summaryContent) summaryContent.innerHTML = '<div class="cap-empty" style="padding:24px">⏳ AI đang đọc bản ghi hội thoại và lập biên bản…</div>';
+    if (summaryContent) summaryContent.innerHTML = '<div class="cap-empty" style="padding:24px">Đang đọc bản ghi hội thoại và lập biên bản…</div>';
     fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/summary', {
       method: 'POST',
       headers: roomHeaders({ 'content-type': 'application/json' })

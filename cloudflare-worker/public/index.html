@@ -979,7 +979,7 @@
                 return;
               }
               if (isFull) {
-                joinError.textContent = '⚠️ Phòng ' + rm.code + ' đã đủ tối đa ' + maxP + '/' + maxP + ' người tham gia, không thể vào thêm!';
+                joinError.textContent = 'Phòng ' + rm.code + ' đã đủ tối đa ' + maxP + '/' + maxP + ' người tham gia, không thể vào thêm.';
                 joinError.classList.remove('hidden');
                 joinError.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 return;
@@ -1001,7 +1001,7 @@
               adminBtn.style.marginTop = '6px';
               adminBtn.style.padding = '7px 10px';
               adminBtn.style.fontSize = '12px';
-              adminBtn.textContent = '🛑 Đóng phòng (Admin)';
+              adminBtn.textContent = 'Đóng phòng (Admin)';
               adminBtn.addEventListener('click', function () {
                 if (!confirm('Admin: Đóng ngay phòng ' + rm.code + ' cho tất cả thành viên?')) return;
                 fetch('/api/admin/rooms/' + encodeURIComponent(rm.code) + '/close', { method: 'POST' })

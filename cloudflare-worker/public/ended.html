@@ -88,7 +88,7 @@
     if (genBtn) {
       genBtn.addEventListener('click', function () {
         genBtn.disabled = true;
-        genBtn.textContent = '⏳ AI đang tổng hợp biên bản…';
+        genBtn.textContent = 'Đang tổng hợp biên bản…';
         var headers = { 'content-type': 'application/json' };
         if (tok) headers['x-room-token'] = tok;
         fetch('/api/rooms/' + encodeURIComponent(code) + '/summary', { method: 'POST', headers: headers })
@@ -100,7 +100,7 @@
               return;
             }
             savedMd = res.data.markdown || '';
-            sumTitle.textContent = '✨ ' + (res.data.title || ('Biên bản phòng ' + code));
+            sumTitle.textContent = res.data.title || ('Biên bản phòng ' + code);
             sumText.textContent = savedMd;
           })
           .catch(function () {
@@ -109,7 +109,7 @@
           })
           .finally(function () {
             genBtn.disabled = false;
-            genBtn.textContent = '✨ Tạo lại biên bản AI';
+            genBtn.textContent = 'Tạo lại biên bản AI';
           });
       });
     }

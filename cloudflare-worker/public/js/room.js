@@ -410,12 +410,12 @@
         if (!res.ok) { showAlert((res.data && res.data.error) || 'Không thể thực hiện thao tác chủ phòng.'); return; }
         if (typeof res.data.locked === 'boolean') {
           roomLocked = res.data.locked;
-          if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
-          showAlert(roomLocked ? '🔒 Đã khóa phòng họp (không nhận thêm khách mới).' : '🔓 Đã mở khóa phòng họp.');
+          if (hostLockBtn) hostLockBtn.textContent = roomLocked ? 'Mở khóa phòng' : 'Khóa phòng';
+          showAlert(roomLocked ? 'Đã khóa phòng họp (không nhận thêm khách mới).' : 'Đã mở khóa phòng họp.');
         } else if (action === 'mute-all') {
-          showAlert('🔇 Đã gửi lệnh tắt micro tất cả thành viên trong phòng.');
+          showAlert('Đã gửi lệnh tắt micro tất cả thành viên trong phòng.');
         } else if (action === 'kick') {
-          showAlert('🚪 Đã mời thành viên rời khỏi phòng và thu hồi token truy cập cũ.');
+          showAlert('Đã mời thành viên rời khỏi phòng và thu hồi token truy cập cũ.');
         }
       })
       .catch(function () { showAlert('Không thể kết nối máy chủ để thực hiện thao tác chủ phòng.'); });
@@ -472,7 +472,7 @@
     }
     if (partnerStatusText) {
       if (n >= 3) {
-        partnerStatusText.textContent = '👥 Phòng nhóm ' + n + '/' + maxParticipants + ' người · Phụ đề đa ngôn ngữ đồng bộ tất cả thành viên';
+        partnerStatusText.textContent = 'Phòng nhóm ' + n + '/' + maxParticipants + ' người — Phụ đề đa ngôn ngữ đồng bộ tất cả thành viên';
       } else if (n === 2) {
         partnerStatusText.textContent = 'Đối phương đã vào phòng ✓ (đồng bộ phụ đề thời gian thực)';
       } else {
@@ -583,7 +583,7 @@
         showRoomFullBlock();
       } else if (data.locked && !roomToken) {
         roomBlockedFull = true;
-        showAlert('🔒 Phòng này đã được chủ phòng khóa, không nhận thêm thành viên.');
+        showAlert('Phòng này đã được chủ phòng khóa, không nhận thêm thành viên.');
       } else if (data.hasPassword && !roomToken) {
         openJoinGate(true);
       } else {
@@ -591,7 +591,7 @@
       }
       if (typeof data.locked === 'boolean') {
         roomLocked = data.locked;
-        if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
+        if (hostLockBtn) hostLockBtn.textContent = roomLocked ? 'Mở khóa phòng' : 'Khóa phòng';
       }
       if (typeof data.participants === 'number') {
         updatePresence(data.participants, data.maxParticipants);
@@ -633,7 +633,7 @@
       neuralTtsBtn.classList.toggle('active', on);
       neuralTtsBtn.setAttribute('aria-pressed', String(on));
     }
-    if (neuralTtsText) neuralTtsText.textContent = on ? '✨ Giọng AI TTS: Bật' : '✨ Giọng AI TTS: Tắt';
+    if (neuralTtsText) neuralTtsText.textContent = on ? 'Giọng AI TTS: Bật' : 'Giọng AI TTS: Tắt';
   }
   syncNeuralBtn();
   if (neuralTtsBtn && window.jpvnTts) {
@@ -641,8 +641,8 @@
       window.jpvnTts.setNeural(!window.jpvnTts.isNeural());
       syncNeuralBtn();
       showAlert(window.jpvnTts.isNeural()
-        ? '✨ Đã ưu tiên giọng đọc AI tự nhiên (tự dự phòng sang giọng trình duyệt nếu server chưa có khóa OpenAI TTS).'
-        : '🔊 Đã chuyển về giọng đọc trình duyệt.');
+        ? 'Đã ưu tiên giọng đọc AI tự nhiên (tự dự phòng sang giọng trình duyệt nếu server chưa có khóa OpenAI TTS).'
+        : 'Đã chuyển về giọng đọc trình duyệt.');
     });
   }
 
@@ -651,7 +651,7 @@
       ttsEnabled = !ttsEnabled;
       ttsToggleBtn.classList.toggle('active', ttsEnabled);
       ttsToggleBtn.setAttribute('aria-pressed', String(ttsEnabled));
-      if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? '🔊 TTS: Bật' : '🔊 TTS';
+      if (ttsBtnText) ttsBtnText.textContent = ttsEnabled ? 'TTS: Bật' : 'TTS';
       if (!ttsEnabled) {
         if (window.jpvnTts) window.jpvnTts.stop();
         else if (window.speechSynthesis) window.speechSynthesis.cancel();
@@ -701,13 +701,13 @@
         }
         if (payload.type === 'room-lock') {
           roomLocked = Boolean(payload.locked);
-          if (hostLockBtn) hostLockBtn.textContent = roomLocked ? '🔓 Mở khóa phòng' : '🔒 Khóa phòng';
-          showAlert(roomLocked ? '🔒 Chủ phòng đã khóa phòng (không nhận thêm người mới).' : '🔓 Chủ phòng đã mở khóa phòng.');
+          if (hostLockBtn) hostLockBtn.textContent = roomLocked ? 'Mở khóa phòng' : 'Khóa phòng';
+          showAlert(roomLocked ? 'Chủ phòng đã khóa phòng (không nhận thêm người mới).' : 'Chủ phòng đã mở khóa phòng.');
           return;
         }
         if (payload.type === 'host-mute' && !isHost) {
           stopMic();
-          showAlert('🔇 Chủ phòng đã tắt micro của bạn.');
+          showAlert('Chủ phòng đã tắt micro của bạn.');
           return;
         }
         if (payload.type === 'host-kick' && !isHost) {

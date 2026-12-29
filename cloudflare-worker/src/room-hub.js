@@ -480,7 +480,15 @@ export class RoomHub {
       if (roomRemainingMs(info) <= 0) {
         return jsonResponse({ ok: false, expired: true, error: `Phòng đã hết thời lượng ${info.durationLimitMinutes} phút. Hãy nâng cấp gói để gia hạn.` }, 403);
       }
-      return jsonResponse({ ok: true });
+      const transcript = await this.getTranscript();
+      const recentContext = transcript.slice(-5).map((e) => ({
+        speaker: e.speaker,
+        sourceLang: e.sourceLang,
+        targetLang: e.targetLang,
+        originalText: e.originalText,
+        translatedText: e.translatedText,
+      }));
+      return jsonResponse({ ok: true, recentContext });
     }
 
     if (path === '/status') {

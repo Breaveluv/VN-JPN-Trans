@@ -8,7 +8,8 @@ import {
   readJsonBody,
 } from './utils.js';
 import {
-  normalizeTone, translateText, translateSegmentWithGlossary, transcribeWithWhisper, converseWithAi, synthesizeSpeech,
+  normalizeTone, translateText, translateSegmentWithGlossary, transcribeWithWhisper,
+  converseWithAi, synthesizeSpeech, exportMemoryToFineTuneJsonl,
 } from './ai.js';
 import { createDailySession } from './daily.js';
 import { handleAuthRoutes, getSessionUser, callAccountStore } from './accounts.js';
@@ -81,6 +82,20 @@ function withSecurityHeaders(response) {
   });
 }
 
+async function loadUserMemoryExamples(request, env, extraList = []) {
+  const merged = Array.isArray(extraList) ? extraList.slice(0, 30) : [];
+  const token = readCookie(request, SESSION_COOKIE);
+  if (token) {
+    try {
+      const res = await callAccountStore(env, 'memory-list', { token });
+      if (res.status === 200 && Array.isArray(res.data?.items)) {
+        merged.unshift(...res.data.items);
+      }
+    } catch (_) {}
+  }
+  return merged;
+}
+
 async function mapWithConcurrency(items, limit, workerFn) {
   const results = new Array(items.length);
   let cursor = 0;
@@ -94,7 +109,7 @@ async function mapWithConcurrency(items, limit, workerFn) {
   return results;
 }
 
-async function translateForRoomRecipients(stub, text, src, primaryDst, glossary, tone, env) {
+async function translateForRoomRecipients(stub, text, src, primaryDst, glossary, tone, env, options = {}) {
   const targetSet = new Set();
   if (primaryDst && primaryDst !== src) targetSet.add(primaryDst);
   try {
@@ -114,8 +129,8 @@ async function translateForRoomRecipients(stub, text, src, primaryDst, glossary,
 
   const runOne = async (dstLang) => {
     const tr = glossary.length
-      ? await translateSegmentWithGlossary(text, src, dstLang, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider }))
-      : await translateText(text, src, dstLang, env, tone);
+      ? await translateSegmentWithGlossary(text, src, dstLang, glossary, env, tone, options).then((r) => ({ translatedText: r.text, provider: r.provider }))
+      : await translateText(text, src, dstLang, env, tone, options);
     return [dstLang, tr];
   };
 
@@ -176,6 +191,40 @@ async function handleRequest(request, env) {
         const res = await callAccountStore(env, 'glossary-delete', { id: body.id || url.searchParams.get('id'), token });
         return jsonResponse(res.data, res.status);
       }
+    }
+
+    if (path === '/api/me/memory') {
+      const token = readCookie(request, SESSION_COOKIE);
+      if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập để dùng Bộ nhớ dịch.' }, 401);
+      if (request.method === 'GET') {
+        const res = await callAccountStore(env, 'memory-list', { token });
+        return jsonResponse(res.data, res.status);
+      }
+      if (request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const res = await callAccountStore(env, 'memory-save', { ...body, token });
+        return jsonResponse(res.data, res.status);
+      }
+      if (request.method === 'DELETE') {
+        const body = await request.json().catch(() => ({}));
+        const res = await callAccountStore(env, 'memory-delete', { id: body.id || url.searchParams.get('id'), token });
+        return jsonResponse(res.data, res.status);
+      }
+    }
+
+    if (path === '/api/me/memory/export' && request.method === 'GET') {
+      const token = readCookie(request, SESSION_COOKIE);
+      if (!token) return jsonResponse({ error: 'Vui lòng đăng nhập để xuất dữ liệu huấn luyện.' }, 401);
+      const res = await callAccountStore(env, 'memory-list', { token });
+      if (res.status !== 200) return jsonResponse(res.data, res.status);
+      const jsonl = exportMemoryToFineTuneJsonl(res.data?.items || []);
+      return new Response(jsonl, {
+        status: 200,
+        headers: {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'content-disposition': 'attachment; filename="jpvn-training-dataset.jsonl"',
+        },
+      });
     }
 
     if (path.startsWith('/api/billing/')) {
@@ -372,6 +421,10 @@ async function handleRequest(request, env) {
         : oppositeLang(src);
       const glossary = parseGlossary(rawGlossary);
       const tone = String(body.tone || 'polite');
+      const context = Array.isArray(body.context) ? body.context.slice(-6) : [];
+      const spokenMode = Boolean(body.spokenMode);
+      const memoryExamples = await loadUserMemoryExamples(request, env, body.memory);
+      const translateOpts = { context, spokenMode, memoryExamples };
 
       const start = Date.now();
       const paragraphs = rawText.split(/\r?\n\s*\r?\n/);
@@ -380,7 +433,7 @@ async function handleRequest(request, env) {
       }
       const translatedBlocks = await mapWithConcurrency(paragraphs, 4, async (block) => {
         if (!block.trim()) return { text: '', hits: 0, provider: '' };
-        return translateSegmentWithGlossary(block.trim(), src, dst, glossary, env, tone);
+        return translateSegmentWithGlossary(block.trim(), src, dst, glossary, env, tone, translateOpts);
       });
       const outBlocks = translatedBlocks.map((r) => r.text);
       const glossaryHits = translatedBlocks.reduce((acc, r) => acc + (r.hits || 0), 0);
@@ -661,6 +714,8 @@ async function handleRequest(request, env) {
         if (dailyUttBlocked) return dailyUttBlocked;
         const guard = await stub.fetch(`https://room/guard${tokenQs}`);
         if (!guard.ok) return guard;
+        const guardData = await guard.json().catch(() => ({}));
+        const recentContext = Array.isArray(guardData.recentContext) ? guardData.recentContext : [];
 
         const start = Date.now();
         const parsedUtt = await readJsonBody(request);
@@ -680,12 +735,14 @@ async function handleRequest(request, env) {
         const glossary = parseGlossary(rawGloss);
         const tone = String(req.tone || 'polite');
         const isProvisional = Boolean(req.provisional);
+        const memoryExamples = await loadUserMemoryExamples(request, env, req.memory);
+        const translateOpts = { context: recentContext, spokenMode: true, memoryExamples };
         // Bản tạm thời (provisional) chỉ dịch 1 ngôn ngữ đích chính để giữ độ trễ < 2s và tiết kiệm quota AI
         const tr = isProvisional
           ? await (glossary.length
-            ? translateSegmentWithGlossary(text, src, dst, glossary, env, tone).then((r) => ({ translatedText: r.text, provider: r.provider, translations: { [dst]: r.text } }))
-            : translateText(text, src, dst, env, tone).then((r) => ({ translatedText: r.translatedText, provider: r.provider, translations: { [dst]: r.translatedText } })))
-          : await translateForRoomRecipients(stub, text, src, dst, glossary, tone, env);
+            ? translateSegmentWithGlossary(text, src, dst, glossary, env, tone, translateOpts).then((r) => ({ translatedText: r.text, provider: r.provider, translations: { [dst]: r.text } }))
+            : translateText(text, src, dst, env, tone, translateOpts).then((r) => ({ translatedText: r.translatedText, provider: r.provider, translations: { [dst]: r.translatedText } })))
+          : await translateForRoomRecipients(stub, text, src, dst, glossary, tone, env, translateOpts);
         const event = {
           utteranceId: req.utteranceId || crypto.randomUUID(),
           senderId: req.senderId || '',
@@ -712,6 +769,8 @@ async function handleRequest(request, env) {
         if (dailyAudioBlocked) return dailyAudioBlocked;
         const guard = await stub.fetch(`https://room/guard${tokenQs}`);
         if (!guard.ok) return guard;
+        const guardData = await guard.json().catch(() => ({}));
+        const recentContext = Array.isArray(guardData.recentContext) ? guardData.recentContext : [];
 
         const start = Date.now();
         let form;
@@ -736,7 +795,8 @@ async function handleRequest(request, env) {
 
         const dst = (requestedDst && requestedDst !== stt.detectedLang) ? requestedDst : oppositeLang(stt.detectedLang, langHint);
         const glossary = parseGlossary(rawGloss);
-        const tr = await translateForRoomRecipients(stub, stt.text, stt.detectedLang, dst, glossary, tone, env);
+        const memoryExamples = await loadUserMemoryExamples(request, env);
+        const tr = await translateForRoomRecipients(stub, stt.text, stt.detectedLang, dst, glossary, tone, env, { context: recentContext, spokenMode: true, memoryExamples });
         const event = {
           utteranceId,
           senderId,

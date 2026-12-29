@@ -59,14 +59,28 @@ public class UserAccountService {
 
     public record GlossaryResult(boolean ok, int status, String error, GlossaryItem glossary, List<GlossaryItem> glossaries) {}
 
+    public record MemoryItem(
+            String id,
+            String sourceLang,
+            String targetLang,
+            String tone,
+            String sourceText,
+            String correctedText,
+            String contextNote,
+            long updatedAt) {}
+
+    public record MemoryResult(boolean ok, int status, String error, MemoryItem item, List<MemoryItem> items) {}
+
     private static final int MAX_GLOSSARIES_PER_USER = 20;
     private static final int MAX_GLOSSARY_NAME_CHARS = 60;
     private static final int MAX_GLOSSARY_CONTENT_CHARS = 4000;
+    private static final int MAX_MEMORY_PER_USER = 100;
 
     private final SecureRandom random = new SecureRandom();
     private final Map<String, StoredUser> users = new ConcurrentHashMap<>();
     private final Map<String, SessionEntry> sessions = new ConcurrentHashMap<>();
     private final Map<String, List<GlossaryItem>> userGlossaries = new ConcurrentHashMap<>();
+    private final Map<String, List<MemoryItem>> userMemory = new ConcurrentHashMap<>();
 
     public AuthResult register(String rawEmail, String rawName, String password) {
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase();
@@ -192,6 +206,78 @@ public class UserAccountService {
                 list.removeIf(g -> g.id().equals(id.trim()));
             }
             return new GlossaryResult(true, 200, null, null, List.copyOf(list));
+        }
+    }
+
+    public MemoryResult listMemory(String sessionToken) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) {
+            return new MemoryResult(false, 401, "Vui lòng đăng nhập để quản lý Bộ nhớ dịch.", null, List.of());
+        }
+        List<MemoryItem> list = userMemory.get(user.get().email());
+        if (list == null) {
+            return new MemoryResult(true, 200, null, null, List.of());
+        }
+        synchronized (list) {
+            return new MemoryResult(true, 200, null, null, List.copyOf(list));
+        }
+    }
+
+    public MemoryResult saveMemory(
+            String sessionToken,
+            String id,
+            String sourceLang,
+            String targetLang,
+            String tone,
+            String rawSourceText,
+            String rawCorrectedText,
+            String rawContextNote) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) {
+            return new MemoryResult(false, 401, "Vui lòng đăng nhập để lưu Bộ nhớ dịch.", null, List.of());
+        }
+        String srcText = rawSourceText == null ? "" : rawSourceText.trim();
+        String dstText = rawCorrectedText == null ? "" : rawCorrectedText.trim();
+        if (srcText.isEmpty() || dstText.isEmpty()) {
+            return new MemoryResult(false, 400, "Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.", null, List.of());
+        }
+        if (srcText.length() > 500) srcText = srcText.substring(0, 500);
+        if (dstText.length() > 800) dstText = dstText.substring(0, 800);
+        String note = rawContextNote == null ? "" : rawContextNote.replaceAll("[\\r\\n]+", " ").trim();
+        if (note.length() > 200) note = note.substring(0, 200);
+        String src = vn.jpvn.translate.speech.LanguageDetector.normalize(sourceLang);
+        String dst = (targetLang == null || targetLang.isBlank())
+                ? vn.jpvn.translate.speech.LanguageDetector.opposite(src)
+                : vn.jpvn.translate.speech.LanguageDetector.normalize(targetLang);
+        String safeTone = vn.jpvn.translate.translation.TranslationService.normalizeTone(tone);
+        String itemId = (id == null || id.isBlank()) ? randomHex(8) : id.trim();
+        MemoryItem item = new MemoryItem(itemId, src, dst, safeTone, srcText, dstText, note, Instant.now().toEpochMilli());
+
+        List<MemoryItem> list = userMemory.computeIfAbsent(user.get().email(), k -> new ArrayList<>());
+        synchronized (list) {
+            list.removeIf(m -> m.id().equals(itemId));
+            list.add(0, item);
+            if (list.size() > MAX_MEMORY_PER_USER) {
+                list.subList(MAX_MEMORY_PER_USER, list.size()).clear();
+            }
+            return new MemoryResult(true, 200, null, item, List.copyOf(list));
+        }
+    }
+
+    public MemoryResult deleteMemory(String sessionToken, String id) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) {
+            return new MemoryResult(false, 401, "Vui lòng đăng nhập.", null, List.of());
+        }
+        List<MemoryItem> list = userMemory.get(user.get().email());
+        if (list == null) {
+            return new MemoryResult(true, 200, null, null, List.of());
+        }
+        synchronized (list) {
+            if (id != null && !id.isBlank()) {
+                list.removeIf(m -> m.id().equals(id.trim()));
+            }
+            return new MemoryResult(true, 200, null, null, List.copyOf(list));
         }
     }
 

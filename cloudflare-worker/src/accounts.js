@@ -2,8 +2,8 @@
 // - Phần "store" chạy trong instance Durable Object "__USERS__"
 // - Phần "routes" chạy ở Worker: /api/auth/*
 import {
-  PLAN_LIMITS, SESSION_TTL_SECONDS, SESSION_COOKIE,
-  jsonResponse, normalizePlan, hashUserPassword, safeEqual, randomToken,
+  PLAN_LIMITS, SESSION_TTL_SECONDS, SESSION_COOKIE, BLOCKED_CONTENT,
+  jsonResponse, normalizePlan, normalizeLang, hashUserPassword, safeEqual, randomToken,
   readCookie, sessionCookie,
 } from './utils.js';
 import { d1AccountAction } from './d1-store.js';
@@ -170,6 +170,57 @@ export async function handleAccountStore(hub, request, path) {
     const list = ((await storage.get(key)) || []).filter((g) => g.id !== id);
     await storage.put(key, list);
     return jsonResponse({ ok: true, glossaries: list });
+  }
+
+  if (path === '/acct-memory-list') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để dùng Bộ nhớ dịch.' }, 401);
+    const items = (await storage.get(`memory:${user.email}`)) || [];
+    return jsonResponse({ items });
+  }
+
+  if (path === '/acct-memory-save') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để lưu Bộ nhớ dịch.' }, 401);
+    const key = `memory:${user.email}`;
+    let list = (await storage.get(key)) || [];
+    const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [body];
+    let savedCount = 0;
+    const now = Date.now();
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue;
+      const src = normalizeLang(entry.sourceLang || 'vi');
+      const dst = normalizeLang(entry.targetLang || (src === 'ja' ? 'vi' : 'ja'));
+      const rawTone = String(entry.tone || 'polite').trim().toLowerCase();
+      const tone = (rawTone === 'keigo' || rawTone === 'formal') ? 'keigo' : (rawTone === 'casual' ? 'casual' : 'polite');
+      const sourceText = String(entry.sourceText || '').trim().slice(0, 500);
+      const correctedText = String(entry.correctedText || '').trim().slice(0, 800);
+      const contextNote = String(entry.contextNote || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+      if (!sourceText || !correctedText) continue;
+      if (BLOCKED_CONTENT.test(sourceText) || BLOCKED_CONTENT.test(correctedText)) {
+        return jsonResponse({ error: 'Nội dung huấn luyện chứa từ ngữ không hợp lệ.' }, 400);
+      }
+      const id = String(entry.id || '').trim() || randomToken(8);
+      list = list.filter((m) => m.id !== id);
+      list.unshift({ id, sourceLang: src, targetLang: dst, tone, sourceText, correctedText, contextNote, updatedAt: now + savedCount });
+      savedCount++;
+    }
+    if (savedCount === 0) {
+      return jsonResponse({ error: 'Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.' }, 400);
+    }
+    list = list.slice(0, 100);
+    await storage.put(key, list);
+    return jsonResponse({ ok: true, savedCount, items: list });
+  }
+
+  if (path === '/acct-memory-delete') {
+    const user = await userFromToken(storage, body.token);
+    if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập.' }, 401);
+    const id = String(body.id || '').trim();
+    const key = `memory:${user.email}`;
+    const items = ((await storage.get(key)) || []).filter((m) => m.id !== id);
+    await storage.put(key, items);
+    return jsonResponse({ ok: true, items });
   }
 
   if (path === '/acct-oauth-upsert') {

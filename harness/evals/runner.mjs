@@ -9,6 +9,7 @@ import {
 } from '../../cloudflare-worker/src/utils.js';
 import {
   normalizeTone, translateSegmentWithGlossary, translateText, converseWithAi,
+  normalizeSpokenInput, retrieveMemoryExamples, exportMemoryToFineTuneJsonl,
 } from '../../cloudflare-worker/src/ai.js';
 import { RoomHub, buildSubtitleFile } from '../../cloudflare-worker/src/room-hub.js';
 import { callAccountStore } from '../../cloudflare-worker/src/accounts.js';
@@ -427,6 +428,43 @@ async function evaluateCase(c) {
         reason: val === exp.value ? 'readCookie không crash khi gặp URI hỏng' : `Trả '${val}' thay vì '${exp.value}'`,
         durationMs: Date.now() - start,
       };
+    }
+
+    if (c.category === 'semantic_training') {
+      if (inp.action === 'spoken-filler') {
+        const failed = (inp.samples || []).filter((s) => normalizeSpokenInput(s.text, s.lang) !== s.expected);
+        const pass = failed.length === 0;
+        return {
+          id: c.id, category: c.category, severity: c.severity, passed: pass,
+          reason: pass ? 'Dọn từ đệm ASR chính xác và giữ nguyên từ láy/đại từ có nghĩa' : `Sai ${failed.length} mẫu chuẩn hóa khẩu ngữ`,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (inp.action === 'memory-learning') {
+        const exactRes = await translateText(inp.exactQuery, 'vi', 'ja', {}, 'keigo', { memoryExamples: inp.memory });
+        const simRes = retrieveMemoryExamples(inp.similarQuery, 'vi', 'ja', 'keigo', inp.memory, 3);
+        const pass = exactRes.provider === exp.exactProvider
+          && exactRes.translatedText === inp.memory[0].correctedText
+          && simRes.examples.length >= 1
+          && simRes.examples[0].id === exp.similarTopId;
+        return {
+          id: c.id, category: c.category, severity: c.severity, passed: pass,
+          reason: pass ? 'Exact-match 0ms và truy hồi few-shot Translation Memory hoạt động chuẩn' : `exact=${exactRes.provider}, topId=${simRes.examples[0]?.id}`,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (inp.action === 'memory-export-jsonl') {
+        const jsonl = exportMemoryToFineTuneJsonl(inp.memory);
+        const lines = jsonl.trim().split('\n').filter(Boolean);
+        const parsed = lines.length ? JSON.parse(lines[0]) : null;
+        const roles = parsed && Array.isArray(parsed.messages) ? parsed.messages.map((m) => m.role) : [];
+        const pass = lines.length === exp.lineCount && JSON.stringify(roles) === JSON.stringify(exp.roles);
+        return {
+          id: c.id, category: c.category, severity: c.severity, passed: pass,
+          reason: pass ? 'Xuất JSONL chuẩn OpenAI Fine-Tuning (system/user/assistant)' : `Sai định dạng JSONL (lines=${lines.length}, roles=${JSON.stringify(roles)})`,
+          durationMs: Date.now() - start,
+        };
+      }
     }
 
     return { id: c.id, category: c.category, severity: c.severity, passed: false, reason: 'Chưa có bộ đánh giá cho case này', durationMs: 0 };

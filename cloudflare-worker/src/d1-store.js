@@ -1,9 +1,45 @@
 // Cloudflare D1 Storage Adapter cho Tài khoản, Phiên, Lịch sử họp, Glossary và Thanh toán VietQR
 // Dùng prepared statements tham số hóa 100%, tự động dự phòng sang Durable Object nếu env.DB chưa được gắn.
 import {
-  PLAN_LIMITS, PLAN_PRICES_VND, SESSION_TTL_SECONDS,
-  normalizePlan, hashUserPassword, safeEqual, randomToken,
+  PLAN_LIMITS, PLAN_PRICES_VND, SESSION_TTL_SECONDS, BLOCKED_CONTENT,
+  normalizePlan, normalizeLang, hashUserPassword, safeEqual, randomToken,
 } from './utils.js';
+
+async function ensureMemoryTable(db) {
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS translation_memory (
+       id TEXT PRIMARY KEY,
+       email TEXT NOT NULL,
+       source_lang TEXT NOT NULL,
+       target_lang TEXT NOT NULL,
+       tone TEXT NOT NULL DEFAULT 'polite',
+       source_text TEXT NOT NULL,
+       corrected_text TEXT NOT NULL,
+       context_note TEXT NOT NULL DEFAULT '',
+       updated_at INTEGER NOT NULL
+     )`,
+  ).run();
+}
+
+function normalizeMemoryTone(t) {
+  const v = String(t || 'polite').trim().toLowerCase();
+  if (v === 'keigo' || v === 'formal') return 'keigo';
+  if (v === 'casual') return 'casual';
+  return 'polite';
+}
+
+function mapMemoryRow(r) {
+  return {
+    id: r.id,
+    sourceLang: r.source_lang,
+    targetLang: r.target_lang,
+    tone: r.tone || 'polite',
+    sourceText: r.source_text,
+    correctedText: r.corrected_text,
+    contextNote: r.context_note || '',
+    updatedAt: Number(r.updated_at) || 0,
+  };
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -263,6 +299,79 @@ export async function d1AccountAction(db, action, body = {}) {
       id: g.id, name: g.name, content: g.content, updatedAt: Number(g.updated_at) || 0,
     }));
     return { status: 200, data: { ok: true, glossaries } };
+  }
+
+  if (action === 'memory-list') {
+    const user = await findUserByToken(db, body.token);
+    if (!user) return { status: 401, data: { error: 'Vui lòng đăng nhập để dùng Bộ nhớ dịch.' } };
+    await ensureMemoryTable(db);
+    const { results } = await db.prepare(
+      'SELECT id, source_lang, target_lang, tone, source_text, corrected_text, context_note, updated_at FROM translation_memory WHERE email = ? ORDER BY updated_at DESC LIMIT 100',
+    ).bind(user.email).all();
+    return { status: 200, data: { items: (results || []).map(mapMemoryRow) } };
+  }
+
+  if (action === 'memory-save') {
+    const user = await findUserByToken(db, body.token);
+    if (!user) return { status: 401, data: { error: 'Vui lòng đăng nhập để lưu Bộ nhớ dịch.' } };
+    await ensureMemoryTable(db);
+    const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [body];
+    const now = Date.now();
+    let savedCount = 0;
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue;
+      const src = normalizeLang(entry.sourceLang || 'vi');
+      const dst = normalizeLang(entry.targetLang || (src === 'ja' ? 'vi' : 'ja'));
+      const tone = normalizeMemoryTone(entry.tone);
+      const sourceText = String(entry.sourceText || '').trim().slice(0, 500);
+      const correctedText = String(entry.correctedText || '').trim().slice(0, 800);
+      const contextNote = String(entry.contextNote || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+      if (!sourceText || !correctedText) continue;
+      if (BLOCKED_CONTENT.test(sourceText) || BLOCKED_CONTENT.test(correctedText)) {
+        return { status: 400, data: { error: 'Nội dung huấn luyện chứa từ ngữ không hợp lệ.' } };
+      }
+      const id = String(entry.id || '').trim() || randomToken(8);
+      await db.prepare(
+        `INSERT INTO translation_memory (id, email, source_lang, target_lang, tone, source_text, corrected_text, context_note, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           source_lang = excluded.source_lang,
+           target_lang = excluded.target_lang,
+           tone = excluded.tone,
+           source_text = excluded.source_text,
+           corrected_text = excluded.corrected_text,
+           context_note = excluded.context_note,
+           updated_at = excluded.updated_at
+         WHERE translation_memory.email = excluded.email`,
+      ).bind(id, user.email, src, dst, tone, sourceText, correctedText, contextNote, now + savedCount).run();
+      savedCount++;
+    }
+    if (savedCount === 0) {
+      return { status: 400, data: { error: 'Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.' } };
+    }
+    await db.prepare(
+      `DELETE FROM translation_memory WHERE email = ? AND id NOT IN (
+         SELECT id FROM translation_memory WHERE email = ? ORDER BY updated_at DESC LIMIT 100
+       )`,
+    ).bind(user.email, user.email).run();
+    const { results } = await db.prepare(
+      'SELECT id, source_lang, target_lang, tone, source_text, corrected_text, context_note, updated_at FROM translation_memory WHERE email = ? ORDER BY updated_at DESC LIMIT 100',
+    ).bind(user.email).all();
+    return { status: 200, data: { ok: true, savedCount, items: (results || []).map(mapMemoryRow) } };
+  }
+
+  if (action === 'memory-delete') {
+    const user = await findUserByToken(db, body.token);
+    if (!user) return { status: 401, data: { error: 'Vui lòng đăng nhập.' } };
+    await ensureMemoryTable(db);
+    const id = String(body.id || '').trim();
+    if (id) {
+      await db.prepare('DELETE FROM translation_memory WHERE id = ? AND email = ?').bind(id, user.email).run();
+    }
+    const { results } = await db.prepare(
+      'SELECT id, source_lang, target_lang, tone, source_text, corrected_text, context_note, updated_at FROM translation_memory WHERE email = ? ORDER BY updated_at DESC LIMIT 100',
+    ).bind(user.email).all();
+    return { status: 200, data: { ok: true, items: (results || []).map(mapMemoryRow) } };
   }
 
   if (action === 'stats') {

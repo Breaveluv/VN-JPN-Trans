@@ -341,6 +341,33 @@
   </div>
 </div>
 
+<!-- Modal Sửa nghĩa phụ đề để AI tự học ngay trong phòng họp -->
+<div class="modal-backdrop hidden" id="correctCaptionModal" role="dialog" aria-modal="true" aria-labelledby="correctModalTitle">
+  <form class="panel modal-card" id="correctCaptionForm" novalidate>
+    <div class="panel-head">
+      <h2 class="panel-title" id="correctModalTitle">Sửa nghĩa để AI học</h2>
+      <button type="button" class="btn btn-quiet" id="closeCorrectModalBtn">Đóng</button>
+    </div>
+    <p class="hint">Chỉnh lại bản dịch đúng với ý người nói. Hệ thống sẽ áp dụng ngay cho những câu tiếp theo và lưu vào Bộ nhớ dịch của tài khoản.</p>
+    <label class="field">
+      <span>Câu gốc (<span id="correctLangPair">VI → JA</span>)</span>
+      <input class="control" id="correctOrigInput" type="text" readonly>
+    </label>
+    <label class="field">
+      <span>Cách dịch đúng ý <strong style="color:var(--bad)">*</strong></span>
+      <textarea class="control" id="correctTargetInput" rows="3" placeholder="Nhập bản dịch đúng sắc thái và ý định của người nói…" required></textarea>
+    </label>
+    <label class="field">
+      <span>Ghi chú ngữ cảnh (tùy chọn)</span>
+      <input class="control" id="correctNoteInput" type="text" placeholder="VD: Khi trao đổi deadline với đối tác Nhật" maxlength="200">
+    </label>
+    <div class="row-actions" style="margin-top:4px">
+      <button type="submit" class="btn btn-solid" id="saveCorrectCaptionBtn">Lưu để AI học</button>
+      <button type="button" class="btn btn-line" id="cancelCorrectCaptionBtn">Hủy</button>
+    </div>
+  </form>
+</div>
+
 <!-- Modal nâng cấp gói ngay trong phòng họp -->
 <div class="modal-backdrop hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
   <div class="panel modal-card modal-card-wide">
@@ -424,7 +451,7 @@
 <script src="/js/room-webrtc.js?v=5"></script>
 <script src="/js/room-chat.js?v=2"></script>
 <script src="/js/room-asr.js?v=1"></script>
-<script src="/js/room-captions.js?v=2"></script>
+<script src="/js/room-captions.js?v=3"></script>
 <script src="/js/room.js?v=12"></script>
 <script src="/js/theme.js?v=4"></script>
 </body>

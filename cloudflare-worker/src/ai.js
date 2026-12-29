@@ -77,7 +77,177 @@ function toneInstruction(tone, dst) {
   return '\n5. Tone: Use standard polite, natural workplace English.';
 }
 
-export async function translateText(text, sourceLang, targetLang, env, tone = 'polite') {
+const SPOKEN_FILLER_RE = {
+  vi: /^(?:(?:ừm|ờm|à|ờ|ơ)(?:[\s,.;:…]+|$))+/i,
+  ja: /^(?:(?:えーと|えっと|あのー|あのう|まあ)(?:[、,.\s…]+|$))+/,
+  en: /^(?:(?:um+|uh+|er+|ah+)(?:[\s,.;:…]+|$))+/i,
+  ko: /^(?:(?:음+|어+)(?:[\s,.;:…]+|$))+/,
+  zh: /^(?:(?:那个|嗯+|呃+)(?:[，,.\s…]+|$))+/,
+};
+
+export function normalizeSpokenInput(text, sourceLang) {
+  const original = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!original) return '';
+  const lang = normalizeLang(sourceLang);
+  let cleaned = original;
+  const fillerRe = SPOKEN_FILLER_RE[lang];
+  if (fillerRe) {
+    cleaned = cleaned.replace(fillerRe, '').trim();
+  }
+  // Gộp từ bị nói lắp lặp >= 3 lần liên tiếp (giữ nguyên từ láy 2 âm tiết tiếng Việt như "từ từ", "nhẹ nhẹ")
+  cleaned = cleaned.replace(/\b(\p{L}+)(?:\s+\1){2,}\b/giu, '$1').trim();
+  return cleaned || original;
+}
+
+export function formatConversationContext(context, maxTurns = 6) {
+  if (!Array.isArray(context) || !context.length) return '';
+  const safeLines = [];
+  for (const raw of context.slice(-Math.max(1, maxTurns))) {
+    if (!raw || typeof raw !== 'object') continue;
+    const orig = String(raw.originalText || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 220);
+    if (!orig || BLOCKED_CONTENT.test(orig)) continue;
+    const trans = String(raw.translatedText || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 220);
+    if (trans && BLOCKED_CONTENT.test(trans)) continue;
+    const firstLineSpeaker = String(raw.speaker || 'Speaker').split(/[\r\n]/)[0];
+    const speaker = sanitizeUserName(firstLineSpeaker);
+    safeLines.push(trans ? `- ${speaker}: ${orig} => ${trans}` : `- ${speaker}: ${orig}`);
+  }
+  return safeLines.join('\n');
+}
+
+function normalizeCompareKey(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function buildSimilarityTokens(text) {
+  const clean = normalizeCompareKey(text).replace(/[.,!?;:()「」"'`]/g, '');
+  const set = new Set();
+  if (!clean) return set;
+  for (const w of clean.split(/\s+/)) {
+    if (w.length >= 2) set.add(`w:${w}`);
+  }
+  const compact = clean.replace(/\s+/g, '');
+  for (let i = 0; i < compact.length - 1; i++) {
+    set.add(`b:${compact.slice(i, i + 2)}`);
+  }
+  if (!set.size && compact) set.add(`c:${compact}`);
+  return set;
+}
+
+export function retrieveMemoryExamples(text, sourceLang, targetLang, tone, memoryList, limit = 3) {
+  if (!Array.isArray(memoryList) || !memoryList.length) {
+    return { exactMatch: null, examples: [] };
+  }
+  const src = normalizeLang(sourceLang);
+  const dst = normalizeLang(targetLang);
+  const safeTone = normalizeTone(tone);
+  const queryKey = normalizeCompareKey(text);
+  if (!queryKey) return { exactMatch: null, examples: [] };
+
+  const candidates = [];
+  let exactAnyTone = null;
+  let exactSameTone = null;
+
+  for (const raw of memoryList) {
+    if (!raw || typeof raw !== 'object') continue;
+    const itemSrc = normalizeLang(raw.sourceLang || raw.source_lang || src);
+    const itemDst = normalizeLang(raw.targetLang || raw.target_lang || dst);
+    if (itemSrc !== src || itemDst !== dst) continue;
+    const srcText = String(raw.sourceText || raw.source_text || '').trim();
+    const dstText = String(raw.correctedText || raw.corrected_text || '').trim();
+    if (!srcText || !dstText) continue;
+    if (BLOCKED_CONTENT.test(srcText) || BLOCKED_CONTENT.test(dstText)) continue;
+    const itemTone = normalizeTone(raw.tone || 'polite');
+    const item = {
+      id: raw.id || '',
+      sourceLang: itemSrc,
+      targetLang: itemDst,
+      tone: itemTone,
+      sourceText: srcText.slice(0, 500),
+      correctedText: dstText.slice(0, 800),
+      contextNote: String(raw.contextNote || raw.context_note || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200),
+    };
+    const itemKey = normalizeCompareKey(item.sourceText);
+    if (itemKey === queryKey) {
+      if (itemTone === safeTone) exactSameTone = item;
+      else if (!exactAnyTone) exactAnyTone = item;
+    }
+    candidates.push(item);
+  }
+
+  const exactMatch = exactSameTone || exactAnyTone;
+  if (exactMatch) {
+    return { exactMatch, examples: [exactMatch] };
+  }
+
+  const qTokens = buildSimilarityTokens(text);
+  const scored = [];
+  for (const item of candidates) {
+    const cTokens = buildSimilarityTokens(item.sourceText);
+    let inter = 0;
+    for (const tk of qTokens) {
+      if (cTokens.has(tk)) inter++;
+    }
+    const union = qTokens.size + cTokens.size - inter;
+    const jaccard = union > 0 ? (inter / union) : 0;
+    const score = jaccard + (item.tone === safeTone ? 0.08 : 0);
+    if (jaccard >= 0.14) {
+      scored.push({ item, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return {
+    exactMatch: null,
+    examples: scored.slice(0, Math.max(1, limit)).map((s) => s.item),
+  };
+}
+
+function formatMemoryExamplesBlock(examples) {
+  if (!Array.isArray(examples) || !examples.length) return '';
+  return examples.map((ex) => {
+    const note = ex.contextNote ? ` (${ex.contextNote})` : '';
+    return `- "${ex.sourceText.replace(/[\r\n]+/g, ' ')}" => "${ex.correctedText.replace(/[\r\n]+/g, ' ')}"${note}`;
+  }).join('\n');
+}
+
+export function exportMemoryToFineTuneJsonl(entries) {
+  if (!Array.isArray(entries) || !entries.length) return '';
+  const lines = [];
+  for (const raw of entries) {
+    if (!raw || typeof raw !== 'object') continue;
+    const src = normalizeLang(raw.sourceLang || raw.source_lang || 'vi');
+    const dst = normalizeLang(raw.targetLang || raw.target_lang || oppositeLang(src));
+    const tone = normalizeTone(raw.tone || 'polite');
+    const srcText = String(raw.sourceText || raw.source_text || '').trim();
+    const dstText = String(raw.correctedText || raw.corrected_text || '').trim();
+    const note = String(raw.contextNote || raw.context_note || '').trim();
+    if (!srcText || !dstText) continue;
+    const sys = `You are a professional ${LANG_LABELS[src] || src} to ${LANG_LABELS[dst] || dst} translator. Preserve the speaker's true communicative intent, tone (${tone}), and domain terminology.${note ? ` Context: ${note}.` : ''} Return ONLY the translation.`;
+    lines.push(JSON.stringify({
+      messages: [
+        { role: 'system', content: sys },
+        { role: 'user', content: srcText },
+        { role: 'assistant', content: dstText },
+      ],
+    }));
+  }
+  return lines.join('\n') + (lines.length ? '\n' : '');
+}
+
+function buildTranslationUserMessage(text, contextBlock, memoryBlock = '') {
+  if (!contextBlock && !memoryBlock) return text;
+  const parts = [];
+  if (memoryBlock) {
+    parts.push(`[Learned user translation examples — follow this exact style and meaning]\n${memoryBlock}`);
+  }
+  if (contextBlock) {
+    parts.push(`[Recent conversation context — read-only, DO NOT translate or repeat]\n${contextBlock}`);
+  }
+  parts.push(`[Translate ONLY the sentence below]\n${text}`);
+  return parts.join('\n\n');
+}
+
+export async function translateText(text, sourceLang, targetLang, env, tone = 'polite', options = {}) {
   const start = Date.now();
   const src = normalizeLang(sourceLang);
   const dst = targetLang ? normalizeLang(targetLang) : oppositeLang(src);
@@ -89,8 +259,25 @@ export async function translateText(text, sourceLang, targetLang, env, tone = 'p
   if (src === dst) {
     return { translatedText: trimmed, sourceLang: src, targetLang: dst, tone: safeTone, provider: 'same-lang', latencyMs: 0 };
   }
-  const cacheKey = `${src}|${dst}|${safeTone}|${trimmed}`;
-  if (TRANSLATE_CACHE.has(cacheKey)) {
+  const opts = (options && typeof options === 'object') ? options : {};
+  const spokenMode = Boolean(opts.spokenMode);
+  const inputText = spokenMode ? normalizeSpokenInput(trimmed, src) : trimmed;
+  const memLookup = retrieveMemoryExamples(inputText, src, dst, safeTone, opts.memoryExamples, 3);
+  if (memLookup.exactMatch && !inputText.includes('__GLOSS_')) {
+    return {
+      translatedText: memLookup.exactMatch.correctedText,
+      sourceLang: src,
+      targetLang: dst,
+      tone: safeTone,
+      provider: 'translation-memory',
+      latencyMs: Math.max(0, Date.now() - start),
+    };
+  }
+  const memoryBlock = formatMemoryExamplesBlock(memLookup.examples);
+  const contextBlock = formatConversationContext(opts.context, 6);
+  const hasDynamicGuide = Boolean(contextBlock || memoryBlock);
+  const cacheKey = `${src}|${dst}|${safeTone}|${spokenMode ? 's' : 't'}|${inputText}`;
+  if (!hasDynamicGuide && TRANSLATE_CACHE.has(cacheKey)) {
     return { translatedText: TRANSLATE_CACHE.get(cacheKey), sourceLang: src, targetLang: dst, tone: safeTone, provider: 'cache', latencyMs: 0 };
   }
 
@@ -140,7 +327,17 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
   const basePrompt = (src === 'ja' && dst === 'vi')
     ? JA_TO_VI_PROMPT
     : ((src === 'vi' && dst === 'ja') ? VI_TO_JA_PROMPT : GENERIC_PROMPT);
-  const systemPrompt = basePrompt + toneInstruction(safeTone, dst);
+  const contextRule = contextBlock
+    ? '\n6. Ngữ cảnh hội thoại (Context disambiguation): Đọc phần [Recent conversation context] CHỈ để hiểu đúng chủ ngữ bị ẩn, đại từ ("cái đó", "hôm đó", "それ"), sắc thái đồng ý hay từ chối khéo và ý thật của người nói. CHỈ dịch duy nhất câu nằm dưới [Translate ONLY the sentence below], tuyệt đối không dịch lại hay gộp các câu ngữ cảnh.'
+    : '';
+  const spokenRule = spokenMode
+    ? '\n7. Dữ liệu giọng nói trực tiếp (ASR & Intent): Câu đầu vào được nhận dạng từ micro nên có thể nghe nhầm từ đồng âm, lẫn từ tiếng Anh/IT phát âm bồi (VD: "đi ploi" -> deploy, "a pi ai" -> API) hoặc thiếu dấu câu. Hãy âm thầm tự nắn lỗi nghe nhầm dựa theo ngữ cảnh cuộc họp và dịch đúng ẩn ý giao tiếp thực sự của người nói (đặc biệt các câu từ chối khéo/lịch sự gián tiếp tiếng Nhật như "ちょっと難しい", "検討します", "大丈夫です"), chỉ trả về câu dịch tự nhiên hoàn chỉnh.'
+    : '';
+  const memoryRule = memoryBlock
+    ? '\n8. Bộ nhớ dịch do người dùng huấn luyện (Translation Memory): Ưu tiên tuân theo văn phong, thuật ngữ và cách diễn đạt ý trong mục [Learned user translation examples].'
+    : '';
+  const systemPrompt = basePrompt + toneInstruction(safeTone, dst) + contextRule + spokenRule + memoryRule;
+  const userMessage = buildTranslationUserMessage(inputText, contextBlock, memoryBlock);
 
   // 1. Ưu tiên OpenAI GPT-4o-mini nếu có secret OPENAI_API_KEY
   if (env.OPENAI_API_KEY) {
@@ -154,7 +351,7 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
           temperature: 0.1,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: text.trim() },
+            { role: 'user', content: userMessage },
           ],
         }),
       });
@@ -162,7 +359,7 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
         const data = await res.json();
         const out = cleanTranslationOutput(data?.choices?.[0]?.message?.content);
         if (isValidTranslation(trimmed, out, src, dst)) {
-          saveCache(cacheKey, out);
+          if (!hasDynamicGuide) saveCache(cacheKey, out);
           return { translatedText: out, sourceLang: src, targetLang: dst, tone: safeTone, provider: 'openai', latencyMs: Date.now() - start };
         }
       }
@@ -181,14 +378,14 @@ Translate accurately and naturally from ${LANG_LABELS[src] || src} to ${LANG_LAB
         const llmRes = await env.AI.run(modelId, {
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: text.trim() },
+            { role: 'user', content: userMessage },
           ],
           temperature: 0.1,
           max_tokens: 1024,
         });
         const out = cleanTranslationOutput(llmRes?.response || llmRes?.choices?.[0]?.message?.content || '');
         if (isValidTranslation(trimmed, out, src, dst)) {
-          saveCache(cacheKey, out);
+          if (!hasDynamicGuide) saveCache(cacheKey, out);
           return { translatedText: out, sourceLang: src, targetLang: dst, tone: safeTone, provider: label, latencyMs: Date.now() - start };
         }
       } catch (_) {}
@@ -254,7 +451,7 @@ function buildGlossaryRegex(term) {
   return new RegExp(`${startBoundary}${escaped}${endBoundary}`, 'gi');
 }
 
-export async function translateSegmentWithGlossary(text, src, dst, glossary, env, tone = 'polite') {
+export async function translateSegmentWithGlossary(text, src, dst, glossary, env, tone = 'polite', options = {}) {
   let working = text;
   const placeholders = [];
   let hits = 0;
@@ -271,7 +468,7 @@ export async function translateSegmentWithGlossary(text, src, dst, glossary, env
       hits++;
     }
   }
-  const tr = await translateText(working, src, dst, env, tone);
+  const tr = await translateText(working, src, dst, env, tone, options);
   let out = tr.translatedText;
   for (const [token, replacement] of placeholders) {
     // Khôi phục không phân biệt hoa/thường đề phòng LLM đổi __GLOSS_0__ thành __gloss_0__

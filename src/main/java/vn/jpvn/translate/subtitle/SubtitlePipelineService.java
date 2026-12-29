@@ -86,8 +86,9 @@ public class SubtitlePipelineService {
                 ? LanguageDetector.normalize(requestedTargetLang)
                 : LanguageDetector.opposite(stt.detectedLang());
         Map<String, String> glossary = GlossaryProcessor.parse(glossaryText);
+        TranslationService.TranslationOptions opts = buildRoomTranslationOptions(code);
         TranslationService.TranslationResult translated = translation.translateWithGlossary(
-                stt.text(), stt.detectedLang(), targetLang, tone, glossary);
+                stt.text(), stt.detectedLang(), targetLang, tone, glossary, opts);
         long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
 
         latencyTracker.record(code, false, totalLatencyMs);
@@ -165,8 +166,9 @@ public class SubtitlePipelineService {
                 ? LanguageDetector.normalize(requestedTargetLang)
                 : LanguageDetector.opposite(detectedLang);
         Map<String, String> glossary = GlossaryProcessor.parse(glossaryText);
+        TranslationService.TranslationOptions opts = buildRoomTranslationOptions(code);
         TranslationService.TranslationResult translated = translation.translateWithGlossary(
-                text.trim(), detectedLang, targetLang, tone, glossary);
+                text.trim(), detectedLang, targetLang, tone, glossary, opts);
         long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
 
         latencyTracker.record(code, provisional, totalLatencyMs);
@@ -186,6 +188,14 @@ public class SubtitlePipelineService {
 
         broadcast(code, event);
         return Optional.of(event);
+    }
+
+    private TranslationService.TranslationOptions buildRoomTranslationOptions(String code) {
+        java.util.List<TranslationService.ContextTurn> turns = transcriptService.getRecentEntries(code, 5)
+                .stream()
+                .map(e -> new TranslationService.ContextTurn(e.speaker(), e.originalText(), e.translatedText()))
+                .toList();
+        return new TranslationService.TranslationOptions(turns, true, java.util.List.of());
     }
 
     private void broadcast(String code, SubtitleEvent event) {

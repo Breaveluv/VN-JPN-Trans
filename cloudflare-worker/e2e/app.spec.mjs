@@ -205,6 +205,18 @@ test.describe('JP-VN Translate · E2E trình duyệt thật', () => {
     await hostPage.click('#glossaryList button:has-text("Xóa")');
     await expect(hostPage.locator('#glossaryList')).not.toContainText('Dự án E2E');
 
+    // Kiểm tra Bộ nhớ huấn luyện (Translation Memory) + Xuất Fine-tune JSONL trên Dashboard
+    await expect(hostPage.locator('#dashMemoryPanel')).toBeVisible();
+    await hostPage.fill('#memSourceInput', 'Để bên em cân đối lại');
+    await hostPage.fill('#memTargetInput', '社内で調整のうえ改めてご連絡いたします。');
+    await hostPage.fill('#memNoteInput', 'Thương lượng lịch họp');
+    await hostPage.click('#memSaveBtn');
+    await expect(hostPage.locator('#memoryList')).toContainText('社内で調整のうえ改めてご連絡いたします。');
+    const expRes = await hostCtx.request.get('/api/me/memory/export');
+    expect(expRes.ok()).toBeTruthy();
+    const expText = await expRes.text();
+    expect(expText).toContain('社内で調整のうえ改めてご連絡いたします。');
+
     // 2. Tạo phòng họp công khai -> Khách vào phòng -> Chủ phòng mở Biên bản AI -> Kick khách
     await hostPage.goto('/');
     await hostPage.fill('#createNameInput', 'Host Kick');
@@ -218,10 +230,17 @@ test.describe('JP-VN Translate · E2E trình duyệt thật', () => {
     const guestOldToken = await guestPage.evaluate((c) => sessionStorage.getItem('jpvn.token.' + c) || '', roomCode);
     expect(guestOldToken).not.toBe('');
 
-    // Gửi 1 câu rồi mở Biên bản AI
+    // Gửi 1 câu, thử nút "Sửa nghĩa" để AI tự học ngay trong phòng họp, rồi mở Biên bản AI
     await hostPage.fill('#quickTextInput', 'Xin chào');
     await hostPage.click('#quickSendBtn');
     await expect(hostPage.locator('#captionsList .cap-row').first()).toContainText('Xin chào');
+
+    await hostPage.locator('#captionsList .cap-row .cap-correct-btn').first().click();
+    await expect(hostPage.locator('#correctCaptionModal')).toBeVisible();
+    await hostPage.fill('#correctTargetInput', 'お世話になっております。');
+    await hostPage.click('#saveCorrectCaptionBtn');
+    await expect(hostPage.locator('#correctCaptionModal')).toBeHidden();
+    await expect(hostPage.locator('#captionsList .cap-row').first()).toContainText('お世話になっております。');
 
     await hostPage.click('#summaryAiBtn');
     await expect(hostPage.locator('#summaryModal')).toBeVisible();

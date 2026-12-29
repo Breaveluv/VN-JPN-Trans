@@ -189,6 +189,7 @@
     var activeSide = '';
     var savedGlossaries = {};
     var lastTranslated = { top: '', bot: '' };
+    var recentTurns = [];
 
     // Nạp danh sách Glossary đã lưu nếu đã đăng nhập
     fetch('/api/me/glossaries')
@@ -266,12 +267,24 @@
       fetch('/api/translate/text', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: clean, sourceLang: src, targetLang: dst, tone: tone, glossary: gloss })
+        body: JSON.stringify({
+          text: clean,
+          sourceLang: src,
+          targetLang: dst,
+          tone: tone,
+          glossary: gloss,
+          spokenMode: true,
+          context: recentTurns.slice(-5)
+        })
       })
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
         .then(function (res) {
           var d = res.data || {};
           var out = (res.ok && d.translatedText) ? d.translatedText : (d.error || 'Không dịch được.');
+          if (res.ok && d.translatedText) {
+            recentTurns.push({ speaker: side === 'top' ? 'Đối phương' : 'Bạn', originalText: clean, translatedText: d.translatedText });
+            if (recentTurns.length > 6) recentTurns.shift();
+          }
           if (side === 'top') {
             botMain.textContent = out;
             botSub.textContent = 'Gốc (' + src.toUpperCase() + '): ' + clean;

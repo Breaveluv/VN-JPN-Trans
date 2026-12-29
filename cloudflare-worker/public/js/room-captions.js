@@ -32,6 +32,90 @@ window.createRoomCaptionsController = function (opts) {
   var demoToggleBtn = document.getElementById('demoToggleBtn');
   var demoBtnText = document.getElementById('demoBtnText');
   var clearCaptionsBtn = document.getElementById('clearCaptionsBtn');
+  var correctModal = document.getElementById('correctCaptionModal');
+  var correctForm = document.getElementById('correctCaptionForm');
+  var correctLangPair = document.getElementById('correctLangPair');
+  var correctOrigInput = document.getElementById('correctOrigInput');
+  var correctTargetInput = document.getElementById('correctTargetInput');
+  var correctNoteInput = document.getElementById('correctNoteInput');
+  var closeCorrectModalBtn = document.getElementById('closeCorrectModalBtn');
+  var cancelCorrectCaptionBtn = document.getElementById('cancelCorrectCaptionBtn');
+  var pendingCorrection = null;
+
+  var LOCAL_MEM_KEY = 'jpvn.localMemory';
+  function loadLocalMemory() {
+    try {
+      var raw = localStorage.getItem(LOCAL_MEM_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 30) : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+  function saveLocalMemoryItem(item) {
+    try {
+      var list = loadLocalMemory().filter(function (m) {
+        return !(m.sourceText === item.sourceText && m.sourceLang === item.sourceLang && m.targetLang === item.targetLang);
+      });
+      list.unshift(item);
+      localStorage.setItem(LOCAL_MEM_KEY, JSON.stringify(list.slice(0, 30)));
+    } catch (_e) {}
+  }
+
+  function closeCorrectModal() {
+    pendingCorrection = null;
+    if (correctModal) correctModal.classList.add('hidden');
+  }
+  function openCorrectModal(info) {
+    if (!correctModal || !correctOrigInput || !correctTargetInput) return;
+    pendingCorrection = info;
+    if (correctLangPair) {
+      correctLangPair.textContent = (info.sourceLang || 'vi').toUpperCase() + ' → ' + (info.targetLang || 'ja').toUpperCase();
+    }
+    correctOrigInput.value = info.originalText || '';
+    correctTargetInput.value = info.translatedText || '';
+    if (correctNoteInput) correctNoteInput.value = '';
+    correctModal.classList.remove('hidden');
+    correctTargetInput.focus();
+  }
+  if (closeCorrectModalBtn) closeCorrectModalBtn.addEventListener('click', closeCorrectModal);
+  if (cancelCorrectCaptionBtn) cancelCorrectCaptionBtn.addEventListener('click', closeCorrectModal);
+  if (correctModal) {
+    correctModal.addEventListener('click', function (e) { if (e.target === correctModal) closeCorrectModal(); });
+  }
+  if (correctForm) {
+    correctForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!pendingCorrection) return;
+      var corrected = (correctTargetInput.value || '').trim();
+      if (!corrected) { correctTargetInput.focus(); return; }
+      var note = (correctNoteInput ? correctNoteInput.value : '').trim();
+      var item = {
+        sourceLang: pendingCorrection.sourceLang || 'vi',
+        targetLang: pendingCorrection.targetLang || 'ja',
+        tone: pendingCorrection.tone || 'polite',
+        sourceText: pendingCorrection.originalText || '',
+        correctedText: corrected,
+        contextNote: note
+      };
+      if (pendingCorrection.textEl) pendingCorrection.textEl.textContent = corrected;
+      saveLocalMemoryItem(item);
+      fetch('/api/me/memory', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(item)
+      })
+        .then(function (r) {
+          if (showAlert) {
+            showAlert(r.ok
+              ? 'Đã lưu vào Bộ nhớ dịch — AI sẽ ưu tiên áp dụng cách hiểu này cho các câu tiếp theo.'
+              : 'Đã lưu tạm cho phiên họp này (đăng nhập tài khoản để lưu vĩnh viễn và xuất file huấn luyện).');
+          }
+        })
+        .catch(function () {});
+      closeCorrectModal();
+    });
+  }
 
   var spokenUtteranceIds = {};
   var demoIndex = 0;
@@ -116,15 +200,35 @@ window.createRoomCaptionsController = function (opts) {
     var metaRight = ev.provisional ? 'Đang dịch…' : ('Đã chốt' + langTag + (latSec !== null ? ' · ' + latSec.toFixed(1).replace('.', ',') + ' s' : ''));
     transCell.innerHTML =
       '<div class="cap-meta" style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span>' + escapeHtml(metaRight) + '</span>' +
-      (!ev.provisional ? '<button type="button" class="cap-gloss-btn" style="background:none;border:1px solid var(--line);color:var(--amber);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Lưu nhanh cụm từ vào Thư viện Glossary">+Glossary</button>' : '') +
+      (!ev.provisional
+        ? '<span style="display:inline-flex;gap:5px;align-items:center">' +
+            '<button type="button" class="cap-correct-btn" style="background:none;border:1px solid var(--line);color:var(--paper-2);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Sửa lại bản dịch đúng ý để AI học ngay">Sửa nghĩa</button>' +
+            '<button type="button" class="cap-gloss-btn" style="background:none;border:1px solid var(--line);color:var(--amber);border-radius:6px;padding:1px 6px;font-size:11px;cursor:pointer" title="Lưu nhanh cụm từ vào Thư viện Glossary">+Glossary</button>' +
+          '</span>'
+        : '') +
       '</div>' +
       '<div class="cap-text' + (transIsJp ? ' jp' : '') + '"></div>';
-    transCell.querySelector('.cap-text').textContent = displayTranslated;
+    var transTextEl = transCell.querySelector('.cap-text');
+    transTextEl.textContent = displayTranslated;
+    var correctBtn = transCell.querySelector('.cap-correct-btn');
+    if (correctBtn) {
+      correctBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        openCorrectModal({
+          sourceLang: ev.sourceLang || st.selfLangCode,
+          targetLang: displayTargetLang,
+          tone: st.tone || 'polite',
+          originalText: ev.originalText || '',
+          translatedText: transTextEl.textContent || '',
+          textEl: transTextEl
+        });
+      });
+    }
     var glossBtn = transCell.querySelector('.cap-gloss-btn');
     if (glossBtn) {
       glossBtn.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (onSaveGlossary) onSaveGlossary(ev.originalText || '', displayTranslated);
+        if (onSaveGlossary) onSaveGlossary(ev.originalText || '', transTextEl.textContent || displayTranslated);
       });
     }
 
@@ -155,6 +259,7 @@ window.createRoomCaptionsController = function (opts) {
         targetLang: st.targetLangCode,
         tone: st.tone || 'polite',
         glossary: st.glossary || '',
+        memory: loadLocalMemory(),
         provisional: !!provisional,
         utteranceId: utteranceId || genId()
       })

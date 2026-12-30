@@ -6,7 +6,7 @@
 import {
   MAX_CHAT_TURNS, MAX_PARTICIPANTS, PROVISIONAL_TARGET_MS, FINAL_TARGET_MS, BLOCKED_CONTENT, INPUT_LIMITS,
   normalizeCode, normalizeLang, nowTimeStr, jsonResponse, normalizePlan, resolveDurationMinutes, maxParticipantsForPlan,
-  hashRoomPassword, safeEqual, randomToken, validateAiText,
+  hashRoomPassword, safeEqual, randomToken, validateAiText, sanitizeUserName,
 } from './utils.js';
 import { askBilingualBot, generateMeetingSummary } from './ai.js';
 import { handleLobby } from './lobby.js';
@@ -15,6 +15,7 @@ import { handleBillingStore } from './billing.js';
 
 const JOIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const CLEANUP_AFTER_CLOSE_MS = 24 * 60 * 60 * 1000;
+const TRANSCRIPT_PAGE_SIZE = 40;
 
 function formatCueTime(ms, isVtt) {
   const safe = Math.max(0, Math.floor(Number(ms) || 0));
@@ -71,7 +72,88 @@ export class RoomHub {
   }
 
   async getTranscript() {
+    const meta = await this.state.storage.get('tr_meta');
+    if (meta && typeof meta.pages === 'number') {
+      const out = [];
+      for (let i = 0; i < meta.pages; i++) {
+        const page = await this.state.storage.get(`tr_p:${i}`);
+        if (Array.isArray(page)) out.push(...page);
+      }
+      return out;
+    }
     return (await this.state.storage.get('transcript')) || [];
+  }
+
+  async getTranscriptRecent(maxCount = 5) {
+    const meta = await this.state.storage.get('tr_meta');
+    if (meta && typeof meta.pages === 'number') {
+      if (meta.pages === 0) return [];
+      const out = [];
+      for (let p = meta.pages - 1; p >= 0 && out.length < maxCount; p--) {
+        const page = await this.state.storage.get(`tr_p:${p}`);
+        if (Array.isArray(page) && page.length) {
+          out.unshift(...page);
+        }
+      }
+      return out.slice(-maxCount);
+    }
+    const legacy = (await this.state.storage.get('transcript')) || [];
+    return legacy.slice(-maxCount);
+  }
+
+  async getTranscriptCount() {
+    const meta = await this.state.storage.get('tr_meta');
+    if (meta && typeof meta.total === 'number') return meta.total;
+    const legacy = await this.state.storage.get('transcript');
+    return Array.isArray(legacy) ? legacy.length : 0;
+  }
+
+  async appendTranscriptEntry(entry) {
+    let meta = await this.state.storage.get('tr_meta');
+    if (!meta || typeof meta.pages !== 'number') {
+      const legacy = await this.state.storage.get('transcript');
+      meta = { pages: 0, total: 0 };
+      if (Array.isArray(legacy) && legacy.length) {
+        for (let i = 0; i < legacy.length; i += TRANSCRIPT_PAGE_SIZE) {
+          await this.state.storage.put(`tr_p:${meta.pages}`, legacy.slice(i, i + TRANSCRIPT_PAGE_SIZE));
+          meta.pages++;
+        }
+        meta.total = legacy.length;
+        await this.state.storage.delete('transcript');
+      }
+    }
+
+    // Khử trùng lặp utteranceId trên 2 trang cuối (khi chốt lại câu đang hiển thị)
+    if (entry.utteranceId && meta.pages > 0) {
+      const startPage = Math.max(0, meta.pages - 2);
+      for (let p = meta.pages - 1; p >= startPage; p--) {
+        const page = await this.state.storage.get(`tr_p:${p}`);
+        if (!Array.isArray(page)) continue;
+        const filtered = page.filter((e) => e.utteranceId !== entry.utteranceId);
+        if (filtered.length !== page.length) {
+          await this.state.storage.put(`tr_p:${p}`, filtered);
+          meta.total = Math.max(0, meta.total - (page.length - filtered.length));
+          break;
+        }
+      }
+    }
+
+    if (meta.pages > 0) {
+      const lastIdx = meta.pages - 1;
+      const lastPage = (await this.state.storage.get(`tr_p:${lastIdx}`)) || [];
+      if (lastPage.length < TRANSCRIPT_PAGE_SIZE) {
+        lastPage.push(entry);
+        await this.state.storage.put(`tr_p:${lastIdx}`, lastPage);
+      } else {
+        await this.state.storage.put(`tr_p:${meta.pages}`, [entry]);
+        meta.pages++;
+      }
+    } else {
+      await this.state.storage.put('tr_p:0', [entry]);
+      meta.pages = 1;
+    }
+    meta.total++;
+    await this.state.storage.put('tr_meta', meta);
   }
 
   async scheduleAlarmAt(timestampMs) {
@@ -114,7 +196,13 @@ export class RoomHub {
       if (typeof this.state.storage.deleteAll === 'function') {
         await this.state.storage.deleteAll();
       } else {
-        for (const k of ['roomInfo', 'transcript', 'joinTokens', 'chatTurns', 'lastSummary']) {
+        const meta = await this.state.storage.get('tr_meta');
+        if (meta && typeof meta.pages === 'number') {
+          for (let i = 0; i < meta.pages; i++) {
+            await this.state.storage.delete(`tr_p:${i}`);
+          }
+        }
+        for (const k of ['roomInfo', 'transcript', 'tr_meta', 'joinTokens', 'chatTurns', 'lastSummary']) {
           await this.state.storage.delete(k);
         }
       }
@@ -480,8 +568,8 @@ export class RoomHub {
       if (roomRemainingMs(info) <= 0) {
         return jsonResponse({ ok: false, expired: true, error: `Phòng đã hết thời lượng ${info.durationLimitMinutes} phút. Hãy nâng cấp gói để gia hạn.` }, 403);
       }
-      const transcript = await this.getTranscript();
-      const recentContext = transcript.slice(-5).map((e) => ({
+      const recent = await this.getTranscriptRecent(5);
+      const recentContext = recent.map((e) => ({
         speaker: e.speaker,
         sourceLang: e.sourceLang,
         targetLang: e.targetLang,
@@ -493,7 +581,7 @@ export class RoomHub {
 
     if (path === '/status') {
       const info = await this.getRoomInfo();
-      const transcript = await this.getTranscript();
+      const transcriptCount = await this.getTranscriptCount();
       const chatTurns = (await this.state.storage.get('chatTurns')) || 0;
       const count = this.activeSockets().length;
       const now = Date.now();
@@ -516,7 +604,7 @@ export class RoomHub {
         participants: count,
         maxParticipants: info ? maxParticipantsForPlan(info.plan) : MAX_PARTICIPANTS,
         isFull: count >= (info ? maxParticipantsForPlan(info.plan) : MAX_PARTICIPANTS),
-        transcriptCount: transcript.length,
+        transcriptCount,
         remainingChatTurns: Math.max(0, MAX_CHAT_TURNS - chatTurns),
         cloudAsrEnabled: Boolean(this.env.OPENAI_API_KEY),
         dailyEnabled: Boolean(this.env.DAILY_API_KEY),
@@ -548,8 +636,6 @@ export class RoomHub {
         }
       }
       if (!event.provisional && event.originalText) {
-        const list = await this.getTranscript();
-        const filtered = list.filter((e) => e.utteranceId !== event.utteranceId);
         const offsetMs = typeof event.offsetMs === 'number'
           ? Math.max(0, event.offsetMs)
           : Math.max(0, Date.now() - (info.createdAt || Date.now()));
@@ -557,18 +643,17 @@ export class RoomHub {
         const translations = (event.translations && typeof event.translations === 'object')
           ? event.translations
           : { [targetLang]: event.translatedText || '' };
-        filtered.push({
-          utteranceId: event.utteranceId,
+        await this.appendTranscriptEntry({
+          utteranceId: String(event.utteranceId || '').slice(0, 64),
           time: event.time || nowTimeStr(),
           offsetMs,
-          speaker: event.speaker || 'Bạn',
+          speaker: sanitizeUserName(event.speaker, 'Bạn'),
           sourceLang: event.sourceLang || 'vi',
           targetLang,
-          originalText: event.originalText,
-          translatedText: event.translatedText || '',
+          originalText: String(event.originalText).slice(0, INPUT_LIMITS.MAX_UTTERANCE_CHARS),
+          translatedText: String(event.translatedText || '').slice(0, 1200),
           translations,
         });
-        await this.state.storage.put('transcript', filtered);
       }
       this.broadcast({ type: 'subtitle', ...event });
       return jsonResponse(event);
@@ -671,8 +756,8 @@ export class RoomHub {
 
       const nextUsed = usedNow + 1;
       await this.state.storage.put('chatTurns', nextUsed);
-      const transcript = await this.getTranscript();
-      const reply = await askBilingualBot(q, focus, transcript.slice(-8), nextUsed, Math.max(0, MAX_CHAT_TURNS - nextUsed), this.env);
+      const recent = await this.getTranscriptRecent(8);
+      const reply = await askBilingualBot(q, focus, recent, nextUsed, Math.max(0, MAX_CHAT_TURNS - nextUsed), this.env);
       return jsonResponse(reply);
     }
 
@@ -709,7 +794,7 @@ export class RoomHub {
       }
       const createdAt = info?.createdAt || Date.now();
       const seconds = Math.max(1, Math.floor((Date.now() - createdAt) / 1000));
-      const transcript = await this.getTranscript();
+      const transcriptCount = await this.getTranscriptCount();
       const isHostClose = Boolean(body?.closeRoom && info?.hostToken && safeEqual(info.hostToken, token));
       const keepOpen = Boolean(body?.keepOpen);
       let closed = false;
@@ -725,7 +810,7 @@ export class RoomHub {
       } else {
         await this.syncLobbyCount();
       }
-      return jsonResponse({ durationSeconds: seconds, transcriptCount: transcript.length, closed });
+      return jsonResponse({ durationSeconds: seconds, transcriptCount, closed });
     }
 
     return jsonResponse({ error: 'Not found' }, 404);

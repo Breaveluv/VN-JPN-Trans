@@ -94,7 +94,18 @@ public class TranscriptService {
     }
 
     public List<Entry> getRecentEntries(String roomCode, int maxCount) {
-        List<Entry> all = getEntries(roomCode);
+        if (maxCount <= 0) return List.of();
+        String code = RoomService.normalize(roomCode);
+        List<Entry> cached = transcriptsByRoom.get(code);
+        if (cached != null) {
+            synchronized (cached) {
+                if (!cached.isEmpty()) {
+                    int from = Math.max(0, cached.size() - maxCount);
+                    return new ArrayList<>(cached.subList(from, cached.size()));
+                }
+            }
+        }
+        List<Entry> all = getEntries(code);
         if (all.size() <= maxCount) return all;
         return all.subList(all.size() - maxCount, all.size());
     }

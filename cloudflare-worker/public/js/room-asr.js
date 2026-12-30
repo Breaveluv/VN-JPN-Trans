@@ -9,6 +9,7 @@ window.createRoomAsrController = function (opts) {
   var nowTime = opts.nowTime;
   var showAlert = opts.showAlert;
   var clearAlert = opts.clearAlert;
+  var onExpired = opts.onExpired;
   var renderSubtitleEvent = opts.renderSubtitleEvent;
   var sendUtterance = opts.sendUtterance;
   var onMediaChanged = opts.onMediaChanged;
@@ -54,7 +55,6 @@ window.createRoomAsrController = function (opts) {
     var speechDetected = false;
     var lastSpeechAt = 0;
     var sliceStartedAt = 0;
-    var discardNextStop = false;
 
     function measureRms() {
       if (!analyser) return 0.05;
@@ -70,15 +70,17 @@ window.createRoomAsrController = function (opts) {
 
     function recordOneSlice() {
       if (!audioStream) return;
-      try { mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (_e) { return; }
+      var rec;
+      try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (_e) { return; }
+      mediaRecorder = rec;
+      rec._discard = false;
       var parts = [];
       speechDetected = !analyser;
       sliceStartedAt = Date.now();
       lastSpeechAt = sliceStartedAt;
-      discardNextStop = false;
-      mediaRecorder.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) parts.push(ev.data); };
-      mediaRecorder.onstop = function () {
-        if (discardNextStop || !parts.length) return;
+      rec.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) parts.push(ev.data); };
+      rec.onstop = function () {
+        if (rec._discard || !parts.length) return;
         var blob = new Blob(parts, { type: mime || 'audio/webm' });
         if (blob.size < 1024) return;
         var st = getState();
@@ -91,22 +93,43 @@ window.createRoomAsrController = function (opts) {
         form.append('tone', st.tone || 'polite');
         form.append('glossary', st.glossary || '');
         form.append('utteranceId', genId());
+        try {
+          var rawLocalMem = localStorage.getItem('jpvn.localMemory');
+          if (rawLocalMem) form.append('memory', rawLocalMem);
+        } catch (_e) {}
         fetch('/api/rooms/' + encodeURIComponent(roomCode) + '/audio', { method: 'POST', headers: roomHeaders(), body: form })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (data) {
+          .then(function (r) {
+            return r.json().catch(function () { return null; }).then(function (data) {
+              return { ok: r.ok, status: r.status, data: data };
+            });
+          })
+          .then(function (res) {
+            if (!res.ok) {
+              if (res.data && res.data.error && showAlert) showAlert(res.data.error);
+              if (res.status === 403 && res.data && res.data.expired) {
+                stopMic();
+                if (onExpired) onExpired();
+              } else if (res.status === 401 || res.status === 404) {
+                stopMic();
+              }
+              return;
+            }
             chunksSent++;
             if (chunkCounter) chunkCounter.textContent = 'Đoạn audio: ' + chunksSent;
-            if (data && data.fallbackToBrowserAsr) {
+            if (res.data && res.data.fallbackToBrowserAsr) {
               cloudAsrEnabled = false;
               if (chunkInterval) { clearInterval(chunkInterval); chunkInterval = null; }
-              if (mediaRecorder && mediaRecorder.state === 'recording') try { mediaRecorder.stop(); } catch (_e) {}
+              if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder._discard = true;
+                try { mediaRecorder.stop(); } catch (_e) {}
+              }
               mediaRecorder = null;
               if (audioStream && !recognition) startBrowserSpeechRecognition();
             }
           })
           .catch(function () {});
       };
-      mediaRecorder.start();
+      rec.start();
     }
     recordOneSlice();
     chunkInterval = setInterval(function () {
@@ -127,8 +150,9 @@ window.createRoomAsrController = function (opts) {
       );
       var silentTimeout = !speechDetected && elapsed >= MAX_SLICE_MS;
       if (shouldCommit || silentTimeout) {
-        discardNextStop = silentTimeout;
-        try { mediaRecorder.stop(); } catch (_e) {}
+        var oldRec = mediaRecorder;
+        oldRec._discard = silentTimeout;
+        try { oldRec.stop(); } catch (_e) {}
         if (audioStream) recordOneSlice();
       }
     }, 120);

@@ -1,6 +1,7 @@
 package vn.jpvn.translate.subtitle;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,7 +48,7 @@ public class SubtitlePipelineService {
             String speaker,
             String langHint,
             String utteranceId) throws IOException {
-        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, null, "polite", utteranceId);
+        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, null, "polite", "", utteranceId, List.of(), true);
     }
 
     public Optional<SubtitleEvent> processAudioChunk(
@@ -59,7 +60,7 @@ public class SubtitlePipelineService {
             String requestedTargetLang,
             String tone,
             String utteranceId) throws IOException {
-        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, requestedTargetLang, tone, "", utteranceId);
+        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, requestedTargetLang, tone, "", utteranceId, List.of(), true);
     }
 
     public Optional<SubtitleEvent> processAudioChunk(
@@ -72,42 +73,41 @@ public class SubtitlePipelineService {
             String tone,
             String glossaryText,
             String utteranceId) throws IOException {
-        long start = System.currentTimeMillis();
-        String code = RoomService.normalize(roomCode);
-        String id = (utteranceId == null || utteranceId.isBlank()) ? UUID.randomUUID().toString() : utteranceId;
+        return processAudioChunk(roomCode, audioBytes, filename, speaker, langHint, requestedTargetLang, tone, glossaryText, utteranceId, List.of(), true);
+    }
 
+    public Optional<SubtitleEvent> processAudioChunk(
+            String roomCode,
+            byte[] audioBytes,
+            String filename,
+            String speaker,
+            String langHint,
+            String requestedTargetLang,
+            String tone,
+            String glossaryText,
+            String utteranceId,
+            List<TranslationService.MemoryExample> memoryExamples,
+            boolean allowMemoryShortCircuit) throws IOException {
+        long start = System.currentTimeMillis();
         SpeechToTextService.TranscriptResult stt = speechToText.transcribe(audioBytes, filename, langHint);
         if (stt.text().isBlank()) {
             return Optional.empty();
         }
-
-        String targetLang = (requestedTargetLang != null && !requestedTargetLang.isBlank()
-                && !LanguageDetector.normalize(requestedTargetLang).equals(stt.detectedLang()))
-                ? LanguageDetector.normalize(requestedTargetLang)
-                : LanguageDetector.opposite(stt.detectedLang());
-        Map<String, String> glossary = GlossaryProcessor.parse(glossaryText);
-        TranslationService.TranslationOptions opts = buildRoomTranslationOptions(code);
-        TranslationService.TranslationResult translated = translation.translateWithGlossary(
-                stt.text(), stt.detectedLang(), targetLang, tone, glossary, opts);
-        long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
-
-        latencyTracker.record(code, false, totalLatencyMs);
-
-        SubtitleEvent event = new SubtitleEvent(
-                id,
-                code,
-                (speaker == null || speaker.isBlank()) ? "Bạn" : speaker,
-                stt.detectedLang(),
-                targetLang,
+        return Optional.of(translateAndBroadcast(
+                roomCode,
                 stt.text(),
-                translated.translatedText(),
+                stt.detectedLang(),
+                langHint,
+                requestedTargetLang,
+                tone,
+                glossaryText,
+                speaker,
+                utteranceId,
                 false,
-                totalLatencyMs,
-                stt.provider() + "+" + translated.provider(),
-                SubtitleEvent.nowFormatted());
-
-        broadcast(code, event);
-        return Optional.of(event);
+                memoryExamples,
+                allowMemoryShortCircuit,
+                stt.provider() + "+",
+                start));
     }
 
     public Optional<SubtitleEvent> processUtterance(
@@ -117,7 +117,7 @@ public class SubtitlePipelineService {
             String langHint,
             boolean provisional,
             String utteranceId) {
-        return processUtterance(roomCode, text, speaker, langHint, null, provisional, utteranceId);
+        return processUtterance(roomCode, text, speaker, langHint, null, "polite", "", provisional, utteranceId, List.of(), true);
     }
 
     public Optional<SubtitleEvent> processUtterance(
@@ -128,7 +128,7 @@ public class SubtitlePipelineService {
             String requestedTargetLang,
             boolean provisional,
             String utteranceId) {
-        return processUtterance(roomCode, text, speaker, langHint, requestedTargetLang, "polite", provisional, utteranceId);
+        return processUtterance(roomCode, text, speaker, langHint, requestedTargetLang, "polite", "", provisional, utteranceId, List.of(), true);
     }
 
     public Optional<SubtitleEvent> processUtterance(
@@ -140,7 +140,7 @@ public class SubtitlePipelineService {
             String tone,
             boolean provisional,
             String utteranceId) {
-        return processUtterance(roomCode, text, speaker, langHint, requestedTargetLang, tone, "", provisional, utteranceId);
+        return processUtterance(roomCode, text, speaker, langHint, requestedTargetLang, tone, "", provisional, utteranceId, List.of(), true);
     }
 
     public Optional<SubtitleEvent> processUtterance(
@@ -153,49 +153,114 @@ public class SubtitlePipelineService {
             String glossaryText,
             boolean provisional,
             String utteranceId) {
+        return processUtterance(roomCode, text, speaker, langHint, requestedTargetLang, tone, glossaryText, provisional, utteranceId, List.of(), true);
+    }
+
+    public Optional<SubtitleEvent> processUtterance(
+            String roomCode,
+            String text,
+            String speaker,
+            String langHint,
+            String requestedTargetLang,
+            String tone,
+            String glossaryText,
+            boolean provisional,
+            String utteranceId,
+            List<TranslationService.MemoryExample> memoryExamples,
+            boolean allowMemoryShortCircuit) {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
         long start = System.currentTimeMillis();
-        String code = RoomService.normalize(roomCode);
-        String id = (utteranceId == null || utteranceId.isBlank()) ? UUID.randomUUID().toString() : utteranceId;
+        String trimmed = text.trim();
+        String detectedLang = LanguageDetector.detect(trimmed, langHint);
+        return Optional.of(translateAndBroadcast(
+                roomCode,
+                trimmed,
+                detectedLang,
+                langHint,
+                requestedTargetLang,
+                tone,
+                glossaryText,
+                speaker,
+                utteranceId,
+                provisional,
+                memoryExamples,
+                allowMemoryShortCircuit,
+                "",
+                start));
+    }
 
-        String detectedLang = LanguageDetector.detect(text, langHint);
+    private SubtitleEvent translateAndBroadcast(
+            String roomCode,
+            String text,
+            String sourceLang,
+            String langHint,
+            String requestedTargetLang,
+            String tone,
+            String glossaryText,
+            String speaker,
+            String utteranceId,
+            boolean provisional,
+            List<TranslationService.MemoryExample> memoryExamples,
+            boolean allowMemoryShortCircuit,
+            String providerPrefix,
+            long startMs) {
+        String code = RoomService.normalize(roomCode);
+        String rawId = utteranceId == null ? "" : utteranceId.trim();
+        String id = rawId.isEmpty() ? UUID.randomUUID().toString() : (rawId.length() > 64 ? rawId.substring(0, 64) : rawId);
+        String cleanSpeaker = sanitizeSpeaker(speaker);
+
         String targetLang = (requestedTargetLang != null && !requestedTargetLang.isBlank()
-                && !LanguageDetector.normalize(requestedTargetLang).equals(detectedLang))
+                && !LanguageDetector.normalize(requestedTargetLang).equals(sourceLang))
                 ? LanguageDetector.normalize(requestedTargetLang)
-                : LanguageDetector.opposite(detectedLang);
+                : LanguageDetector.opposite(sourceLang, langHint);
+
         Map<String, String> glossary = GlossaryProcessor.parse(glossaryText);
-        TranslationService.TranslationOptions opts = buildRoomTranslationOptions(code);
+        TranslationService.TranslationOptions opts = buildRoomTranslationOptions(code, memoryExamples, allowMemoryShortCircuit);
         TranslationService.TranslationResult translated = translation.translateWithGlossary(
-                text.trim(), detectedLang, targetLang, tone, glossary, opts);
-        long totalLatencyMs = Math.max(1, System.currentTimeMillis() - start);
+                text, sourceLang, targetLang, tone, glossary, opts);
+        long totalLatencyMs = Math.max(1, System.currentTimeMillis() - startMs);
 
         latencyTracker.record(code, provisional, totalLatencyMs);
 
         SubtitleEvent event = new SubtitleEvent(
                 id,
                 code,
-                (speaker == null || speaker.isBlank()) ? "Bạn" : speaker,
-                detectedLang,
+                cleanSpeaker,
+                sourceLang,
                 targetLang,
-                text.trim(),
+                text,
                 translated.translatedText(),
                 provisional,
                 totalLatencyMs,
-                translated.provider(),
+                providerPrefix + translated.provider(),
                 SubtitleEvent.nowFormatted());
 
         broadcast(code, event);
-        return Optional.of(event);
+        return event;
     }
 
-    private TranslationService.TranslationOptions buildRoomTranslationOptions(String code) {
-        java.util.List<TranslationService.ContextTurn> turns = transcriptService.getRecentEntries(code, 5)
+    private static String sanitizeSpeaker(String raw) {
+        if (raw == null || raw.isBlank()) return "Bạn";
+        String clean = raw.replaceAll("[\\r\\n\\t\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (clean.length() > 40) clean = clean.substring(0, 40);
+        return clean.isEmpty() ? "Bạn" : clean;
+    }
+
+    private TranslationService.TranslationOptions buildRoomTranslationOptions(
+            String code,
+            List<TranslationService.MemoryExample> memoryExamples,
+            boolean allowMemoryShortCircuit) {
+        List<TranslationService.ContextTurn> turns = transcriptService.getRecentEntries(code, 5)
                 .stream()
                 .map(e -> new TranslationService.ContextTurn(e.speaker(), e.originalText(), e.translatedText()))
                 .toList();
-        return new TranslationService.TranslationOptions(turns, true, java.util.List.of());
+        return new TranslationService.TranslationOptions(
+                turns,
+                true,
+                memoryExamples == null ? List.of() : memoryExamples,
+                allowMemoryShortCircuit);
     }
 
     private void broadcast(String code, SubtitleEvent event) {

@@ -55,10 +55,18 @@ window.createRoomCaptionsController = function (opts) {
   function saveLocalMemoryItem(item) {
     try {
       var list = loadLocalMemory().filter(function (m) {
-        return !(m.sourceText === item.sourceText && m.sourceLang === item.sourceLang && m.targetLang === item.targetLang);
+        return !(m.sourceText === item.sourceText && m.sourceLang === item.sourceLang && m.targetLang === item.targetLang && (m.tone || 'polite') === (item.tone || 'polite'));
       });
       list.unshift(item);
       localStorage.setItem(LOCAL_MEM_KEY, JSON.stringify(list.slice(0, 30)));
+    } catch (_e) {}
+  }
+  function removeLocalMemoryItem(item) {
+    try {
+      var list = loadLocalMemory().filter(function (m) {
+        return !(m.sourceText === item.sourceText && m.sourceLang === item.sourceLang && m.targetLang === item.targetLang && (m.tone || 'polite') === (item.tone || 'polite'));
+      });
+      localStorage.setItem(LOCAL_MEM_KEY, JSON.stringify(list));
     } catch (_e) {}
   }
 
@@ -89,35 +97,61 @@ window.createRoomCaptionsController = function (opts) {
       if (!pendingCorrection) return;
       var corrected = (correctTargetInput.value || '').trim();
       if (!corrected) { correctTargetInput.focus(); return; }
+      var targetInfo = pendingCorrection;
+      var saveBtn = document.getElementById('saveCorrectCaptionBtn');
       var note = (correctNoteInput ? correctNoteInput.value : '').trim();
       var item = {
-        sourceLang: pendingCorrection.sourceLang || 'vi',
-        targetLang: pendingCorrection.targetLang || 'ja',
-        tone: pendingCorrection.tone || 'polite',
-        sourceText: pendingCorrection.originalText || '',
+        sourceLang: targetInfo.sourceLang || 'vi',
+        targetLang: targetInfo.targetLang || 'ja',
+        tone: targetInfo.tone || 'polite',
+        sourceText: targetInfo.originalText || '',
         correctedText: corrected,
         contextNote: note
       };
-      if (pendingCorrection.textEl) pendingCorrection.textEl.textContent = corrected;
-      saveLocalMemoryItem(item);
+      if (saveBtn) saveBtn.disabled = true;
       fetch('/api/me/memory', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(item)
       })
         .then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (data) {
+            return { ok: r.ok, status: r.status, data: data };
+          });
+        })
+        .then(function (res) {
+          if (res.ok) {
+            if (targetInfo.textEl) targetInfo.textEl.textContent = corrected;
+            removeLocalMemoryItem(item);
+            closeCorrectModal();
+            if (showAlert) showAlert('Đã lưu vào Bộ nhớ dịch — AI sẽ ưu tiên áp dụng cách hiểu này cho các câu tiếp theo.');
+            return;
+          }
+          if (res.status === 401) {
+            if (targetInfo.textEl) targetInfo.textEl.textContent = corrected;
+            saveLocalMemoryItem(item);
+            closeCorrectModal();
+            if (showAlert) showAlert('Đã lưu tạm cho phiên họp này (đăng nhập tài khoản để lưu vĩnh viễn và xuất file huấn luyện).');
+            return;
+          }
           if (showAlert) {
-            showAlert(r.ok
-              ? 'Đã lưu vào Bộ nhớ dịch — AI sẽ ưu tiên áp dụng cách hiểu này cho các câu tiếp theo.'
-              : 'Đã lưu tạm cho phiên họp này (đăng nhập tài khoản để lưu vĩnh viễn và xuất file huấn luyện).');
+            showAlert((res.data && res.data.error) || 'Không thể lưu chỉnh sửa. Vui lòng kiểm tra lại nội dung.');
           }
         })
-        .catch(function () {});
-      closeCorrectModal();
+        .catch(function () {
+          if (targetInfo.textEl) targetInfo.textEl.textContent = corrected;
+          saveLocalMemoryItem(item);
+          closeCorrectModal();
+          if (showAlert) showAlert('Không thể kết nối máy chủ — đã lưu tạm bản chỉnh sửa cho phiên họp này.');
+        })
+        .finally(function () {
+          if (saveBtn) saveBtn.disabled = false;
+        });
     });
   }
 
   var spokenUtteranceIds = {};
+  var finalizedUtteranceIds = {};
   var demoIndex = 0;
   var demoEnabled = false;
   var demoTimer = null;
@@ -149,6 +183,8 @@ window.createRoomCaptionsController = function (opts) {
 
   function renderSubtitleEvent(ev) {
     if (!ev || !captionsList) return;
+    if (ev.provisional && ev.utteranceId && finalizedUtteranceIds[ev.utteranceId]) return;
+    if (!ev.provisional && ev.utteranceId) finalizedUtteranceIds[ev.utteranceId] = true;
     var empty = captionsList.querySelector('.cap-empty');
     if (empty) empty.remove();
 

@@ -28,6 +28,7 @@ export const RATE_LIMITS = {
   utterance: 150,
   chat: 30,
   auth: 10,
+  me: 30,
   admin: 15,
 };
 
@@ -79,6 +80,13 @@ export const LANG_LABELS = {
 };
 
 const VI_DIACRITICS = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+
+export function normalizeTone(tone) {
+  const t = String(tone || 'polite').trim().toLowerCase();
+  if (t === 'keigo' || t === 'formal') return 'keigo';
+  if (t === 'casual') return 'casual';
+  return 'polite';
+}
 
 export function normalizeCode(code) {
   const clean = (code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');

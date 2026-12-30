@@ -1,11 +1,11 @@
 package vn.jpvn.translate.chat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import vn.jpvn.translate.config.JpVnProperties;
 import vn.jpvn.translate.room.RoomService;
+import vn.jpvn.translate.security.ContentFilter;
 import vn.jpvn.translate.speech.LanguageDetector;
 import vn.jpvn.translate.transcript.TranscriptService;
 import vn.jpvn.translate.translation.TranslationService;
@@ -33,10 +34,8 @@ import vn.jpvn.translate.translation.TranslationService;
 public class ChatbotService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatbotService.class);
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     public static final int MAX_TURNS_PER_ROOM = 20;
-
-    private static final Pattern BLOCKED_CONTENT = Pattern.compile(
-            "(?i)(hack|ddos|malware|ransomware|exploit|\\bbomb?\\b|vũ khí|tự tử|ma túy|porn|xxx|\\bsex\\b|fuck|địt|đụ|lồn|cặc|死ね|殺す)");
 
     public record ChatResponse(
             boolean allowed,
@@ -112,7 +111,7 @@ public class ChatbotService {
     }
 
     public boolean isBlocked(String text) {
-        return text != null && BLOCKED_CONTENT.matcher(text).find();
+        return ContentFilter.isBlocked(text);
     }
 
     public int getRemainingTurns(String roomCode) {
@@ -173,8 +172,7 @@ public class ChatbotService {
         if (content.isBlank()) return null;
 
         try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            JsonNode parsed = mapper.readTree(content);
+            JsonNode parsed = OBJECT_MAPPER.readTree(content);
             String vi = parsed.path("vi").asText("").trim();
             String ja = parsed.path("ja").asText("").trim();
             if (!vi.isBlank() && !ja.isBlank()) {

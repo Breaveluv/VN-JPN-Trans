@@ -4,7 +4,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -18,24 +20,53 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.multipart.MultipartFile;
+import vn.jpvn.translate.auth.UserAccountService;
 import vn.jpvn.translate.config.RateLimitService;
 import vn.jpvn.translate.document.DocumentTranslationService;
 import vn.jpvn.translate.speech.LanguageDetector;
+import vn.jpvn.translate.translation.GlossaryProcessor;
+import vn.jpvn.translate.translation.TranslationService;
 
 @Controller
 public class DocumentController {
 
     private static final int MAX_TEXT_CHARS = 10_000;
     private static final int MAX_TEXT_LINES = 200;
+    private static final int MAX_GLOSSARY_CHARS = 4_000;
 
-    public record TextTranslateRequest(String text, String sourceLang, String targetLang, String glossary, String tone) {}
+    public record TextTranslateRequest(
+            String text,
+            String sourceLang,
+            String targetLang,
+            String glossary,
+            String tone,
+            List<TranslationService.ContextTurn> context,
+            Boolean spokenMode,
+            List<TranslationService.MemoryExample> memory) {
+        public TextTranslateRequest(String text, String sourceLang, String targetLang, String glossary, String tone) {
+            this(text, sourceLang, targetLang, glossary, tone, List.of(), false, List.of());
+        }
+    }
 
     private final DocumentTranslationService documentService;
     private final RateLimitService rateLimit;
+    private final UserAccountService accounts;
+    private final TranslationService translationService;
 
     public DocumentController(DocumentTranslationService documentService, RateLimitService rateLimit) {
+        this(documentService, rateLimit, null, null);
+    }
+
+    @Autowired
+    public DocumentController(
+            DocumentTranslationService documentService,
+            RateLimitService rateLimit,
+            UserAccountService accounts,
+            TranslationService translationService) {
         this.documentService = documentService;
         this.rateLimit = rateLimit;
+        this.accounts = accounts;
+        this.translationService = translationService;
     }
 
     /** Màn hình dịch văn bản & tài liệu đối tác */
@@ -60,6 +91,10 @@ public class DocumentController {
         if (req.text().split("\\r?\\n").length > MAX_TEXT_LINES) {
             return ResponseEntity.badRequest().body(Map.of("error", "Văn bản quá nhiều dòng (tối đa " + MAX_TEXT_LINES + " dòng mỗi lần)."));
         }
+        String rawGlossary = req.glossary() != null ? req.glossary() : "";
+        if (rawGlossary.length() > MAX_GLOSSARY_CHARS) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Glossary quá dài (tối đa " + MAX_GLOSSARY_CHARS + " ký tự)."));
+        }
         try {
             long start = System.currentTimeMillis();
             String src = (req.sourceLang() != null && !"auto".equalsIgnoreCase(req.sourceLang()))
@@ -69,12 +104,52 @@ public class DocumentController {
                     ? LanguageDetector.normalize(req.targetLang())
                     : LanguageDetector.opposite(src);
             String tone = req.tone() != null ? req.tone() : "polite";
+
+            if (translationService != null) {
+                List<TranslationService.MemoryExample> memoryExamples = (accounts != null)
+                        ? accounts.resolveMemoryForRequest(AuthController.readSessionCookie(httpReq), req.memory()).examples()
+                        : UserAccountService.sanitizeGuestMemory(req.memory());
+                List<TranslationService.ContextTurn> context = req.context() == null
+                        ? List.of()
+                        : req.context().subList(Math.max(0, req.context().size() - 6), req.context().size());
+                TranslationService.TranslationOptions opts = new TranslationService.TranslationOptions(
+                        context, Boolean.TRUE.equals(req.spokenMode()), memoryExamples, true);
+
+                Map<String, String> glossary = GlossaryProcessor.parse(rawGlossary);
+                String[] paragraphs = req.text().split("\\r?\\n\\s*\\r?\\n", -1);
+                StringBuilder out = new StringBuilder();
+                int glossaryHits = 0;
+                String lastProvider = "";
+                for (int i = 0; i < paragraphs.length; i++) {
+                    String block = paragraphs[i].trim();
+                    if (!block.isEmpty()) {
+                        GlossaryProcessor.MaskedText masked = GlossaryProcessor.applyPlaceholders(block, glossary);
+                        glossaryHits += masked.hits();
+                        TranslationService.TranslationResult tr = translationService.translate(
+                                masked.maskedText(), src, dst, tone, opts);
+                        out.append(GlossaryProcessor.restorePlaceholders(tr.translatedText(), masked.placeholders()));
+                        if (tr.provider() != null && !tr.provider().isBlank()) {
+                            lastProvider = tr.provider();
+                        }
+                    }
+                    if (i < paragraphs.length - 1) out.append("\n\n");
+                }
+                return ResponseEntity.ok(Map.of(
+                        "sourceLang", src,
+                        "targetLang", dst,
+                        "translatedText", out.toString(),
+                        "glossaryHits", glossaryHits,
+                        "provider", lastProvider,
+                        "latencyMs", Math.max(1, System.currentTimeMillis() - start)
+                ));
+            }
+
             DocumentTranslationService.TranslationSummary summary = documentService.translateDocument(
                     req.text().getBytes(StandardCharsets.UTF_8),
                     "paste.txt",
                     src,
                     dst,
-                    req.glossary() != null ? req.glossary() : "",
+                    rawGlossary,
                     tone);
             String translated = documentService.findFile(summary.id())
                     .map(f -> new String(f.content(), StandardCharsets.UTF_8))

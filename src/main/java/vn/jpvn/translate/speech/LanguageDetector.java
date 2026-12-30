@@ -80,7 +80,16 @@ public final class LanguageDetector {
     }
 
     public static String opposite(String lang) {
-        return "vi".equals(normalize(lang)) ? "ja" : "vi";
+        return opposite(lang, null);
+    }
+
+    public static String opposite(String lang, String fallbackLang) {
+        String src = normalize(lang);
+        if (fallbackLang != null && !fallbackLang.isBlank()) {
+            String fb = normalize(fallbackLang);
+            if (!fb.equals(src)) return fb;
+        }
+        return "vi".equals(src) ? "ja" : "vi";
     }
 
     public static String normalize(String lang) {

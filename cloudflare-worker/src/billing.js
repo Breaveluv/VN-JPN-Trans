@@ -1,8 +1,10 @@
 // Thanh toán gói người dùng qua VietQR & Webhook tự động (F20)
 import {
-  PLAN_PRICES_VND,
-  jsonResponse, normalizePlan, randomToken, safeEqual,
+  jsonResponse, safeEqual,
 } from './utils.js';
+import {
+  buildBillingOrder, validateOrderCompletion, computeNextPlanExpiry, toBillingStatusDto,
+} from './account-domain.js';
 import { d1BillingAction } from './d1-store.js';
 
 export async function handleBillingStore(hub, request, path) {
@@ -10,51 +12,29 @@ export async function handleBillingStore(hub, request, path) {
   const body = await request.json().catch(() => ({}));
 
   if (path === '/bill-create') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const plan = normalizePlan(body.plan);
-    const amount = PLAN_PRICES_VND[plan] || 0;
-    if (!email || amount <= 0) {
-      return jsonResponse({ error: 'Vui lòng chọn gói Pro hoặc Business sau khi đăng nhập.' }, 400);
-    }
-    const orderId = 'JPVN' + randomToken(4).toUpperCase();
-    const bank = body.bank || 'MB';
-    const account = body.account || '0000123456789';
-    const accountName = body.accountName || 'NGUYEN VIET NAM';
-    const transferNote = `${orderId} ${plan.toUpperCase()}`;
-    const qrUrl = `https://img.vietqr.io/image/${encodeURIComponent(bank)}-${encodeURIComponent(account)}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferNote)}&accountName=${encodeURIComponent(accountName)}`;
-    const order = {
-      orderId, email, plan, amount, transferNote, qrUrl,
-      status: 'pending', createdAt: Date.now(),
-    };
-    await storage.put(`order:${orderId}`, order);
-    return jsonResponse({ ok: true, order });
+    const created = buildBillingOrder(body, Date.now());
+    if (!created.ok) return jsonResponse({ error: created.error }, created.status);
+    await storage.put(`order:${created.order.orderId}`, created.order);
+    return jsonResponse({ ok: true, order: created.order });
   }
 
   if (path === '/bill-complete') {
     const orderId = String(body.orderId || '').trim().toUpperCase();
     const order = await storage.get(`order:${orderId}`);
-    if (!order) return jsonResponse({ error: 'Không tìm thấy đơn hàng.' }, 404);
-    if (body.expectedEmail && String(order.email || '').toLowerCase() !== String(body.expectedEmail).toLowerCase()) {
-      return jsonResponse({ error: 'Bạn không có quyền xác nhận đơn hàng này.' }, 403);
-    }
-    if (order.status === 'paid') {
+    const check = validateOrderCompletion(order, body);
+    if (!check.ok) return jsonResponse({ error: check.error }, check.status);
+    if (check.alreadyPaid) {
       return jsonResponse({ ok: true, alreadyPaid: true, order, plan: order.plan });
     }
-    if (body.verifyAmount) {
-      const paidAmount = Number(body.paidAmount);
-      if (!Number.isFinite(paidAmount) || paidAmount < Number(order.amount || 0)) {
-        return jsonResponse({ error: 'Số tiền chuyển khoản chưa đủ để kích hoạt gói.' }, 400);
-      }
-    }
+    const now = Date.now();
     order.status = 'paid';
-    order.paidAt = Date.now();
+    order.paidAt = now;
     await storage.put(`order:${orderId}`, order);
     const user = await storage.get(`user:${order.email}`);
     if (user) {
       user.plan = order.plan;
-      user.planUpdatedAt = Date.now();
-      const baseExpiry = Math.max(Date.now(), Number(user.planExpiresAt) || 0);
-      user.planExpiresAt = baseExpiry + 30 * 24 * 60 * 60 * 1000;
+      user.planUpdatedAt = now;
+      user.planExpiresAt = computeNextPlanExpiry(user.planExpiresAt, now);
       await storage.put(`user:${order.email}`, user);
     }
     return jsonResponse({ ok: true, order, plan: order.plan });
@@ -67,14 +47,7 @@ export async function handleBillingStore(hub, request, path) {
     if (body.expectedEmail && String(order.email || '').toLowerCase() !== String(body.expectedEmail).toLowerCase()) {
       return jsonResponse({ error: 'Bạn không có quyền xem đơn hàng này.' }, 403);
     }
-    return jsonResponse({
-      ok: true,
-      orderId: order.orderId,
-      status: order.status,
-      plan: order.plan,
-      amount: order.amount,
-      paidAt: order.paidAt || null,
-    });
+    return jsonResponse(toBillingStatusDto(order));
   }
 
   return jsonResponse({ error: 'Not found' }, 404);

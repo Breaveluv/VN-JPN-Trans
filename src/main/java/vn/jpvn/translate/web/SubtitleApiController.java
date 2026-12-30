@@ -3,6 +3,7 @@ package vn.jpvn.translate.web;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
@@ -25,6 +26,7 @@ import vn.jpvn.translate.room.RoomService;
 import vn.jpvn.translate.subtitle.SubtitleEvent;
 import vn.jpvn.translate.subtitle.SubtitlePipelineService;
 import vn.jpvn.translate.transcript.TranscriptService;
+import vn.jpvn.translate.translation.TranslationService;
 import vn.jpvn.translate.video.DailyService;
 
 @RestController
@@ -32,6 +34,8 @@ import vn.jpvn.translate.video.DailyService;
 public class SubtitleApiController {
 
     private static final int MAX_GLOSSARY_CHARS = 4000;
+    private static final int MAX_UTTERANCE_CHARS = 600;
+    private static final long MAX_AUDIO_BYTES = 2L * 1024 * 1024;
 
     public record UtteranceRequest(
             String text,
@@ -41,7 +45,20 @@ public class SubtitleApiController {
             String tone,
             String glossary,
             boolean provisional,
-            String utteranceId) {}
+            String utteranceId,
+            List<TranslationService.MemoryExample> memory) {
+        public UtteranceRequest(
+                String text,
+                String speaker,
+                String langHint,
+                String targetLang,
+                String tone,
+                String glossary,
+                boolean provisional,
+                String utteranceId) {
+            this(text, speaker, langHint, targetLang, tone, glossary, provisional, utteranceId, List.of());
+        }
+    }
 
     public record PresenceRequest(String clientId, boolean leaving) {}
 
@@ -267,6 +284,10 @@ public class SubtitleApiController {
         if (audio == null || audio.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Đoạn audio rỗng"));
         }
+        if (audio.getSize() > MAX_AUDIO_BYTES) {
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                    .body(Map.of("error", "Đoạn audio quá lớn (tối đa 2MB)."));
+        }
 
         if (!pipeline.isCloudAsrEnabled()) {
             return ResponseEntity.ok(Map.of(
@@ -278,6 +299,9 @@ public class SubtitleApiController {
             ));
         }
 
+        UserAccountService.MemoryScope memScope = accounts.resolveMemoryForRequest(
+                AuthController.readSessionCookie(httpReq), List.of());
+
         try {
             Optional<SubtitleEvent> result = pipeline.processAudioChunk(
                     normalized,
@@ -288,7 +312,9 @@ public class SubtitleApiController {
                     targetLang,
                     tone,
                     glossary,
-                    utteranceId);
+                    utteranceId,
+                    memScope.examples(),
+                    memScope.fromServer());
 
             return result.<ResponseEntity<?>>map(ResponseEntity::ok)
                     .orElseGet(() -> ResponseEntity.ok(Map.of("status", "silence")));
@@ -330,10 +356,16 @@ public class SubtitleApiController {
         if (request == null || request.text() == null || request.text().isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Nội dung trống"));
         }
+        if (request.text().trim().length() > MAX_UTTERANCE_CHARS) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Câu hội thoại quá dài (tối đa " + MAX_UTTERANCE_CHARS + " ký tự)."));
+        }
         if (request.glossary() != null && request.glossary().length() > MAX_GLOSSARY_CHARS) {
             return ResponseEntity.badRequest()
                     .body(Map.of("error", "Glossary quá dài (tối đa " + MAX_GLOSSARY_CHARS + " ký tự)."));
         }
+        UserAccountService.MemoryScope memScope = accounts.resolveMemoryForRequest(
+                AuthController.readSessionCookie(httpReq), request.memory());
         Optional<SubtitleEvent> result = pipeline.processUtterance(
                 normalized,
                 request.text(),
@@ -343,7 +375,9 @@ public class SubtitleApiController {
                 request.tone(),
                 request.glossary(),
                 request.provisional(),
-                request.utteranceId());
+                request.utteranceId(),
+                memScope.examples(),
+                memScope.fromServer());
 
         return result.<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.badRequest().body(Map.of("error", "Nội dung trống")));

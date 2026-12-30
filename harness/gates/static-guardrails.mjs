@@ -179,9 +179,11 @@ export function runStaticGuardrails() {
     'Cập nhật các trang dùng ?v= cũ lên phiên bản mới nhất để tránh trình duyệt tải nhầm file cache cũ.',
   );
 
-  // 7. Kiểm tra forward header x-room-token ở tuyến /verify trong Worker Router
+  // 7. Kiểm tra forward header x-room-token ở tuyến /verify trong Worker Router (room-routes.js / index.js)
   const indexSrc = fs.readFileSync(path.join(ROOT, 'cloudflare-worker', 'src', 'index.js'), 'utf8');
-  const verifyBlockMatch = indexSrc.match(/if\s*\(action === 'verify'[\s\S]{0,300}\}/);
+  const roomRoutesPath = path.join(ROOT, 'cloudflare-worker', 'src', 'room-routes.js');
+  const roomRoutesSrc = fs.existsSync(roomRoutesPath) ? fs.readFileSync(roomRoutesPath, 'utf8') : '';
+  const verifyBlockMatch = (roomRoutesSrc + '\n' + indexSrc).match(/if\s*\(action === 'verify'[\s\S]{0,300}\}/);
   const verifyForwardsToken = verifyBlockMatch ? /x-room-token|headers/.test(verifyBlockMatch[0]) : false;
   record(
     'guard-verify-forwards-token',
@@ -190,8 +192,8 @@ export function runStaticGuardrails() {
     'must_fix',
     verifyForwardsToken
       ? 'Header x-room-token được chuyển tiếp tới RoomHub /verify'
-      : 'index.js gọi stub.fetch("https://room/verify") mà không chuyển header x-room-token -> isHostRejoin bị bỏ qua nếu client chỉ gửi token qua header',
-    'cloudflare-worker/src/index.js',
+      : 'room-routes.js/index.js gọi stub.fetch("https://room/verify") mà không chuyển header x-room-token -> isHostRejoin bị bỏ qua nếu client chỉ gửi token qua header',
+    'cloudflare-worker/src/room-routes.js',
     'Chuyển tiếp headers: token ? { "x-room-token": token } : {} trong nhánh action === "verify".',
   );
 

@@ -13,8 +13,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import vn.jpvn.translate.room.RoomService;
+import vn.jpvn.translate.security.ContentFilter;
+import vn.jpvn.translate.speech.LanguageDetector;
+import vn.jpvn.translate.translation.TranslationService;
 
 /** Quản lý tài khoản đăng nhập và gói người dùng (Free / Pro / Business) ở phía Spring Boot. */
 @Service
@@ -59,6 +63,15 @@ public class UserAccountService {
 
     public record GlossaryResult(boolean ok, int status, String error, GlossaryItem glossary, List<GlossaryItem> glossaries) {}
 
+    public record MemoryInput(
+            String id,
+            String sourceLang,
+            String targetLang,
+            String tone,
+            String sourceText,
+            String correctedText,
+            String contextNote) {}
+
     public record MemoryItem(
             String id,
             String sourceLang,
@@ -69,12 +82,20 @@ public class UserAccountService {
             String contextNote,
             long updatedAt) {}
 
-    public record MemoryResult(boolean ok, int status, String error, MemoryItem item, List<MemoryItem> items) {}
+    public record MemoryResult(boolean ok, int status, String error, MemoryItem item, List<MemoryItem> items, int savedCount) {
+        public MemoryResult(boolean ok, int status, String error, MemoryItem item, List<MemoryItem> items) {
+            this(ok, status, error, item, items, item != null ? 1 : 0);
+        }
+    }
+
+    public record MemoryScope(List<TranslationService.MemoryExample> examples, boolean fromServer) {}
 
     private static final int MAX_GLOSSARIES_PER_USER = 20;
     private static final int MAX_GLOSSARY_NAME_CHARS = 60;
     private static final int MAX_GLOSSARY_CONTENT_CHARS = 4000;
     private static final int MAX_MEMORY_PER_USER = 100;
+    private static final int MAX_MEMORY_BATCH_SIZE = 50;
+    private static final Pattern SAFE_ID_RE = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     private final SecureRandom random = new SecureRandom();
     private final Map<String, StoredUser> users = new ConcurrentHashMap<>();
@@ -135,7 +156,11 @@ public class UserAccountService {
     public Optional<UserProfile> updatePlan(String token, String plan) {
         if (token == null || token.isBlank()) return Optional.empty();
         SessionEntry s = sessions.get(token);
-        if (s == null || s.expiresAt() < System.currentTimeMillis()) return Optional.empty();
+        if (s == null) return Optional.empty();
+        if (s.expiresAt() < System.currentTimeMillis()) {
+            sessions.remove(token);
+            return Optional.empty();
+        }
         StoredUser u = users.get(s.email());
         if (u == null) return Optional.empty();
         u.plan = RoomService.normalizePlan(plan);
@@ -144,6 +169,12 @@ public class UserAccountService {
 
     public void logout(String token) {
         if (token != null && !token.isBlank()) sessions.remove(token);
+    }
+
+    @Scheduled(fixedRate = 3_600_000)
+    public void purgeExpiredSessions() {
+        long now = System.currentTimeMillis();
+        sessions.entrySet().removeIf(entry -> entry.getValue().expiresAt() < now);
     }
 
     public GlossaryResult listGlossaries(String sessionToken) {
@@ -223,6 +254,59 @@ public class UserAccountService {
         }
     }
 
+    public List<TranslationService.MemoryExample> listMemoryExamples(String sessionToken) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isEmpty()) return List.of();
+        return listMemoryExamplesByEmail(user.get().email());
+    }
+
+    public MemoryScope resolveMemoryForRequest(String sessionToken, List<TranslationService.MemoryExample> guestMemory) {
+        Optional<UserProfile> user = findBySession(sessionToken);
+        if (user.isPresent()) {
+            return new MemoryScope(listMemoryExamplesByEmail(user.get().email()), true);
+        }
+        return new MemoryScope(sanitizeGuestMemory(guestMemory), false);
+    }
+
+    private List<TranslationService.MemoryExample> listMemoryExamplesByEmail(String email) {
+        List<MemoryItem> list = userMemory.get(email);
+        if (list == null) return List.of();
+        synchronized (list) {
+            return list.stream()
+                    .map(m -> new TranslationService.MemoryExample(
+                            m.sourceLang(), m.targetLang(), m.tone(),
+                            m.sourceText(), m.correctedText(), m.contextNote()))
+                    .toList();
+        }
+    }
+
+    public static List<TranslationService.MemoryExample> sanitizeGuestMemory(List<TranslationService.MemoryExample> rawList) {
+        if (rawList == null || rawList.isEmpty()) return List.of();
+        List<TranslationService.MemoryExample> out = new ArrayList<>();
+        int cap = Math.min(rawList.size(), 10);
+        for (int i = 0; i < cap; i++) {
+            TranslationService.MemoryExample raw = rawList.get(i);
+            if (raw == null) continue;
+            if (raw.sourceLang() == null || raw.sourceLang().isBlank()
+                    || raw.targetLang() == null || raw.targetLang().isBlank()) {
+                continue;
+            }
+            String src = LanguageDetector.normalize(raw.sourceLang());
+            String dst = LanguageDetector.normalize(raw.targetLang());
+            if (src.equals(dst)) continue;
+            String srcText = ContentFilter.sanitizePromptDelimiter(raw.sourceText(), 180);
+            String dstText = ContentFilter.sanitizePromptDelimiter(raw.correctedText(), 240);
+            String note = ContentFilter.sanitizePromptDelimiter(raw.contextNote(), 80);
+            if (srcText.isEmpty() || dstText.isEmpty()) continue;
+            if (ContentFilter.isBlocked(srcText) || ContentFilter.isBlocked(dstText) || ContentFilter.isBlocked(note)) {
+                continue;
+            }
+            out.add(new TranslationService.MemoryExample(
+                    src, dst, TranslationService.normalizeTone(raw.tone()), srcText, dstText, note));
+        }
+        return List.copyOf(out);
+    }
+
     public MemoryResult saveMemory(
             String sessionToken,
             String id,
@@ -232,35 +316,66 @@ public class UserAccountService {
             String rawSourceText,
             String rawCorrectedText,
             String rawContextNote) {
+        return saveMemoryBatch(sessionToken, List.of(
+                new MemoryInput(id, sourceLang, targetLang, tone, rawSourceText, rawCorrectedText, rawContextNote)));
+    }
+
+    public MemoryResult saveMemoryBatch(String sessionToken, List<MemoryInput> inputs) {
         Optional<UserProfile> user = findBySession(sessionToken);
         if (user.isEmpty()) {
-            return new MemoryResult(false, 401, "Vui lòng đăng nhập để lưu Bộ nhớ dịch.", null, List.of());
+            return new MemoryResult(false, 401, "Vui lòng đăng nhập để lưu Bộ nhớ dịch.", null, List.of(), 0);
         }
-        String srcText = rawSourceText == null ? "" : rawSourceText.trim();
-        String dstText = rawCorrectedText == null ? "" : rawCorrectedText.trim();
-        if (srcText.isEmpty() || dstText.isEmpty()) {
-            return new MemoryResult(false, 400, "Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.", null, List.of());
+        if (inputs == null || inputs.isEmpty()) {
+            return new MemoryResult(false, 400, "Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.", null, List.of(), 0);
         }
-        if (srcText.length() > 500) srcText = srcText.substring(0, 500);
-        if (dstText.length() > 800) dstText = dstText.substring(0, 800);
-        String note = rawContextNote == null ? "" : rawContextNote.replaceAll("[\\r\\n]+", " ").trim();
-        if (note.length() > 200) note = note.substring(0, 200);
-        String src = vn.jpvn.translate.speech.LanguageDetector.normalize(sourceLang);
-        String dst = (targetLang == null || targetLang.isBlank())
-                ? vn.jpvn.translate.speech.LanguageDetector.opposite(src)
-                : vn.jpvn.translate.speech.LanguageDetector.normalize(targetLang);
-        String safeTone = vn.jpvn.translate.translation.TranslationService.normalizeTone(tone);
-        String itemId = (id == null || id.isBlank()) ? randomHex(8) : id.trim();
-        MemoryItem item = new MemoryItem(itemId, src, dst, safeTone, srcText, dstText, note, Instant.now().toEpochMilli());
+        if (inputs.size() > MAX_MEMORY_BATCH_SIZE) {
+            return new MemoryResult(false, 400, "Chỉ hỗ trợ nhập tối đa " + MAX_MEMORY_BATCH_SIZE + " mẫu mỗi lần.", null, List.of(), 0);
+        }
+
+        long now = Instant.now().toEpochMilli();
+        List<MemoryItem> validated = new ArrayList<>(inputs.size());
+        for (MemoryInput in : inputs) {
+            if (in == null) {
+                return new MemoryResult(false, 400, "Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.", null, List.of(), 0);
+            }
+            String srcText = in.sourceText() == null ? "" : in.sourceText().trim();
+            String dstText = in.correctedText() == null ? "" : in.correctedText().trim();
+            if (srcText.isEmpty() || dstText.isEmpty()) {
+                return new MemoryResult(false, 400, "Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.", null, List.of(), 0);
+            }
+            if (srcText.length() > 500) srcText = srcText.substring(0, 500);
+            if (dstText.length() > 800) dstText = dstText.substring(0, 800);
+            String note = in.contextNote() == null ? "" : in.contextNote().replaceAll("[\\r\\n]+", " ").trim();
+            if (note.length() > 200) note = note.substring(0, 200);
+
+            if (ContentFilter.isBlocked(srcText) || ContentFilter.isBlocked(dstText) || ContentFilter.isBlocked(note)) {
+                return new MemoryResult(false, 400, "Nội dung chứa từ ngữ không phù hợp và không thể lưu vào Bộ nhớ dịch.", null, List.of(), 0);
+            }
+
+            String src = LanguageDetector.normalize(in.sourceLang());
+            String dst = (in.targetLang() == null || in.targetLang().isBlank())
+                    ? LanguageDetector.opposite(src)
+                    : LanguageDetector.normalize(in.targetLang());
+            if (src.equals(dst)) {
+                return new MemoryResult(false, 400, "Ngôn ngữ nguồn và ngôn ngữ đích không được trùng nhau.", null, List.of(), 0);
+            }
+            String safeTone = TranslationService.normalizeTone(in.tone());
+            String rawId = in.id() == null ? "" : in.id().trim();
+            String itemId = SAFE_ID_RE.matcher(rawId).matches() ? rawId : randomHex(8);
+            validated.add(new MemoryItem(itemId, src, dst, safeTone, srcText, dstText, note, now));
+        }
 
         List<MemoryItem> list = userMemory.computeIfAbsent(user.get().email(), k -> new ArrayList<>());
         synchronized (list) {
-            list.removeIf(m -> m.id().equals(itemId));
-            list.add(0, item);
+            for (MemoryItem item : validated) {
+                list.removeIf(m -> m.id().equals(item.id()));
+                list.add(0, item);
+            }
             if (list.size() > MAX_MEMORY_PER_USER) {
                 list.subList(MAX_MEMORY_PER_USER, list.size()).clear();
             }
-            return new MemoryResult(true, 200, null, item, List.copyOf(list));
+            MemoryItem latest = validated.get(validated.size() - 1);
+            return new MemoryResult(true, 200, null, latest, List.copyOf(list), validated.size());
         }
     }
 

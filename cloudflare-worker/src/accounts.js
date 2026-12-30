@@ -2,35 +2,17 @@
 // - Phần "store" chạy trong instance Durable Object "__USERS__"
 // - Phần "routes" chạy ở Worker: /api/auth/*
 import {
-  PLAN_LIMITS, SESSION_TTL_SECONDS, SESSION_COOKIE, BLOCKED_CONTENT,
-  jsonResponse, normalizePlan, normalizeLang, hashUserPassword, safeEqual, randomToken,
+  SESSION_TTL_SECONDS, SESSION_COOKIE,
+  jsonResponse, normalizePlan, hashUserPassword, safeEqual, randomToken,
   readCookie, sessionCookie,
 } from './utils.js';
+import {
+  isValidEmail, effectivePlanForUser, publicUser, validateRegistration,
+  mergeHistoryItem, validateGlossaryPayload, parseMemoryBatch,
+} from './account-domain.js';
 import { d1AccountAction } from './d1-store.js';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-export function effectivePlanForUser(u, now = Date.now()) {
-  if (!u) return 'free';
-  const base = normalizePlan(u.plan);
-  if (base !== 'free' && u.planExpiresAt && Number(u.planExpiresAt) < now) {
-    return 'free';
-  }
-  return base;
-}
-
-function publicUser(u) {
-  if (!u) return null;
-  const plan = effectivePlanForUser(u);
-  return {
-    email: u.email,
-    name: u.name,
-    plan,
-    maxMinutes: PLAN_LIMITS[plan],
-    planExpiresAt: plan !== 'free' ? (u.planExpiresAt || null) : null,
-    createdAt: u.createdAt,
-  };
-}
+export { effectivePlanForUser };
 
 // ================= Store (Durable Object) =================
 
@@ -56,20 +38,16 @@ export async function handleAccountStore(hub, request, path) {
   const body = await request.json().catch(() => ({}));
 
   if (path === '/acct-register') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const name = String(body.name || '').trim().slice(0, 40);
-    const password = String(body.password || '');
-    if (!EMAIL_RE.test(email)) return jsonResponse({ error: 'Email không hợp lệ.' }, 400);
-    if (!name) return jsonResponse({ error: 'Vui lòng nhập tên hiển thị.' }, 400);
-    if (password.length < 6) return jsonResponse({ error: 'Mật khẩu cần tối thiểu 6 ký tự.' }, 400);
-    if (await storage.get(`user:${email}`)) return jsonResponse({ error: 'Email này đã được đăng ký.' }, 409);
-    const hashed = await hashUserPassword(password);
+    const v = validateRegistration(body);
+    if (!v.ok) return jsonResponse({ error: v.error }, v.status);
+    if (await storage.get(`user:${v.email}`)) return jsonResponse({ error: 'Email này đã được đăng ký.' }, 409);
+    const hashed = await hashUserPassword(v.password);
     const user = {
-      email, name, plan: 'free', createdAt: Date.now(),
+      email: v.email, name: v.name, plan: 'free', createdAt: Date.now(),
       passHash: hashed.hash, passSalt: hashed.salt, passIter: hashed.iterations,
     };
-    await storage.put(`user:${email}`, user);
-    const token = await createSession(storage, email);
+    await storage.put(`user:${v.email}`, user);
+    const token = await createSession(storage, v.email);
     return jsonResponse({ user: publicUser(user), token });
   }
 
@@ -79,7 +57,7 @@ export async function handleAccountStore(hub, request, path) {
     const user = await storage.get(`user:${email}`);
     // Vẫn băm khi không có user để thời gian phản hồi tương đương (tránh dò email tồn tại)
     const hashed = await hashUserPassword(password, user?.passSalt || '00'.repeat(16), user?.passIter || 100000);
-    if (!user || !safeEqual(hashed.hash, user.passHash)) {
+    if (!user || !user.passHash || !safeEqual(hashed.hash, user.passHash)) {
       return jsonResponse({ error: 'Email hoặc mật khẩu không đúng.' }, 401);
     }
     const token = await createSession(storage, email);
@@ -114,21 +92,7 @@ export async function handleAccountStore(hub, request, path) {
     if (!item.code) return jsonResponse({ ok: false }, 400);
     const existing = list.find((x) => x.code === item.code) || null;
     const filtered = list.filter((x) => x.code !== item.code);
-    const incomingSummary = String(item.summaryVi || '').trim();
-    const incomingMarkdown = String(item.markdown || '').trim();
-    const incomingTitle = String(item.title || '').trim();
-    filtered.unshift({
-      code: item.code,
-      title: (incomingMarkdown || !existing?.markdown)
-        ? (incomingTitle || existing?.title || `Phòng ${item.code}`)
-        : (existing.title || incomingTitle || `Phòng ${item.code}`),
-      language: String(item.language || existing?.language || 'Tiếng Việt'),
-      durationSeconds: Math.max(Number(item.durationSeconds) || 0, Number(existing?.durationSeconds) || 0),
-      transcriptCount: Math.max(Number(item.transcriptCount) || 0, Number(existing?.transcriptCount) || 0),
-      summaryVi: incomingSummary || existing?.summaryVi || '',
-      markdown: incomingMarkdown || existing?.markdown || '',
-      savedAt: Date.now(),
-    });
+    filtered.unshift(mergeHistoryItem(item, existing, Date.now()));
     await storage.put(key, filtered.slice(0, 30));
     return jsonResponse({ ok: true, count: Math.min(30, filtered.length) });
   }
@@ -150,14 +114,12 @@ export async function handleAccountStore(hub, request, path) {
   if (path === '/acct-glossary-save') {
     const user = await userFromToken(storage, body.token);
     if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để lưu Glossary.' }, 401);
-    const name = String(body.name || '').trim().slice(0, 60);
-    const content = String(body.content || '').trim().slice(0, 8000);
-    if (!name || !content) return jsonResponse({ error: 'Vui lòng nhập tên bộ từ điển và danh sách thuật ngữ.' }, 400);
+    const v = validateGlossaryPayload(body);
+    if (!v.ok) return jsonResponse({ error: v.error }, v.status);
     const key = `glossaries:${user.email}`;
     const list = (await storage.get(key)) || [];
-    const id = String(body.id || '').trim() || randomToken(8);
-    const next = list.filter((g) => g.id !== id);
-    next.unshift({ id, name, content, updatedAt: Date.now() });
+    const next = list.filter((g) => g.id !== v.id);
+    next.unshift({ id: v.id, name: v.name, content: v.content, updatedAt: Date.now() });
     await storage.put(key, next.slice(0, 20));
     return jsonResponse({ ok: true, glossaries: next.slice(0, 20) });
   }
@@ -182,35 +144,17 @@ export async function handleAccountStore(hub, request, path) {
   if (path === '/acct-memory-save') {
     const user = await userFromToken(storage, body.token);
     if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập để lưu Bộ nhớ dịch.' }, 401);
+    const parsed = parseMemoryBatch(body, Date.now());
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
     const key = `memory:${user.email}`;
     let list = (await storage.get(key)) || [];
-    const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [body];
-    let savedCount = 0;
-    const now = Date.now();
-    for (const entry of rawItems) {
-      if (!entry || typeof entry !== 'object') continue;
-      const src = normalizeLang(entry.sourceLang || 'vi');
-      const dst = normalizeLang(entry.targetLang || (src === 'ja' ? 'vi' : 'ja'));
-      const rawTone = String(entry.tone || 'polite').trim().toLowerCase();
-      const tone = (rawTone === 'keigo' || rawTone === 'formal') ? 'keigo' : (rawTone === 'casual' ? 'casual' : 'polite');
-      const sourceText = String(entry.sourceText || '').trim().slice(0, 500);
-      const correctedText = String(entry.correctedText || '').trim().slice(0, 800);
-      const contextNote = String(entry.contextNote || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
-      if (!sourceText || !correctedText) continue;
-      if (BLOCKED_CONTENT.test(sourceText) || BLOCKED_CONTENT.test(correctedText)) {
-        return jsonResponse({ error: 'Nội dung huấn luyện chứa từ ngữ không hợp lệ.' }, 400);
-      }
-      const id = String(entry.id || '').trim() || randomToken(8);
-      list = list.filter((m) => m.id !== id);
-      list.unshift({ id, sourceLang: src, targetLang: dst, tone, sourceText, correctedText, contextNote, updatedAt: now + savedCount });
-      savedCount++;
-    }
-    if (savedCount === 0) {
-      return jsonResponse({ error: 'Vui lòng nhập đầy đủ câu gốc và bản dịch đúng ý.' }, 400);
+    for (const e of parsed.entries) {
+      list = list.filter((m) => m.id !== e.id);
+      list.unshift(e);
     }
     list = list.slice(0, 100);
     await storage.put(key, list);
-    return jsonResponse({ ok: true, savedCount, items: list });
+    return jsonResponse({ ok: true, savedCount: parsed.entries.length, items: list });
   }
 
   if (path === '/acct-memory-delete') {
@@ -226,7 +170,7 @@ export async function handleAccountStore(hub, request, path) {
   if (path === '/acct-oauth-upsert') {
     const email = String(body.email || '').trim().toLowerCase();
     const name = String(body.name || '').trim().slice(0, 40) || email.split('@')[0];
-    if (!EMAIL_RE.test(email)) return jsonResponse({ error: 'Email Google không hợp lệ.' }, 400);
+    if (!isValidEmail(email)) return jsonResponse({ error: 'Email Google không hợp lệ.' }, 400);
     let user = await storage.get(`user:${email}`);
     if (!user) {
       user = { email, name, plan: 'free', provider: 'google', createdAt: Date.now() };
@@ -317,6 +261,10 @@ async function backfillUserToD1(env, user, passwordPlain = '', existingToken = '
                VALUES (?, ?, ?, ?, ?)`,
             ).bind(g.id, user.email, String(g.name), String(g.content), Number(g.updatedAt) || now).run().catch(() => {});
           }
+        }
+        const memRes = await callDoStore(env, 'memory-list', { token: existingToken }).catch(() => ({ status: 0, data: {} }));
+        if (memRes.status === 200 && Array.isArray(memRes.data?.items) && memRes.data.items.length) {
+          await d1AccountAction(env.DB, 'memory-save', { token: existingToken, items: memRes.data.items }).catch(() => {});
         }
       }
     }

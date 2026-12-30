@@ -157,6 +157,9 @@
               return;
             }
             sessionStorage.setItem('jpvn.verified.' + roomCode, '1');
+            var verifiedHost = Boolean(res.data && res.data.isHost);
+            setHostUiVisibility(verifiedHost);
+            if (!verifiedHost) sessionStorage.removeItem('jpvn.host.' + roomCode);
             if (res.data && res.data.token) {
               roomToken = res.data.token;
               sessionStorage.setItem('jpvn.token.' + roomCode, roomToken);
@@ -393,6 +396,7 @@
     nowTime: nowTime,
     showAlert: showAlert,
     clearAlert: clearAlert,
+    onExpired: function () { planCtrl.markExpired(); },
     renderSubtitleEvent: function (ev) { renderSubtitleEvent(ev); },
     sendUtterance: function (text, prov, id) { return sendUtterance(text, prov, id); },
     onMediaChanged: startOfferNegotiation,
@@ -551,6 +555,9 @@
         roomToken = res.data.token;
         sessionStorage.setItem('jpvn.token.' + roomCode, roomToken);
         sessionStorage.setItem('jpvn.verified.' + roomCode, '1');
+        var verifiedHost = Boolean(res.data && res.data.isHost);
+        setHostUiVisibility(verifiedHost);
+        if (!verifiedHost) sessionStorage.removeItem('jpvn.host.' + roomCode);
         updateExportLinks();
         connectWs();
         loadTranscript();
@@ -566,7 +573,7 @@
       if (typeof data.maxParticipants === 'number') {
         maxParticipants = data.maxParticipants;
       }
-      if (roomToken && typeof data.isHost === 'boolean') {
+      if (typeof data.isHost === 'boolean' && (roomToken || !data.isHost)) {
         setHostUiVisibility(data.isHost);
         if (!data.isHost) sessionStorage.removeItem('jpvn.host.' + roomCode);
       }

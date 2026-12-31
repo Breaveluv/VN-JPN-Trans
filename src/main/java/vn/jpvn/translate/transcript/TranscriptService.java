@@ -135,6 +135,59 @@ public class TranscriptService {
         return sb.toString();
     }
 
+    public String exportAsSubtitle(String roomCode, String format) {
+        boolean isVtt = "vtt".equalsIgnoreCase(format);
+        List<Entry> entries = getEntries(roomCode);
+        StringBuilder sb = new StringBuilder();
+        if (isVtt) {
+            sb.append("WEBVTT\n\n");
+        }
+        long baseEpochMs = (!entries.isEmpty() && entries.get(0).recordedAt() != null)
+                ? entries.get(0).recordedAt().toEpochMilli()
+                : 0L;
+        long[] offsets = new long[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            long candidate = (e.recordedAt() != null && baseEpochMs > 0)
+                    ? Math.max(0L, e.recordedAt().toEpochMilli() - baseEpochMs)
+                    : i * 4000L;
+            if (i > 0 && candidate <= offsets[i - 1]) {
+                candidate = offsets[i - 1] + 4000L;
+            }
+            offsets[i] = candidate;
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            long startMs = offsets[i];
+            long nextStart = (i + 1 < entries.size()) ? offsets[i + 1] : (startMs + 4000L);
+            long endCap = (nextStart - 100L > startMs + 1000L) ? (nextStart - 100L) : (startMs + 4000L);
+            long endMs = Math.max(startMs + 1500L, Math.min(startMs + 6000L, endCap));
+            if (!isVtt) {
+                sb.append(i + 1).append('\n');
+            }
+            sb.append(formatCueTime(startMs, isVtt)).append(" --> ").append(formatCueTime(endMs, isVtt)).append('\n');
+            String speaker = (e.speaker() == null ? "Speaker" : e.speaker()).replaceAll("\\r?\\n", " ").trim();
+            String orig = (e.originalText() == null ? "" : e.originalText()).replaceAll("\\r?\\n", " ").trim();
+            String trans = (e.translatedText() == null ? "" : e.translatedText()).replaceAll("\\r?\\n", " ").trim();
+            sb.append(speaker).append(": ").append(orig).append('\n');
+            if (!trans.isEmpty() && !trans.equals(orig)) {
+                sb.append(trans).append('\n');
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String formatCueTime(long ms, boolean isVtt) {
+        long safe = Math.max(0L, ms);
+        long h = safe / 3_600_000L;
+        long m = (safe % 3_600_000L) / 60_000L;
+        long s = (safe % 60_000L) / 1_000L;
+        long rem = safe % 1_000L;
+        char sep = isVtt ? '.' : ',';
+        return String.format("%02d:%02d:%02d%c%03d", h, m, s, sep, rem);
+    }
+
     public void clear(String roomCode) {
         if (roomCode != null) {
             String code = RoomService.normalize(roomCode);

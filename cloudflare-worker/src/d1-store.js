@@ -261,11 +261,13 @@ export async function d1AccountAction(db, action, body = {}) {
     if (!user) return { status: 401, data: { error: 'Vui lòng đăng nhập để lưu Glossary.' } };
     const v = validateGlossaryPayload(body);
     if (!v.ok) return { status: v.status, data: { error: v.error } };
+    const ownerRow = await db.prepare('SELECT email FROM glossaries WHERE id = ?').bind(v.id).first();
+    const targetId = (ownerRow && ownerRow.email !== user.email) ? randomToken(8) : v.id;
     await db.prepare(
       `INSERT INTO glossaries (id, email, name, content, updated_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, content = excluded.content, updated_at = excluded.updated_at
        WHERE glossaries.email = excluded.email`,
-    ).bind(v.id, user.email, v.name, v.content, Date.now()).run();
+    ).bind(targetId, user.email, v.name, v.content, Date.now()).run();
     await db.prepare(
       `DELETE FROM glossaries WHERE email = ? AND id NOT IN (
          SELECT id FROM glossaries WHERE email = ? ORDER BY updated_at DESC LIMIT 20
@@ -296,7 +298,13 @@ export async function d1AccountAction(db, action, body = {}) {
     const parsed = parseMemoryBatch(body, Date.now());
     if (!parsed.ok) return { status: parsed.status, data: { error: parsed.error } };
     await ensureMemoryTable(db);
-    const stmts = parsed.entries.map((e) => db.prepare(
+    const resolvedEntries = [];
+    for (const e of parsed.entries) {
+      const ownerRow = await db.prepare('SELECT email FROM translation_memory WHERE id = ?').bind(e.id).first();
+      const safeId = (ownerRow && ownerRow.email !== user.email) ? randomToken(8) : e.id;
+      resolvedEntries.push({ ...e, id: safeId });
+    }
+    const stmts = resolvedEntries.map((e) => db.prepare(
       `INSERT INTO translation_memory (id, email, source_lang, target_lang, tone, source_text, corrected_text, context_note, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET

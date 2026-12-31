@@ -533,13 +533,15 @@ select.control option, select.dock-btn option{background:var(--ink-2);color:var(
     -webkit-tap-highlight-color:transparent;overflow-x:hidden;
   }
   .masthead{
-    gap:8px;min-height:54px;padding:8px 14px;
+    gap:8px;min-height:54px;padding:8px 12px;max-width:100%;overflow:hidden;
     padding-top:calc(8px + env(safe-area-inset-top, 0px));
   }
-  .masthead-right{gap:6px}
+  .mark{min-width:0;gap:7px;flex-shrink:1}
+  .mark-vn{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .masthead-right{gap:6px;min-width:0;flex-shrink:0}
   .masthead-right .plan-pill,
   .masthead-right .btn,
-  .theme-toggle-btn{padding:5px 9px;font-size:11.5px;min-height:32px}
+  .theme-toggle-btn{padding:5px 8px;font-size:11.5px;min-height:32px;white-space:nowrap}
   .nav-links,.masthead-note,.masthead-right .pill-badge{display:none}
 
   .mobile-nav{
@@ -628,6 +630,12 @@ select.control option, select.dock-btn option{background:var(--ink-2);color:var(
   .plan-card{padding:14px}
   .row-actions{flex-direction:column}
   .row-actions .btn{width:100%}
+}
+
+@media (max-width:540px){
+  .masthead-right .plan-pill{display:none}
+  .theme-toggle-btn span{display:none}
+  .theme-toggle-btn{padding:6px 8px}
 }
 
 /* ============================================================================

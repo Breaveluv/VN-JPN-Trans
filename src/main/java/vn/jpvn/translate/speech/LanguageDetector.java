@@ -2,18 +2,27 @@ package vn.jpvn.translate.speech;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Nhận diện và chuẩn hóa 5 ngôn ngữ: Tiếng Việt (vi), Tiếng Nhật (ja), Tiếng Anh (en), Tiếng Hàn (ko), Tiếng Trung (zh).
  */
 public final class LanguageDetector {
 
+    private static final Pattern EN_WORD_RE = Pattern.compile("[a-z]{2,}");
+
     private static final Set<String> COMMON_EN_WORDS = Set.of(
-            "the", "and", "is", "are", "was", "were", "will", "would", "should", "could",
-            "have", "has", "had", "this", "that", "these", "those", "with", "from", "for",
-            "you", "your", "we", "our", "they", "their", "please", "thank", "thanks", "hello",
-            "meeting", "project", "deploy", "server", "update", "today", "tomorrow", "schedule",
-            "let", "about", "what", "when", "where", "how", "can", "not", "yes", "sorry");
+            "the", "and", "or", "but", "if", "then", "because", "while",
+            "is", "are", "am", "was", "were", "be", "been", "being",
+            "will", "would", "can", "could", "should", "must", "may", "might",
+            "have", "has", "had", "do", "does", "did",
+            "this", "that", "these", "those", "with", "from", "for", "into", "over", "after", "before", "between",
+            "you", "your", "we", "our", "they", "their", "he", "she", "it", "my", "his", "her",
+            "please", "thank", "thanks", "hello", "good", "morning", "afternoon",
+            "meeting", "project", "deploy", "server", "update", "review", "check", "pull", "request",
+            "today", "tomorrow", "yesterday", "week", "friday", "monday", "schedule",
+            "let", "about", "what", "when", "where", "which", "who", "how", "why", "not", "yes", "sorry");
 
     private static final String VIETNAMESE_DIACRITICS =
             "ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ"
@@ -66,12 +75,14 @@ public final class LanguageDetector {
             String fb = normalize(fallback);
             if (!"vi".equals(fb)) return "en";
             // Nếu fallback là "vi" nhưng văn bản hoàn toàn không có dấu tiếng Việt và khớp từ khóa tiếng Anh -> nhận là "en"
-            String[] tokens = text.toLowerCase().split("[^a-z]+");
+            Matcher wm = EN_WORD_RE.matcher(text.toLowerCase());
+            int wordCount = 0;
             int enHits = 0;
-            for (String tok : tokens) {
-                if (COMMON_EN_WORDS.contains(tok)) enHits++;
+            while (wm.find()) {
+                wordCount++;
+                if (COMMON_EN_WORDS.contains(wm.group())) enHits++;
             }
-            if (enHits >= 2 || (tokens.length <= 3 && enHits >= 1)) {
+            if (wordCount > 0 && (enHits >= 2 || (wordCount <= 4 && enHits >= 1))) {
                 return "en";
             }
             return "vi";

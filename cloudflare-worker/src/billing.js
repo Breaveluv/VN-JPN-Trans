@@ -1,6 +1,6 @@
 // Thanh toán gói người dùng qua VietQR & Webhook tự động (F20)
 import {
-  jsonResponse, safeEqual,
+  jsonResponse, safeEqual, readJsonBody,
 } from './utils.js';
 import {
   buildBillingOrder, validateOrderCompletion, computeNextPlanExpiry, toBillingStatusDto,
@@ -79,7 +79,9 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
     if (env.BILLING_WEBHOOK_SECRET && (!env.VIETQR_BANK || !env.VIETQR_ACCOUNT)) {
       return jsonResponse({ error: 'Cổng thanh toán VietQR chưa được cấu hình số tài khoản nhận tiền.' }, 503);
     }
-    const body = await request.json().catch(() => ({}));
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+    const body = parsed.data;
     return callBillingStore(env, 'create', {
       email: user.email,
       plan: body.plan,
@@ -98,7 +100,9 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
     if (!provided || !safeEqual(provided, secret)) {
       return jsonResponse({ error: 'Sai chữ ký webhook thanh toán.' }, 401);
     }
-    const body = await request.json().catch(() => ({}));
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+    const body = parsed.data;
     const rawNote = String(body.orderId || body.content || body.description || '');
     const m = rawNote.toUpperCase().match(/JPVN[A-F0-9]{8}/);
     const orderId = m ? m[0] : String(body.orderId || '').trim().toUpperCase();
@@ -125,8 +129,9 @@ export async function handleBillingRoutes(request, env, path, getSessionUser) {
     }
     const user = await getSessionUser(request, env);
     if (!user) return jsonResponse({ error: 'Vui lòng đăng nhập.' }, 401);
-    const body = await request.json().catch(() => ({}));
-    return callBillingStore(env, 'complete', { orderId: body.orderId, expectedEmail: user.email });
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+    return callBillingStore(env, 'complete', { orderId: parsed.data.orderId, expectedEmail: user.email });
   }
 
   return jsonResponse({ error: 'Not found' }, 404);

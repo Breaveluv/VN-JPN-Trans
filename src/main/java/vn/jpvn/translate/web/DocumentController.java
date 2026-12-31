@@ -125,8 +125,10 @@ public class DocumentController {
                     if (!block.isEmpty()) {
                         GlossaryProcessor.MaskedText masked = GlossaryProcessor.applyPlaceholders(block, glossary);
                         glossaryHits += masked.hits();
+                        TranslationService.TranslationOptions blockOpts = new TranslationService.TranslationOptions(
+                                opts.context(), opts.spokenMode(), opts.memoryExamples(), opts.allowMemoryShortCircuit(), block);
                         TranslationService.TranslationResult tr = translationService.translate(
-                                masked.maskedText(), src, dst, tone, opts);
+                                masked.maskedText(), src, dst, tone, blockOpts);
                         out.append(GlossaryProcessor.restorePlaceholders(tr.translatedText(), masked.placeholders()));
                         if (tr.provider() != null && !tr.provider().isBlank()) {
                             lastProvider = tr.provider();

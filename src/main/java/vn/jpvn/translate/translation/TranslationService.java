@@ -102,11 +102,20 @@ public class TranslationService {
             List<ContextTurn> context,
             boolean spokenMode,
             List<MemoryExample> memoryExamples,
-            boolean allowMemoryShortCircuit) {
-        public static final TranslationOptions EMPTY = new TranslationOptions(List.of(), false, List.of(), true);
+            boolean allowMemoryShortCircuit,
+            String rawSourceText) {
+        public static final TranslationOptions EMPTY = new TranslationOptions(List.of(), false, List.of(), true, null);
 
         public TranslationOptions(List<ContextTurn> context, boolean spokenMode, List<MemoryExample> memoryExamples) {
-            this(context, spokenMode, memoryExamples, true);
+            this(context, spokenMode, memoryExamples, true, null);
+        }
+
+        public TranslationOptions(
+                List<ContextTurn> context,
+                boolean spokenMode,
+                List<MemoryExample> memoryExamples,
+                boolean allowMemoryShortCircuit) {
+            this(context, spokenMode, memoryExamples, allowMemoryShortCircuit, null);
         }
 
         public TranslationOptions {
@@ -138,8 +147,12 @@ public class TranslationService {
         if (glossary == null || glossary.isEmpty()) {
             return translate(text, sourceLang, targetLang, tone, options);
         }
+        TranslationOptions baseOpts = options == null ? TranslationOptions.EMPTY : options;
+        TranslationOptions withRaw = new TranslationOptions(
+                baseOpts.context(), baseOpts.spokenMode(), baseOpts.memoryExamples(),
+                baseOpts.allowMemoryShortCircuit(), text);
         GlossaryProcessor.MaskedText masked = GlossaryProcessor.applyPlaceholders(text, glossary);
-        TranslationResult res = translate(masked.maskedText(), sourceLang, targetLang, tone, options);
+        TranslationResult res = translate(masked.maskedText(), sourceLang, targetLang, tone, withRaw);
         String restored = GlossaryProcessor.restorePlaceholders(res.translatedText(), masked.placeholders());
         return new TranslationResult(restored, res.sourceLang(), res.targetLang(), res.tone(), res.provider(), res.latencyMs());
     }
@@ -168,8 +181,13 @@ public class TranslationService {
             return new TranslationResult(trimmed, src, dst, safeTone, "same-lang", 0);
         }
 
-        MemoryRetrieval memLookup = retrieveMemoryExamples(trimmed, src, dst, safeTone, safeOpts.memoryExamples(), 3);
-        if (safeOpts.allowMemoryShortCircuit() && memLookup.exactMatch() != null && !trimmed.contains("__GLOSS_")) {
+        boolean hasRawSource = safeOpts.rawSourceText() != null && !safeOpts.rawSourceText().isBlank();
+        String memoryQuery = hasRawSource ? safeOpts.rawSourceText().trim() : trimmed;
+        if (safeOpts.spokenMode() && hasRawSource) {
+            memoryQuery = normalizeSpokenInput(memoryQuery, src);
+        }
+        MemoryRetrieval memLookup = retrieveMemoryExamples(memoryQuery, src, dst, safeTone, safeOpts.memoryExamples(), 3);
+        if (safeOpts.allowMemoryShortCircuit() && memLookup.exactMatch() != null && (!trimmed.contains("__GLOSS_") || hasRawSource)) {
             return new TranslationResult(
                     memLookup.exactMatch().correctedText(),
                     src, dst, safeTone, "translation-memory",
@@ -484,12 +502,18 @@ public class TranslationService {
         for (MemoryExample raw : entries) {
             if (raw == null) continue;
             String src = LanguageDetector.normalize(raw.sourceLang());
-            String dst = LanguageDetector.normalize(raw.targetLang());
+            String dst = (raw.targetLang() == null || raw.targetLang().isBlank())
+                    ? LanguageDetector.opposite(src)
+                    : LanguageDetector.normalize(raw.targetLang());
+            if (src.equals(dst)) continue;
             String tone = normalizeTone(raw.tone());
             String srcText = raw.sourceText() == null ? "" : raw.sourceText().trim();
             String dstText = raw.correctedText() == null ? "" : raw.correctedText().trim();
-            String note = raw.contextNote() == null ? "" : raw.contextNote().trim();
+            String note = sanitizeLine(raw.contextNote(), 200);
             if (srcText.isEmpty() || dstText.isEmpty()) continue;
+            if (ContentFilter.isBlocked(srcText) || ContentFilter.isBlocked(dstText) || ContentFilter.isBlocked(note)) {
+                continue;
+            }
             String sys = "You are a professional " + LanguageDetector.displayName(src) + " to "
                     + LanguageDetector.displayName(dst) + " translator. Preserve the speaker's true communicative intent, tone ("
                     + tone + "), and domain terminology." + (note.isEmpty() ? "" : (" Context: " + note + "."))

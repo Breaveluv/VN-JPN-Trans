@@ -208,7 +208,9 @@ public class UserAccountService {
             content = content.substring(0, MAX_GLOSSARY_CONTENT_CHARS);
         }
         String email = user.get().email();
-        String itemId = (id == null || id.isBlank()) ? randomHex(8) : id.trim();
+        String cleanId = id == null ? "" : id.trim().replaceAll("[^A-Za-z0-9_-]", "");
+        if (cleanId.length() > 64) cleanId = cleanId.substring(0, 64);
+        String itemId = cleanId.isEmpty() ? randomHex(8) : cleanId;
         GlossaryItem item = new GlossaryItem(itemId, name, content, Instant.now().toEpochMilli());
 
         List<GlossaryItem> list = userGlossaries.computeIfAbsent(email, k -> new ArrayList<>());

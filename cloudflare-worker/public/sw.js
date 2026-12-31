@@ -1,7 +1,7 @@
 // JP-VN Translate PWA Service Worker (cache tài nguyên tĩnh nhẹ, luôn ưu tiên mạng cho API & HTML)
-const CACHE_NAME = 'jpvn-static-v4';
+const CACHE_NAME = 'jpvn-static-v5';
 const STATIC_ASSETS = [
-  '/css/app.css?v=4',
+  '/css/app.css?v=5',
   '/js/theme.js?v=4',
   '/js/device-check.js',
   '/manifest.json',
@@ -35,7 +35,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first cho trang HTML để luôn có bản mới nhất
   if (req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/') {
     event.respondWith(
-      fetch(req).catch(() => caches.match(req))
+      fetch(req).catch(() => caches.match(req).then((r) => r || new Response('Offline', { status: 503 })))
     );
     return;
   }

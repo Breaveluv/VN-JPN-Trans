@@ -179,7 +179,9 @@ export async function handleRoomRoutes(request, env, url, path, deps) {
     const limited = await checkRate(request, env, 'verify');
     if (limited) return limited;
     const fwdHeaders = token ? { 'x-room-token': token } : {};
-    return stub.fetch('https://room/verify', { method: 'POST', headers: fwdHeaders, body: await request.text() });
+    const parsedVerify = await readJsonBody(request);
+    if (!parsedVerify.ok) return jsonResponse({ error: parsedVerify.error }, parsedVerify.status);
+    return stub.fetch('https://room/verify', { method: 'POST', headers: fwdHeaders, body: JSON.stringify(parsedVerify.data) });
   }
   if (action === 'upgrade' && request.method === 'POST') {
     const user = await getSessionUser(request, env);
@@ -222,7 +224,9 @@ export async function handleRoomRoutes(request, env, url, path, deps) {
     return upRes;
   }
   if (action === 'moderate' && request.method === 'POST') {
-    return stub.fetch(`https://room/moderate${tokenQs}`, { method: 'POST', body: await request.text() });
+    const parsedMod = await readJsonBody(request);
+    if (!parsedMod.ok) return jsonResponse({ error: parsedMod.error }, parsedMod.status);
+    return stub.fetch(`https://room/moderate${tokenQs}`, { method: 'POST', body: JSON.stringify(parsedMod.data) });
   }
   if (action === 'metrics' && request.method === 'GET') return stub.fetch(`https://room/metrics${tokenQs}`);
   if (action === 'transcript' && request.method === 'GET') return stub.fetch(`https://room/transcript${tokenQs}`);
@@ -268,7 +272,9 @@ export async function handleRoomRoutes(request, env, url, path, deps) {
   }
 
   if (action === 'leave' && request.method === 'POST') {
-    const leaveBody = await request.json().catch(() => ({}));
+    const parsedLeave = await readJsonBody(request);
+    if (!parsedLeave.ok) return jsonResponse({ error: parsedLeave.error }, parsedLeave.status);
+    const leaveBody = parsedLeave.data;
     const leaveRes = await stub.fetch(`https://room/leave?token=${encodeURIComponent(token)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -299,6 +305,8 @@ export async function handleRoomRoutes(request, env, url, path, deps) {
   if (action === 'chat' && request.method === 'POST') {
     const limited = await checkRate(request, env, 'chat');
     if (limited) return limited;
+    const parsedChat = await readJsonBody(request);
+    if (!parsedChat.ok) return jsonResponse({ error: parsedChat.error }, parsedChat.status);
     const guard = await stub.fetch(`https://room/guard${tokenQs}`);
     if (!guard.ok) return guard;
     const chatQuotaBlocked = await checkDailyQuota(
@@ -318,7 +326,7 @@ export async function handleRoomRoutes(request, env, url, path, deps) {
       }, 429),
     );
     if (chatQuotaBlocked) return chatQuotaBlocked;
-    return stub.fetch(`https://room/chat${tokenQs}`, { method: 'POST', body: await request.text() });
+    return stub.fetch(`https://room/chat${tokenQs}`, { method: 'POST', body: JSON.stringify(parsedChat.data) });
   }
 
   if (action === 'utterance' && request.method === 'POST') {

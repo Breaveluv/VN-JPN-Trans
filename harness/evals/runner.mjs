@@ -366,6 +366,29 @@ async function evaluateCase(c) {
       };
     }
 
+    if (c.category === 'storage_contract' && inp.action === 'd1-session-then-login-backfill') {
+      const legacyHub = createMockHub().hub;
+      const regLegacy = await (await legacyHub.fetch(new Request('https://room/acct-register', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'sess_first@example.com', name: 'Session First', password: 'password123' }),
+      }))).json();
+      const db = createMockD1();
+      const env = {
+        DB: db,
+        ROOM_HUB: { idFromName: (n) => n, get: () => wrapStub(legacyHub) },
+      };
+      const sessRes = await callAccountStore(env, 'session', { token: regLegacy.token });
+      const loginRes = await callAccountStore(env, 'login', { email: 'sess_first@example.com', password: 'password123' });
+      const pass = sessRes.status === 200 && loginRes.status === 200 && Boolean(loginRes.data?.token);
+      return {
+        id: c.id, category: c.category, severity: c.severity, passed: pass,
+        reason: pass
+          ? 'Backfill qua cookie session vẫn bảo toàn đăng nhập bằng mật khẩu sau đó'
+          : `Khóa tài khoản sau session backfill: session=${sessRes.status}, login=${loginRes.status}`,
+        durationMs: Date.now() - start,
+      };
+    }
+
     if (c.category === 'room_lifecycle' && inp.action === 'alarm-lifecycle') {
       const { hub, store } = createMockHub();
       await hub.fetch(new Request('https://room/init', {
@@ -462,6 +485,18 @@ async function evaluateCase(c) {
         return {
           id: c.id, category: c.category, severity: c.severity, passed: pass,
           reason: pass ? 'Xuất JSONL chuẩn OpenAI Fine-Tuning (system/user/assistant)' : `Sai định dạng JSONL (lines=${lines.length}, roles=${JSON.stringify(roles)})`,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (inp.action === 'memory-with-glossary') {
+        const gloss = parseGlossary(inp.glossary || '');
+        const res = await translateSegmentWithGlossary(inp.exactQuery, 'vi', 'ja', gloss, {}, 'keigo', { memoryExamples: inp.memory });
+        const pass = res.provider === exp.exactProvider && res.text === exp.exactText;
+        return {
+          id: c.id, category: c.category, severity: c.severity, passed: pass,
+          reason: pass
+            ? 'Glossary không làm hỏng exact-match của Translation Memory'
+            : `provider=${res.provider}, text="${res.text}" (kỳ vọng "${exp.exactText}")`,
           durationMs: Date.now() - start,
         };
       }

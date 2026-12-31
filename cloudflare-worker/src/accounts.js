@@ -4,7 +4,7 @@
 import {
   SESSION_TTL_SECONDS, SESSION_COOKIE,
   jsonResponse, normalizePlan, hashUserPassword, safeEqual, randomToken,
-  readCookie, sessionCookie,
+  readCookie, sessionCookie, readJsonBody,
 } from './utils.js';
 import {
   isValidEmail, effectivePlanForUser, publicUser, validateRegistration,
@@ -225,8 +225,13 @@ async function backfillUserToD1(env, user, passwordPlain = '', existingToken = '
       passIter = h.iterations;
     }
     await env.DB.prepare(
-      `INSERT OR IGNORE INTO users (email, name, plan, provider, pass_hash, pass_salt, pass_iter, created_at, plan_expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (email, name, plan, provider, pass_hash, pass_salt, pass_iter, created_at, plan_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(email) DO UPDATE SET
+         provider = CASE WHEN excluded.pass_hash IS NOT NULL THEN 'local' ELSE users.provider END,
+         pass_hash = COALESCE(users.pass_hash, excluded.pass_hash),
+         pass_salt = COALESCE(users.pass_salt, excluded.pass_salt),
+         pass_iter = COALESCE(users.pass_iter, excluded.pass_iter)`,
     ).bind(
       user.email, user.name || 'Người dùng', normalizePlan(user.plan),
       passwordPlain ? 'local' : 'google', passHash, passSalt, passIter,
@@ -336,8 +341,9 @@ export async function handleAuthRoutes(request, env, path) {
   }
 
   if ((action === 'register' || action === 'login') && request.method === 'POST') {
-    const body = await request.json().catch(() => ({}));
-    const { status, data } = await callStore(env, action, body);
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+    const { status, data } = await callStore(env, action, parsed.data);
     if (status !== 200) return jsonResponse({ error: data.error || 'Không thể xử lý yêu cầu.' }, status);
     return jsonResponse({ user: attachAdminFlag(data.user, env) }, 200, { 'set-cookie': sessionCookie(data.token, request) });
   }
@@ -456,8 +462,9 @@ export async function handleAuthRoutes(request, env, path) {
     if (env.BILLING_WEBHOOK_SECRET) {
       return jsonResponse({ error: 'Vui lòng hoàn tất thanh toán qua VietQR để nâng cấp gói.' }, 403);
     }
-    const body = await request.json().catch(() => ({}));
-    const { status, data } = await callStore(env, 'plan', { token, plan: body.plan });
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+    const { status, data } = await callStore(env, 'plan', { token, plan: parsed.data.plan });
     if (status !== 200) return jsonResponse({ error: data.error || 'Không thể nâng cấp gói.' }, status);
     return jsonResponse({ user: attachAdminFlag(data.user, env) });
   }

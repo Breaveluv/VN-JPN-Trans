@@ -421,6 +421,48 @@ public class SubtitleApiController {
                 .body(content.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** F07: Xuất phụ đề chuẩn SubRip (.srt) có xác thực token đồng bộ với Cloudflare Worker */
+    @GetMapping("/transcript.srt")
+    public ResponseEntity<byte[]> exportTranscriptSrt(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest req) {
+        return exportSubtitleFile(code, token, req, "srt");
+    }
+
+    /** F07: Xuất phụ đề chuẩn WebVTT (.vtt) có xác thực token đồng bộ với Cloudflare Worker */
+    @GetMapping("/transcript.vtt")
+    public ResponseEntity<byte[]> exportTranscriptVtt(
+            @PathVariable String code,
+            @RequestParam(required = false) String token,
+            HttpServletRequest req) {
+        return exportSubtitleFile(code, token, req, "vtt");
+    }
+
+    private ResponseEntity<byte[]> exportSubtitleFile(
+            String code,
+            String token,
+            HttpServletRequest req,
+            String format) {
+        String normalized = RoomService.normalize(code);
+        String resolved = (token != null && !token.isBlank()) ? token : req.getHeader("X-Room-Token");
+        if (!rooms.isValidTranscriptReadToken(normalized, resolved)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body("401 Unauthorized: Cần xác thực người tham gia phòng để tải phụ đề.".getBytes(StandardCharsets.UTF_8));
+        }
+        boolean isVtt = "vtt".equalsIgnoreCase(format);
+        String content = transcriptService.exportAsSubtitle(normalized, isVtt ? "vtt" : "srt");
+        MediaType contentType = isVtt
+                ? new MediaType("text", "vtt", StandardCharsets.UTF_8)
+                : new MediaType("application", "x-subrip", StandardCharsets.UTF_8);
+        String ext = isVtt ? "vtt" : "srt";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"subtitles-" + normalized + "." + ext + "\"")
+                .contentType(contentType)
+                .body(content.getBytes(StandardCharsets.UTF_8));
+    }
+
     /** F08: Chatbot hỏi đáp và giải thích song ngữ theo ngữ cảnh hội thoại (kèm hạn mức ngày theo IP/tài khoản) */
     @PostMapping("/chat")
     public ResponseEntity<ChatbotService.ChatResponse> askChatbot(

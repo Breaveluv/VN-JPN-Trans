@@ -82,7 +82,7 @@ export function validateGlossaryPayload(body = {}) {
 }
 
 export function parseMemoryBatch(body = {}, now = Date.now()) {
-  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [body];
+  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 100) : [body];
   const entries = [];
   for (const entry of rawItems) {
     if (!entry || typeof entry !== 'object') continue;
